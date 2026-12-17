@@ -32,3 +32,10 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# MyGo
+node_modules/
+/dist/
+/build/
+/.mygo/
+mygo_windows_*.syso
