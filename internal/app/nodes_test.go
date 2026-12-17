@@ -182,3 +182,102 @@ func TestTestTCPing(t *testing.T) {
 		t.Fatalf("stored = %+v, %v", stored, err)
 	}
 }
+
+func TestSubscriptionDue(t *testing.T) {
+	now := int64(1_000_000)
+	if subscriptionDue(now, now, 0) {
+		t.Fatal("interval 0 should never be due")
+	}
+	if subscriptionDue(now, now, 60) {
+		t.Fatal("fresh subscription should not be due")
+	}
+	if !subscriptionDue(now-3600, now, 60) {
+		t.Fatal("old subscription should be due")
+	}
+	if !subscriptionDue(0, now, 10) {
+		t.Fatal("never-updated subscription should be due")
+	}
+}
+
+func TestSubscriptionSettingsAndScheduledRefresh(t *testing.T) {
+	var lastUA string
+	var body = twoLinks
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lastUA = r.Header.Get("User-Agent")
+		w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	svc, core := newTestNodesService(t)
+	if err := core.setSetting(settingSubscriptionUA, "global-ua/1.0"); err != nil {
+		t.Fatal(err)
+	}
+	sub, err := svc.AddSubscription("定时订阅", srv.URL, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lastUA != "global-ua/1.0" {
+		t.Fatalf("global UA = %q", lastUA)
+	}
+	if err := svc.UpdateSubscription(sub.ID, "改名订阅", "custom-ua/2.0", false, true); err != nil {
+		t.Fatal(err)
+	}
+	subs, _ := svc.ListSubscriptions()
+	if len(subs) != 1 || subs[0].Name != "改名订阅" || subs[0].UserAgent != "custom-ua/2.0" {
+		t.Fatalf("subs = %+v", subs)
+	}
+	if err := svc.SetSubscriptionEnabled(sub.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.RefreshSubscriptions(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 0 {
+		t.Fatalf("disabled subscription refreshed: %+v", res)
+	}
+	if err := svc.SetSubscriptionEnabled(sub.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	// Interval configured but subscription just updated: not due.
+	if err := core.setSetting(settingSubscriptionRefreshMinutes, "30"); err != nil {
+		t.Fatal(err)
+	}
+	res, err = svc.RefreshSubscriptions(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 0 {
+		t.Fatalf("fresh subscription should not refresh: %+v", res)
+	}
+	// Backdate updated_at so it becomes due.
+	if _, err := core.db(); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := core.db()
+	if _, err := st.DB().Exec(`UPDATE subscriptions SET updated_at=? WHERE id=?`, 1000, sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	body = "trojan://pw9@z.example.com:443?sni=z.example.com#Z\n"
+	res, err = svc.RefreshSubscriptions(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 1 || !res[0].OK || res[0].NodeCount != 1 {
+		t.Fatalf("scheduled refresh = %+v", res)
+	}
+	if lastUA != "custom-ua/2.0" {
+		t.Fatalf("per-sub UA = %q", lastUA)
+	}
+	subs, _ = svc.ListSubscriptions()
+	if subs[0].UpdatedAt <= 1000 {
+		t.Fatalf("updated_at not refreshed: %+v", subs[0])
+	}
+}
+
+func TestPreviewSubscriptionUseProxyWhileStopped(t *testing.T) {
+	svc, _ := newTestNodesService(t)
+	if _, err := svc.PreviewSubscription("http://example.com/sub", "", true); err == nil {
+		t.Fatal("proxy preview should fail while stopped")
+	}
+}

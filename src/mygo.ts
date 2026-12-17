@@ -18,6 +18,30 @@ export interface Candidate {
   alive?: boolean;
 }
 
+export interface Connection {
+  id: string;
+  host: string;
+  network: string;
+  type: string;
+  sourceIp?: string;
+  sourcePort?: string;
+  destIp?: string;
+  destPort?: string;
+  processPath?: string;
+  upload: number;
+  download: number;
+  start?: string;
+  chains?: string[];
+  rule?: string;
+  rulePayload?: string;
+}
+
+export interface ConnectionsSnapshot {
+  uploadTotal: number;
+  downloadTotal: number;
+  connections: Connection[];
+}
+
 export interface Evaluation {
   steps: Step[];
   hitIndex: number;
@@ -97,6 +121,15 @@ export interface GroupView {
   members?: GroupMember[];
 }
 
+/** ImportResult summarizes what an import changed. */
+export interface ImportResult {
+  strategies: number;
+  selections: number;
+  settings: number;
+  subscriptions: number;
+  nodes: number;
+}
+
 /** Info describes the app and the machine it runs on. */
 export interface Info {
   version: string;
@@ -104,6 +137,16 @@ export interface Info {
   arch: string;
   goVersion: string;
   dataDir: string;
+}
+
+/** LogLine is one entry of the in-memory kernel/application log. */
+export interface LogLine {
+  seq: number;
+  time: number;
+  level: string;
+  /** kernel | app */
+  source: string;
+  message: string;
 }
 
 export interface Match {
@@ -330,6 +373,15 @@ export interface SubscriptionInfo {
   expire: number;
 }
 
+/** SubscriptionRefreshResult is the outcome of refreshing one subscription. */
+export interface SubscriptionRefreshResult {
+  id: string;
+  name: string;
+  ok: boolean;
+  error?: string;
+  nodeCount?: number;
+}
+
 export interface TLS {
   enabled?: boolean;
   sni?: string;
@@ -424,7 +476,7 @@ export const NodesService = {
   /** PreviewLinks parses pasted share links without saving them. */
   previewLinks: bind<[string], PreviewResult>("NodesService.PreviewLinks", (text: string) => [text]),
   /** PreviewSubscription fetches a subscription URL and parses it without saving. */
-  previewSubscription: bind<[string, string], PreviewResult>("NodesService.PreviewSubscription", (rawURL: string, userAgent: string) => [rawURL, userAgent]),
+  previewSubscription: bind<[string, string, boolean], PreviewResult>("NodesService.PreviewSubscription", (rawURL: string, userAgent: string, useProxy: boolean) => [rawURL, userAgent, useProxy]),
   /** PreviewSubscriptionBody parses subscription content without saving it. */
   previewSubscriptionBody: bind<[string], PreviewResult>("NodesService.PreviewSubscriptionBody", (body: string) => [body]),
   /**
@@ -433,6 +485,11 @@ export const NodesService = {
    */
   refreshSubscription: bind<[string], Subscription>("NodesService.RefreshSubscription", (id: string) => [id]),
   /**
+   * RefreshSubscriptions refreshes enabled subscriptions. When onlyDue is true
+   * it refreshes only those due under the subscriptionRefreshMinutes setting.
+   */
+  refreshSubscriptions: bind<[boolean], SubscriptionRefreshResult[]>("NodesService.RefreshSubscriptions", (onlyDue: boolean) => [onlyDue]),
+  /**
    * RenameNode sets a user-visible name, marking the name as user-owned so a
    * subscription refresh does not overwrite it.
    */
@@ -440,16 +497,38 @@ export const NodesService = {
   /** SetNodeEnabled toggles a node's enabled state. */
   setNodeEnabled: bind<[string, boolean], void>("NodesService.SetNodeEnabled", (id: string, enabled: boolean) => [id, enabled]),
   /**
+   * SetSubscriptionEnabled enables or disables a subscription's participation
+   * in automatic refreshes.
+   */
+  setSubscriptionEnabled: bind<[string, boolean], void>("NodesService.SetSubscriptionEnabled", (id: string, enabled: boolean) => [id, enabled]),
+  /**
    * TestTCPing runs TCP connectivity tests for the given node IDs (or all
    * enabled nodes when ids is empty) and stores the results.
    */
   testTCPing: bind<[string[]], Record<string, NodeTest>>("NodesService.TestTCPing", (ids: string[]) => [ids]),
+  /** UpdateSubscription updates subscription metadata without fetching. */
+  updateSubscription: bind<[string, string, string, boolean, boolean], void>("NodesService.UpdateSubscription", (id: string, name: string, userAgent: string, useProxy: boolean, enabled: boolean) => [id, name, userAgent, useProxy, enabled]),
 } as const;
 
 /** RuntimeService exposes kernel lifecycle and group selection to the UI. */
 export const RuntimeService = {
+  /** ClearLogs clears the in-memory log and truncates the log file. */
+  clearLogs: bind<[], void>("RuntimeService.ClearLogs", () => []),
+  /** CloseAllConnections closes every active kernel connection. */
+  closeAllConnections: bind<[], void>("RuntimeService.CloseAllConnections", () => []),
+  /** Connections returns a snapshot of active kernel connections. */
+  connections: bind<[], ConnectionsSnapshot>("RuntimeService.Connections", () => []),
+  /** ExportLogs returns the redacted recent log as plain text. */
+  exportLogs: bind<[], string>("RuntimeService.ExportLogs", () => []),
+  /** Logs returns the most recent log lines (default limit 200). */
+  logs: bind<[number], LogLine[]>("RuntimeService.Logs", (limit: number) => [limit]),
   /** Proxies returns the kernel's proxies and groups with their current state. */
   proxies: bind<[], Record<string, ProxyInfo>>("RuntimeService.Proxies", () => []),
+  /**
+   * Reload recompiles the active strategy with current settings and hot
+   * reloads the kernel when the proxy is running.
+   */
+  reload: bind<[], RuntimeStatus>("RuntimeService.Reload", () => []),
   /** SelectGroup switches a select group to the given kernel proxy name. */
   selectGroup: bind<[string, string], void>("RuntimeService.SelectGroup", (group: string, node: string) => [group, node]),
   /** SetStrategy activates a strategy by ID, hot reloading when running. */
@@ -466,6 +545,8 @@ export const RuntimeService = {
   status: bind<[], RuntimeStatus>("RuntimeService.Status", () => []),
   /** Stop stops the proxy and restores the system proxy. */
   stop: bind<[], RuntimeStatus>("RuntimeService.Stop", () => []),
+  /** WatchLogs streams new log lines until the call is canceled. */
+  watchLogs: bind<[Channel<LogLine>], void>("RuntimeService.WatchLogs", (ch: Channel<LogLine>) => [ch]),
   /**
    * WatchTraffic streams live traffic samples until the call is canceled or
    * the kernel stops.
@@ -551,4 +632,33 @@ export const RuleTestService = {
    * running the tested strategy.
    */
   test: bind<[RuleTestRequest], RuleTestResult>("RuleTestService.Test", (req: RuleTestRequest) => [req]),
+} as const;
+
+/** DataService exports and imports user configuration backups. */
+export const DataService = {
+  /**
+   * Export returns a JSON backup. Node credentials and subscription URLs are
+   * included only when includeNodes is true.
+   */
+  export: bind<[boolean], string>("DataService.Export", (includeNodes: boolean) => [includeNodes]),
+  /**
+   * ExportFile asks where to save a backup and writes it with owner-only
+   * permissions. An empty path means the dialog was canceled.
+   */
+  exportFile: bind<[boolean], string>("DataService.ExportFile", (includeNodes: boolean) => [includeNodes]),
+  /**
+   * Import merges a JSON backup into the current configuration. Existing
+   * strategies/nodes with the same ID are replaced; other data is kept.
+   */
+  import: bind<[string], ImportResult>("DataService.Import", (payload: string) => [payload]),
+  /** ImportFile asks for a backup file, reads it and merges its contents. */
+  importFile: bind<[], ImportResult>("DataService.ImportFile", () => []),
+} as const;
+
+/** DesktopService exposes OS-level desktop integration (login item, etc.). */
+export const DesktopService = {
+  /** OpenAtLogin reports whether the app starts when the user logs in. */
+  openAtLogin: bind<[], boolean>("DesktopService.OpenAtLogin", () => []),
+  /** SetOpenAtLogin enables or disables starting the app at login. */
+  setOpenAtLogin: bind<[boolean], void>("DesktopService.SetOpenAtLogin", (enabled: boolean) => [enabled]),
 } as const;

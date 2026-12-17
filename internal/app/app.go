@@ -3,6 +3,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -16,7 +17,7 @@ import (
 )
 
 // Version is the application version shown in the UI.
-const Version = "0.1.0"
+const Version = "0.5.0"
 
 // Core is shared state of the bound services.
 type Core struct {
@@ -31,6 +32,28 @@ type Core struct {
 	geoMu  sync.Mutex
 	geo    *mihomo.Geo
 	geoErr error
+
+	logs     *logStore
+	bgCancel context.CancelFunc
+
+	stateObserver func()
+}
+
+// SetStateObserver registers a callback invoked (on its own goroutine) after
+// runtime or strategy state changes, so a native tray menu can refresh.
+func (c *Core) SetStateObserver(fn func()) {
+	c.mu.Lock()
+	c.stateObserver = fn
+	c.mu.Unlock()
+}
+
+func (c *Core) notifyState() {
+	c.mu.Lock()
+	fn := c.stateObserver
+	c.mu.Unlock()
+	if fn != nil {
+		go fn()
+	}
 }
 
 // NewCore creates the Core. The data directory is set once the app knows its
@@ -65,6 +88,7 @@ func (c *Core) Open() error {
 		return err
 	}
 	c.store = s
+	c.logs = newLogStore(c.dataDir)
 	if c.sys == nil {
 		c.sys = sysproxy.New(filepath.Join(c.dataDir, "system-proxy.json"))
 	}
@@ -80,15 +104,25 @@ func (c *Core) Open() error {
 		c.mu.Lock()
 		c.proxyRecoveredAt = time.Now().Unix()
 		c.mu.Unlock()
+		c.logs.app("warn", "检测到上次异常退出残留的系统代理设置，已恢复")
 	}
+	c.logs.app("info", "skate %s 已启动，数据目录 %s", Version, c.dataDir)
+	c.startBackground()
 	return nil
 }
 
 // Close stops the kernel, restores the system proxy and releases the
 // database.
 func (c *Core) Close() {
+	c.stopBackground()
 	if c.rtm != nil {
 		c.rtm.shutdown()
+	}
+	c.mu.Lock()
+	logs := c.logs
+	c.mu.Unlock()
+	if logs != nil {
+		logs.close()
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

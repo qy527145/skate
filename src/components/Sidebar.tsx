@@ -1,3 +1,5 @@
+import { t, useT } from "../lib/i18n";
+
 export type PageId = "dashboard" | "nodes" | "strategies" | "settings";
 
 const items: { id: PageId; label: string; icon: string }[] = [
@@ -24,6 +26,7 @@ const items: { id: PageId; label: string; icon: string }[] = [
 ];
 
 export function Sidebar({ page, onNavigate }: { page: PageId; onNavigate: (p: PageId) => void }) {
+  useT();
   return (
     <aside className="flex w-52 shrink-0 flex-col gap-1 border-r border-line bg-panel px-3 py-4">
       <div className="mb-4 flex items-center gap-2 px-2">
@@ -47,7 +50,7 @@ export function Sidebar({ page, onNavigate }: { page: PageId; onNavigate: (p: Pa
           <svg viewBox="0 0 24 24" className="size-4 shrink-0" fill="currentColor" aria-hidden="true">
             <path d={it.icon} />
           </svg>
-          {it.label}
+          {t(it.label)}
         </button>
       ))}
     </aside>

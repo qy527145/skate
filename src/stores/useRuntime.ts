@@ -81,7 +81,7 @@ export function useRuntime() {
         for await (const s of ch) {
           if (stopped) break;
           setTraffic(s);
-          setSamples((prev) => [...prev.slice(-59), s]);
+          setSamples((prev) => [...prev.slice(-119), s]);
         }
       } catch {
         // Stream ended.

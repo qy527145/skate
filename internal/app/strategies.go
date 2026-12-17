@@ -393,6 +393,7 @@ func (s *StrategiesService) Save(st model.Strategy) SaveResult {
 		return SaveResult{Error: err.Error(), Detail: detail}
 	}
 	detail = s.core.buildStrategyDetail(updated.Data, active, updated.Edited, sel)
+	s.core.notifyState()
 	return SaveResult{OK: true, Detail: detail}
 }
 
@@ -457,6 +458,7 @@ func (s *StrategiesService) Copy(id string) (StrategyDetail, error) {
 		VALUES(?,?,0,0,?,?,?,?,?)`, cp.ID, cp.Name, cp.BasedOn, pos, mustJSON(cp), now, now); err != nil {
 		return StrategyDetail{}, err
 	}
+	s.core.notifyState()
 	return s.core.buildStrategyDetail(cp, false, false, map[string]string{}), nil
 }
 
@@ -489,6 +491,7 @@ func (s *StrategiesService) RestoreBuiltin(id string) (StrategyDetail, error) {
 		}
 	}
 	sel, _ := s.core.loadSelections(id)
+	s.core.notifyState()
 	return s.core.buildStrategyDetail(tpl, id == s.core.activeStrategyID(), false, sel), nil
 }
 
@@ -515,6 +518,9 @@ func (s *StrategiesService) Delete(id string) error {
 		return err
 	}
 	_, err = stDB.DB().Exec(`DELETE FROM strategies WHERE id=?`, id)
+	if err == nil {
+		s.core.notifyState()
+	}
 	return err
 }
 

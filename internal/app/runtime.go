@@ -24,10 +24,14 @@ import (
 )
 
 const (
-	settingMixedPort   = "mixedPort"
-	settingSystemProxy = "systemProxy"
-	settingDelayURL    = "delayTestUrl"
-	settingSpeedURL    = "speedTestUrl"
+	settingMixedPort      = "mixedPort"
+	settingSystemProxy    = "systemProxy"
+	settingDelayURL       = "delayTestUrl"
+	settingSpeedURL       = "speedTestUrl"
+	settingLogLevel       = "logLevel"
+	settingDNSPreset      = "dnsPreset"
+	settingDNSNameservers = "dnsNameservers"
+	settingDNSFallback    = "dnsFallback"
 
 	defaultSpeedTestURL = "https://speed.cloudflare.com/__down?bytes=25000000"
 )
@@ -121,6 +125,26 @@ func (r *runtimeManager) testURL() string {
 	return mihomo.DefaultTestURL
 }
 
+func (r *runtimeManager) logLevel() string {
+	if v := strings.TrimSpace(r.core.getSetting(settingLogLevel, "")); v != "" {
+		return v
+	}
+	return "info"
+}
+
+// dnsConfig reads the DNS preset settings for compilation.
+func (c *Core) dnsConfig() *compiler.DNSConfig {
+	preset := strings.TrimSpace(c.getSetting(settingDNSPreset, "system"))
+	if preset == "" {
+		preset = "system"
+	}
+	return &compiler.DNSConfig{
+		Preset:      preset,
+		Nameservers: compiler.SplitList(c.getSetting(settingDNSNameservers, "")),
+		Fallback:    compiler.SplitList(c.getSetting(settingDNSFallback, "")),
+	}
+}
+
 func (r *runtimeManager) speedURL() string {
 	if v := r.core.getSetting(settingSpeedURL, ""); v != "" {
 		return v
@@ -191,6 +215,8 @@ func (r *runtimeManager) compileStrategy(strategyID string, mixedPort, probePort
 		Controller: r.ctrlAddr,
 		Secret:     r.secret,
 		TestURL:    r.testURL(),
+		LogLevel:   r.logLevel(),
+		DNS:        r.core.dnsConfig(),
 		Selections: sel,
 	})
 	if err != nil {
@@ -219,10 +245,16 @@ func (r *runtimeManager) startKernelLocked(plan *compiler.Result) error {
 	r.mu.Lock()
 	r.kernelVersion = ver
 	r.mu.Unlock()
+	if r.core.logs != nil {
+		r.core.logs.attach(rt, r.logLevel())
+	}
 	return nil
 }
 
 func (r *runtimeManager) stopKernelLocked() {
+	if r.core.logs != nil {
+		r.core.logs.detach()
+	}
 	rt := r.runtimePtr()
 	if rt != nil {
 		_ = rt.Stop()
@@ -246,6 +278,9 @@ func (r *runtimeManager) setError(err error) {
 		return
 	}
 	r.lastError = err.Error()
+	if r.core.logs != nil {
+		go r.core.logs.app("error", "%v", err)
+	}
 }
 
 func parsePortSetting(core *Core, key string, def int) int {
@@ -266,6 +301,7 @@ func (r *runtimeManager) start(strategyID string, systemProxy bool) (RuntimeStat
 	}
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
+	defer r.core.notifyState()
 
 	r.mu.Lock()
 	already := r.running
@@ -315,6 +351,9 @@ func (r *runtimeManager) start(strategyID string, systemProxy bool) (RuntimeStat
 	r.mu.Unlock()
 	_ = r.core.setSetting(settingActiveStrategy, strategyID)
 	_ = r.core.setSetting(settingSystemProxy, boolString(systemProxy))
+	if r.core.logs != nil {
+		r.core.logs.app("info", "代理已启动：策略「%s」，混合端口 127.0.0.1:%d，系统代理=%v", st.Name, mixedPort, systemProxy)
+	}
 
 	if systemProxy {
 		if err := r.enableSystemProxyLocked(mixedPort); err != nil {
@@ -331,17 +370,22 @@ func (r *runtimeManager) start(strategyID string, systemProxy bool) (RuntimeStat
 func (r *runtimeManager) stop() (RuntimeStatus, error) {
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
+	defer r.core.notifyState()
 	var firstErr error
 	if err := r.disableSystemProxyLocked(); err != nil {
 		firstErr = err
 	}
 	r.stopKernelLocked()
+	if r.core.logs != nil {
+		r.core.logs.app("info", "代理已停止")
+	}
 	return r.status(), firstErr
 }
 
 func (r *runtimeManager) setStrategy(strategyID string) (RuntimeStatus, error) {
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
+	defer r.core.notifyState()
 
 	row, err := r.core.loadStrategyRow(strategyID)
 	if err != nil {
@@ -398,6 +442,9 @@ func (r *runtimeManager) setStrategy(strategyID string) (RuntimeStatus, error) {
 	r.strategyName = st.Name
 	r.lastError = ""
 	r.mu.Unlock()
+	if r.core.logs != nil {
+		r.core.logs.app("info", "已切换策略：%s（热加载）", st.Name)
+	}
 	return r.status(), nil
 }
 
@@ -406,7 +453,11 @@ func (r *runtimeManager) setStrategy(strategyID string) (RuntimeStatus, error) {
 func (r *runtimeManager) reloadRunning() error {
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
-	return r.reloadRunningLocked()
+	err := r.reloadRunningLocked()
+	if err == nil {
+		r.core.notifyState()
+	}
+	return err
 }
 
 func (r *runtimeManager) reloadRunningLocked() error {
@@ -434,6 +485,30 @@ func (r *runtimeManager) reloadRunningLocked() error {
 	r.lastError = ""
 	r.mu.Unlock()
 	return nil
+}
+
+// reloadCurrent recompiles and hot reloads the running strategy so changed
+// settings (DNS, log level, ...) take effect without stopping the proxy.
+func (r *runtimeManager) reloadCurrent() (RuntimeStatus, error) {
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	defer r.core.notifyState()
+	r.mu.Lock()
+	running := r.running
+	probeOnly := r.probeOnly
+	rt := r.rt
+	r.mu.Unlock()
+	if !running || probeOnly || rt == nil {
+		return r.status(), nil
+	}
+	if err := r.reloadRunningLocked(); err != nil {
+		r.setError(err)
+		return r.status(), err
+	}
+	if r.core.logs != nil {
+		r.core.logs.app("info", "已重新加载内核配置（设置已应用）")
+	}
+	return r.status(), nil
 }
 
 // selectNode switches a select group of the active strategy to the given
@@ -465,6 +540,7 @@ func (r *runtimeManager) selectNode(groupID, nodeID string) error {
 func (r *runtimeManager) setSystemProxy(enabled bool) (RuntimeStatus, error) {
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
+	defer r.core.notifyState()
 
 	r.mu.Lock()
 	sysEnabled := r.sysEnabled

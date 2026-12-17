@@ -24,6 +24,8 @@ type Options struct {
 	Secret     string
 	TestURL    string
 	LogLevel   string
+	// DNS configures the kernel resolver. Nil leaves the kernel defaults.
+	DNS *DNSConfig
 	// Selections maps group ID to the selected node ID for select groups.
 	// The selected node is placed first so the kernel selects it by default.
 	Selections map[string]string
@@ -98,6 +100,7 @@ type yamlConfig struct {
 	ExternalController string           `yaml:"external-controller"`
 	Secret             string           `yaml:"secret,omitempty"`
 	Profile            yamlProfile      `yaml:"profile"`
+	DNS                map[string]any   `yaml:"dns,omitempty"`
 	Proxies            []map[string]any `yaml:"proxies"`
 	ProxyGroups        []map[string]any `yaml:"proxy-groups"`
 	Rules              []string         `yaml:"rules"`
@@ -275,6 +278,10 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 	res.Final = finalTarget
 	rules = append(rules, "MATCH,"+finalTarget)
 
+	dnsBlock, err := dnsYAML(opts.DNS)
+	if err != nil {
+		return nil, err
+	}
 	cfg := yamlConfig{
 		MixedPort:          opts.MixedPort,
 		AllowLan:           false,
@@ -284,6 +291,7 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 		ExternalController: opts.Controller,
 		Secret:             opts.Secret,
 		Profile:            yamlProfile{StoreSelected: false, StoreFakeIP: false},
+		DNS:                dnsBlock,
 		Proxies:            proxies,
 		ProxyGroups:        groupConfigs,
 		Rules:              rules,

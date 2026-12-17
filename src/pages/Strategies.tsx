@@ -26,6 +26,7 @@ import {
   localID,
   protocolLabel,
 } from "../lib/strategy";
+import { t, useT } from "../lib/i18n";
 
 function linesValues(text: string): string[] {
   return text.split(/\r?\n/);
@@ -104,19 +105,19 @@ function GroupCard({
         <input
           value={group.name}
           onChange={(e) => onChange({ ...group, name: e.target.value })}
-          placeholder="代理组名称"
-          aria-label="代理组名称"
+          placeholder={t("代理组名称")}
+          aria-label={t("代理组名称")}
           className={`${inputCls} max-w-64 font-medium`}
         />
-        <span className="ml-auto text-[12px] text-muted">命中 {previewNodes.length} 个节点</span>
+        <span className="ml-auto text-[12px] text-muted">{t("命中 {n} 个节点", { n: previewNodes.length })}</span>
         <button type="button" onClick={onRemove} className={dangerBtnCls}>
-          删除组
+          {t("删除组")}
         </button>
       </div>
       <FieldErrorText text={fieldError(errors, "name")} />
 
       <div className="mt-3">
-        <div className="text-[12px] text-muted">组内模式</div>
+        <div className="text-[12px] text-muted">{t("组内模式")}</div>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           {MODE_ORDER.map((mode) => (
             <button
@@ -127,18 +128,18 @@ function GroupCard({
                 group.mode === mode ? "border-accent bg-accent/10 text-accent" : "border-line bg-panel-2 text-muted hover:text-fg"
               }`}
             >
-              {MODE_META[mode]?.label ?? mode}
+              {MODE_META[mode] ? t(MODE_META[mode].label) : mode}
             </button>
           ))}
         </div>
-        <p className="mt-1.5 text-[12px] text-muted">{modeMeta.desc}</p>
+        <p className="mt-1.5 text-[12px] text-muted">{t(modeMeta.desc)}</p>
         <FieldErrorText text={fieldError(errors, "mode")} />
       </div>
 
       {group.mode !== "select" && (
         <div className="mt-3 grid gap-3 rounded-lg border border-line bg-panel-2/40 p-3 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <label className="text-[12px] text-muted">测试地址</label>
+            <label className="text-[12px] text-muted">{t("测试地址")}</label>
             <input
               value={group.options?.url ?? ""}
               onChange={(e) => setOptions({ url: e.target.value })}
@@ -148,7 +149,7 @@ function GroupCard({
             <FieldErrorText text={fieldError(errors, "options.url")} />
           </div>
           <div>
-            <label className="text-[12px] text-muted">测试间隔（秒）</label>
+            <label className="text-[12px] text-muted">{t("测试间隔（秒）")}</label>
             <input
               type="number"
               min={1}
@@ -159,7 +160,7 @@ function GroupCard({
             <FieldErrorText text={fieldError(errors, "options.intervalSec")} />
           </div>
           <div>
-            <label className="text-[12px] text-muted">单次超时（毫秒）</label>
+            <label className="text-[12px] text-muted">{t("单次超时（毫秒）")}</label>
             <input
               type="number"
               min={1}
@@ -171,7 +172,7 @@ function GroupCard({
           </div>
           {group.mode === "url-test" && (
             <div>
-              <label className="text-[12px] text-muted">容差（毫秒）</label>
+              <label className="text-[12px] text-muted">{t("容差（毫秒）")}</label>
               <input
                 type="number"
                 min={0}
@@ -179,7 +180,7 @@ function GroupCard({
                 onChange={(e) => setOptions({ toleranceMs: Number(e.target.value) || 0 })}
                 className={`${inputCls} mt-1`}
               />
-              <p className="mt-1 text-[11px] text-muted">新节点比当前节点快超过该值时才切换，避免频繁抖动。</p>
+              <p className="mt-1 text-[11px] text-muted">{t("新节点比当前节点快超过该值时才切换，避免频繁抖动。")}</p>
               <FieldErrorText text={fieldError(errors, "options.toleranceMs")} />
             </div>
           )}
@@ -188,23 +189,23 @@ function GroupCard({
 
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <div>
-          <label className="text-[12px] text-muted">包含正则（每行一个，任一命中；留空表示全部节点）</label>
+          <label className="text-[12px] text-muted">{t("包含正则（每行一个，任一命中；留空表示全部节点）")}</label>
           <textarea
             rows={2}
             value={(src.includeRegex ?? []).join("\n")}
             onChange={(e) => setSource({ includeRegex: linesValues(e.target.value) })}
-            placeholder={"^香港|^HK\n^日本"}
+            placeholder={t("正则示例：^香港|^HK\n^日本")}
             className={`${inputCls} mt-1 resize-y font-mono text-[12px]`}
           />
           <FieldErrorText text={fieldError(errors, "source.includeRegex")} />
         </div>
         <div>
-          <label className="text-[12px] text-muted">排除正则（每行一个，命中则排除）</label>
+          <label className="text-[12px] text-muted">{t("排除正则（每行一个，命中则排除）")}</label>
           <textarea
             rows={2}
             value={(src.excludeRegex ?? []).join("\n")}
             onChange={(e) => setSource({ excludeRegex: linesValues(e.target.value) })}
-            placeholder={"过期|剩余|官网"}
+            placeholder={t("正则示例：过期|剩余|官网")}
             className={`${inputCls} mt-1 resize-y font-mono text-[12px]`}
           />
           <FieldErrorText text={fieldError(errors, "source.excludeRegex")} />
@@ -213,9 +214,9 @@ function GroupCard({
 
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <div>
-          <div className="text-[12px] text-muted">限定订阅（不选表示全部）</div>
+          <div className="text-[12px] text-muted">{t("限定订阅（不选表示全部）")}</div>
           {subscriptions.length === 0 ? (
-            <p className="mt-1 text-[12px] text-muted/70">还没有订阅</p>
+            <p className="mt-1 text-[12px] text-muted/70">{t("还没有订阅")}</p>
           ) : (
             <div className="mt-1 flex flex-wrap gap-1.5">
               {subscriptions.map((sub) => {
@@ -229,7 +230,7 @@ function GroupCard({
                       active ? "border-accent bg-accent/10 text-accent" : "border-line bg-panel-2 text-muted"
                     }`}
                   >
-                    {sub.name || "未命名订阅"}
+                    {sub.name || t("未命名订阅")}
                   </button>
                 );
               })}
@@ -237,7 +238,7 @@ function GroupCard({
           )}
         </div>
         <div>
-          <div className="text-[12px] text-muted">限定协议（不选表示全部）</div>
+          <div className="text-[12px] text-muted">{t("限定协议（不选表示全部）")}</div>
           <div className="mt-1 flex flex-wrap gap-1.5">
             {PROTOCOLS.map((p) => {
               const active = (src.protocols ?? []).includes(p.id);
@@ -260,13 +261,13 @@ function GroupCard({
 
       <div className="mt-3">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[12px] text-muted">手动补充节点</span>
+          <span className="text-[12px] text-muted">{t("手动补充节点")}</span>
           <select
             value={nodeToAdd}
             onChange={(e) => setNodeToAdd(e.target.value)}
             className="rounded-lg border border-line bg-panel-2 px-2 py-1 text-[12px] outline-none focus:border-accent"
           >
-            <option value="">选择要补充的节点…</option>
+            <option value="">{t("选择要补充的节点…")}</option>
             {addable.map((n) => (
               <option key={n.id} value={n.id}>
                 {n.name}
@@ -283,10 +284,10 @@ function GroupCard({
             }}
             className={smallBtnCls}
           >
-            + 补充
+            {t("+ 补充")}
           </button>
           {manualIDs.length > 0 && (
-            <span className="ml-auto text-[11px] text-muted">已固定 {manualIDs.length} 个</span>
+            <span className="ml-auto text-[11px] text-muted">{t("已固定 {n} 个", { n: manualIDs.length })}</span>
           )}
         </div>
         {manualIDs.length > 0 && (
@@ -298,10 +299,10 @@ function GroupCard({
                   key={id}
                   className="inline-flex items-center gap-1 rounded-full border border-line bg-panel-2 px-2 py-0.5 text-[12px]"
                 >
-                  {node ? node.name : "已停用/不存在"}
+                  {node ? node.name : t("已停用/不存在")}
                   <button
                     type="button"
-                    aria-label="移除固定节点"
+                    aria-label={t("移除固定节点")}
                     onClick={() => setSource({ nodeIds: manualIDs.filter((x) => x !== id) })}
                     className="text-muted hover:text-fg"
                   >
@@ -316,34 +317,34 @@ function GroupCard({
 
       {previewNodes.length > 0 && group.mode === "select" && (
         <div className="mt-3 flex items-center gap-2">
-          <label className="text-[12px] text-muted">默认选中节点</label>
+          <label className="text-[12px] text-muted">{t("默认选中节点")}</label>
           <select
             value={(group.defaultNodeId && previewNodes.some((n) => n.id === group.defaultNodeId) ? group.defaultNodeId : "") ?? ""}
             onChange={(e) => onChange({ ...group, defaultNodeId: e.target.value })}
             className="max-w-64 rounded-lg border border-line bg-panel-2 px-2 py-1 text-[12px] outline-none focus:border-accent"
           >
-            <option value="">组内第一个节点</option>
+            <option value="">{t("组内第一个节点")}</option>
             {previewNodes.map((n) => (
               <option key={n.id} value={n.id}>
                 {n.name}
               </option>
             ))}
           </select>
-          <span className="text-[11px] text-muted">运行时可随时在总览页切换</span>
+          <span className="text-[11px] text-muted">{t("运行时可随时在总览页切换")}</span>
         </div>
       )}
 
       <div className="mt-3 rounded-lg border border-line bg-panel-2/40 px-3 py-2">
         <div className="flex items-center gap-2 text-[12px]">
-          <span className="text-muted">命中节点预览</span>
+          <span className="text-muted">{t("命中节点预览")}</span>
           <span className={`font-medium ${previewNodes.length === 0 ? "text-red-600 dark:text-red-400" : "text-fg"}`}>
             {previewNodes.length}
           </span>
-          <span className="text-muted">个</span>
+          <span className="text-muted">{t("个")}</span>
         </div>
         {previewNodes.length === 0 ? (
           <p className="mt-1 text-[12px] text-red-600 dark:text-red-400">
-            {fieldError(errors, "source") ? "没有匹配到任何启用的节点，请检查包含/排除正则或先启用节点。" : "正在计算…"}
+            {fieldError(errors, "source") ? t("没有匹配到任何启用的节点，请检查包含/排除正则或先启用节点。") : t("正在计算…")}
           </p>
         ) : (
           <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -353,7 +354,7 @@ function GroupCard({
                 <span className="ml-1 text-muted">{protocolLabel(n.protocol)}</span>
               </span>
             ))}
-            {previewNodes.length > 40 && <span className="text-[11px] text-muted">…共 {previewNodes.length} 个</span>}
+            {previewNodes.length > 40 && <span className="text-[11px] text-muted">{t("…共 {n} 个", { n: previewNodes.length })}</span>}
           </div>
         )}
       </div>
@@ -417,7 +418,7 @@ function RuleCard({
             e.dataTransfer.effectAllowed = "move";
             onDragStart();
           }}
-          title="拖动调整顺序"
+          title={t("拖动调整顺序")}
           className="cursor-grab select-none px-0.5 text-muted hover:text-fg active:cursor-grabbing"
         >
           ⋮⋮
@@ -433,28 +434,28 @@ function RuleCard({
         >
           <span className={rule.enabled ? "" : "text-muted line-through"}>{describeRule(rule, groups)}</span>
         </button>
-        <label className="flex shrink-0 items-center gap-1.5 text-[12px] text-muted" title="启用 / 停用">
+        <label className="flex shrink-0 items-center gap-1.5 text-[12px] text-muted" title={t("启用 / 停用")}>
           <input
             type="checkbox"
             checked={rule.enabled}
             onChange={(e) => onChange({ ...rule, enabled: e.target.checked })}
             className="accent-[var(--color-accent)]"
           />
-          {rule.enabled ? "启用" : "停用"}
+          {rule.enabled ? t("启用") : t("停用")}
         </label>
         <button type="button" onClick={onToggleExpand} className={smallBtnCls}>
-          {expanded ? "收起" : "编辑"}
+          {expanded ? t("收起") : t("编辑")}
         </button>
-        <button type="button" onClick={onDuplicate} className={smallBtnCls} title="复制规则">
-          复制
+        <button type="button" onClick={onDuplicate} className={smallBtnCls} title={t("复制规则")}>
+          {t("复制")}
         </button>
         <button
           type="button"
           onClick={() => onMove(-1)}
           disabled={index === 0}
           className={smallBtnCls}
-          title="上移"
-          aria-label="上移"
+          title={t("上移")}
+          aria-label={t("上移")}
         >
           ↑
         </button>
@@ -463,13 +464,13 @@ function RuleCard({
           onClick={() => onMove(1)}
           disabled={index === total - 1}
           className={smallBtnCls}
-          title="下移"
-          aria-label="下移"
+          title={t("下移")}
+          aria-label={t("下移")}
         >
           ↓
         </button>
         <button type="button" onClick={onRemove} className={dangerBtnCls}>
-          删除
+          {t("删除")}
         </button>
       </div>
       {expanded && (
@@ -501,6 +502,7 @@ function RuleCard({
 // ---------- Page ----------
 
 export function Strategies() {
+  useT();
   const [list, setList] = useState<StrategySummary[]>([]);
   const [selectedID, setSelectedID] = useState<string>("");
   const [loaded, setLoaded] = useState<Strategy | null>(null);
@@ -635,14 +637,14 @@ export function Strategies() {
           setDetail(res.detail);
           setDraft(res.detail.strategy);
           setShowErrors(true);
-          setError(res.error ?? "保存失败，请根据提示修改");
+          setError(res.error ?? t("保存失败，请根据提示修改"));
           return null;
         }
         setDetail(res.detail);
         setLoaded(res.detail.strategy);
         setDraft(res.detail.strategy);
         setShowErrors(false);
-        setNotice(override ? "已添加规则并保存" : "已保存");
+        setNotice(override ? t("已添加规则并保存") : t("已保存"));
         await loadList();
         return res.detail;
       } catch (e) {
@@ -666,7 +668,7 @@ export function Strategies() {
     setNotice(null);
     try {
       await StrategiesService.setActive(selectedID);
-      setNotice("已设为当前策略");
+      setNotice(t("已设为当前策略"));
       await loadList();
     } catch (e) {
       setError(errorMessage(e));
@@ -677,14 +679,14 @@ export function Strategies() {
 
   const copyStrategy = useCallback(async () => {
     if (!selectedID) return;
-    if (dirty && !window.confirm("当前修改尚未保存，复制将使用已保存的版本。继续吗？")) return;
+    if (dirty && !window.confirm(t("当前修改尚未保存，复制将使用已保存的版本。继续吗？"))) return;
     setBusy(true);
     setError(null);
     try {
       const d = await StrategiesService.copy(selectedID);
       await loadList();
       await openStrategy(d.strategy.id);
-      setNotice(`已复制为「${d.strategy.name}」`);
+      setNotice(t("已复制为「{name}」", { name: d.strategy.name }));
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -694,7 +696,7 @@ export function Strategies() {
 
   const restoreBuiltin = useCallback(async () => {
     if (!selectedID) return;
-    if (!window.confirm("确定把内置策略恢复为默认内容吗？你的修改将丢失。")) return;
+    if (!window.confirm(t("确定把内置策略恢复为默认内容吗？你的修改将丢失。"))) return;
     setBusy(true);
     setError(null);
     try {
@@ -704,7 +706,7 @@ export function Strategies() {
       setDraft(d.strategy);
       setValidation(d.validation);
       setShowErrors(false);
-      setNotice("已恢复默认");
+      setNotice(t("已恢复默认"));
       await loadList();
     } catch (e) {
       setError(errorMessage(e));
@@ -715,7 +717,7 @@ export function Strategies() {
 
   const deleteStrategy = useCallback(async () => {
     if (!selectedID) return;
-    if (!window.confirm("确定删除这个自定义策略吗？此操作不可撤销。")) return;
+    if (!window.confirm(t("确定删除这个自定义策略吗？此操作不可撤销。"))) return;
     setBusy(true);
     setError(null);
     try {
@@ -733,7 +735,7 @@ export function Strategies() {
   const switchStrategy = useCallback(
     async (id: string) => {
       if (id === selectedID) return;
-      if (dirty && !window.confirm("有尚未保存的修改，确定放弃并切换吗？")) return;
+      if (dirty && !window.confirm(t("有尚未保存的修改，确定放弃并切换吗？"))) return;
       await openStrategy(id);
     },
     [dirty, openStrategy, selectedID],
@@ -741,7 +743,7 @@ export function Strategies() {
 
   const addRuleFromTest = useCallback(
     async (payload: AddRulePayload): Promise<string | null> => {
-      if (!draft || !selectedID) return "当前没有打开的策略";
+      if (!draft || !selectedID) return t("当前没有打开的策略");
       if (payload.copyBuiltin) {
         try {
           setBusy(true);
@@ -759,11 +761,11 @@ export function Strategies() {
           const res = await StrategiesService.save(next);
           if (!res.ok) {
             await StrategiesService.delete(cp.strategy.id).catch(() => {});
-            return res.error ?? "保存失败，请检查策略内容";
+            return res.error ?? t("保存失败，请检查策略内容");
           }
           await loadList();
           await openStrategy(cp.strategy.id);
-          setNotice(`已复制为「${cp.strategy.name}」并添加规则`);
+          setNotice(t("已复制为「{name}」并添加规则", { name: cp.strategy.name }));
           return null;
         } catch (e) {
           return errorMessage(e);
@@ -775,7 +777,7 @@ export function Strategies() {
       setDraft(next);
       setTab("rules");
       const saved = await save(next);
-      if (!saved) return "保存失败，请先修正草稿中的问题（已定位到编辑器）";
+      if (!saved) return t("保存失败，请先修正草稿中的问题（已定位到编辑器）");
       return null;
     },
     [draft, loadList, openStrategy, save, selectedID],
@@ -815,7 +817,7 @@ export function Strategies() {
       ...s,
       groups: [
         ...s.groups,
-        { id: localID("g"), name: "新代理组", source: { includeRegex: [".*"] }, mode: "select", options: {} },
+        { id: localID("g"), name: t("新代理组"), source: { includeRegex: [".*"] }, mode: "select", options: {} },
       ],
     }));
 
@@ -886,8 +888,8 @@ export function Strategies() {
   return (
     <div className="mx-auto max-w-6xl px-8 py-7">
       <PageHeader
-        title="策略"
-        subtitle="一套策略由代理组与路由规则组成。内置「规则 / 全局 / 直连」与自定义策略结构相同，可编辑、恢复默认或复制。"
+        title={t("策略")}
+        subtitle={t("一套策略由代理组与路由规则组成。内置「规则 / 全局 / 直连」与自定义策略结构相同，可编辑、恢复默认或复制。")}
       />
 
       {error && (
@@ -919,29 +921,29 @@ export function Strategies() {
                 <span className="truncate text-[13px] font-medium">{s.name}</span>
                 {s.active && (
                   <span className="shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
-                    当前
+                    {t("当前")}
                   </span>
                 )}
                 <span className="ml-auto shrink-0 rounded bg-panel-2 px-1.5 py-0.5 text-[10px] text-muted">
-                  {s.builtin ? (s.edited ? "内置·已修改" : "内置") : "自定义"}
+                  {s.builtin ? (s.edited ? t("内置·已修改") : t("内置")) : t("自定义")}
                 </span>
               </div>
               {s.description && <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-muted">{s.description}</p>}
               <p className="mt-1.5 text-[11px] text-muted">
-                {s.groupCount} 个代理组 · {s.ruleCount} 条规则
+                {t("{groups} 个代理组 · {rules} 条规则", { groups: s.groupCount, rules: s.ruleCount })}
               </p>
-              {s.id === selectedID && dirty && <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">有未保存的修改</p>}
+              {s.id === selectedID && dirty && <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">{t("有未保存的修改")}</p>}
             </button>
           ))}
           <p className="px-1 pt-1 text-[11px] leading-relaxed text-muted">
-            想创建自定义策略？在右侧点「复制」以当前策略为模板。
+            {t("想创建自定义策略？在右侧点「复制」以当前策略为模板。")}
           </p>
         </aside>
 
         {/* Editor */}
         {!draft ? (
           <div className="rounded-[var(--radius-card)] border border-dashed border-line p-10 text-center text-[13px] text-muted">
-            加载中…
+            {t("加载中…")}
           </div>
         ) : (
           <div className="min-w-0 space-y-4">
@@ -950,58 +952,58 @@ export function Strategies() {
                 <input
                   value={draft.name}
                   onChange={(e) => updateDraft((s) => ({ ...s, name: e.target.value }))}
-                  placeholder="策略名称"
-                  aria-label="策略名称"
+                  placeholder={t("策略名称")}
+                  aria-label={t("策略名称")}
                   className={`${inputCls} max-w-60 text-[15px] font-semibold`}
                 />
                 {detail?.active && (
                   <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                    当前生效
+                    {t("当前生效")}
                   </span>
                 )}
                 {selectedSummary?.builtin ? (
                   <span className="rounded bg-panel-2 px-2 py-0.5 text-[11px] text-muted">
-                    内置策略{detail?.edited ? "（已修改）" : ""}
+                    {t("内置策略")}{detail?.edited ? t("（已修改）") : ""}
                   </span>
                 ) : (
-                  <span className="rounded bg-panel-2 px-2 py-0.5 text-[11px] text-muted">自定义策略</span>
+                  <span className="rounded bg-panel-2 px-2 py-0.5 text-[11px] text-muted">{t("自定义策略")}</span>
                 )}
-                {dirty && <span className="text-[12px] text-amber-600 dark:text-amber-400">未保存</span>}
+                {dirty && <span className="text-[12px] text-amber-600 dark:text-amber-400">{t("未保存")}</span>}
                 <div className="ml-auto flex flex-wrap gap-2">
                   {!detail?.active && (
                     <button type="button" disabled={busy} onClick={() => void activate()} className={`${smallBtnCls} px-3`}>
-                      {dirty ? "保存并激活" : "激活"}
+                      {dirty ? t("保存并激活") : t("激活")}
                     </button>
                   )}
                   <button type="button" disabled={busy || !dirty} onClick={() => void save()} className={primaryBtnCls}>
-                    {busy ? "处理中…" : "保存"}
+                    {busy ? t("处理中…") : t("保存")}
                   </button>
                 </div>
               </div>
               <input
                 value={draft.description ?? ""}
                 onChange={(e) => updateDraft((s) => ({ ...s, description: e.target.value }))}
-                placeholder="一句话说明这个策略做什么（可选）"
-                aria-label="策略说明"
+                placeholder={t("一句话说明这个策略做什么（可选）")}
+                aria-label={t("策略说明")}
                 className={`${inputCls} mt-2 text-[12px]`}
               />
               {validation && !validation.valid && !showErrors && (
                 <p className="mt-1.5 text-[12px] text-amber-600 dark:text-amber-400">
-                  草稿有 {validation.errors.length} 处问题，保存时会逐项定位。
+                  {t("草稿有 {n} 处问题，保存时会逐项定位。", { n: validation.errors.length })}
                 </p>
               )}
               <div className="mt-2 flex flex-wrap gap-2">
                 <button type="button" disabled={busy} onClick={() => void copyStrategy()} className={smallBtnCls}>
-                  复制为新策略
+                  {t("复制为新策略")}
                 </button>
                 {canRestore && (
                   <button type="button" disabled={busy} onClick={() => void restoreBuiltin()} className={smallBtnCls}>
-                    恢复默认
+                    {t("恢复默认")}
                   </button>
                 )}
                 {selectedSummary && !selectedSummary.builtin && (
                   <button type="button" disabled={busy} onClick={() => void deleteStrategy()} className={dangerBtnCls}>
-                    删除策略
+                    {t("删除策略")}
                   </button>
                 )}
               </div>
@@ -1010,7 +1012,7 @@ export function Strategies() {
             {showErrors && validation && !validation.valid && (
               <section className="rounded-[var(--radius-card)] border border-red-500/40 bg-red-500/5 p-3">
                 <div className="text-[13px] font-medium text-red-600 dark:text-red-400">
-                  有 {validation.errors.length} 处需要修改：
+                  {t("有 {n} 处需要修改：", { n: validation.errors.length })}
                 </div>
                 <ul className="mt-1.5 space-y-1">
                   {validation.errors.map((e, i) => (
@@ -1022,12 +1024,12 @@ export function Strategies() {
                       >
                         <span className="text-muted">
                           {e.section === "group"
-                            ? `代理组 ${e.index + 1}：`
+                            ? t("代理组 {n}：", { n: e.index + 1 })
                             : e.section === "rule"
-                              ? `规则 ${e.index + 1}：`
+                              ? t("规则 {n}：", { n: e.index + 1 })
                               : e.section === "final"
-                                ? "默认出口："
-                                : "基本信息："}
+                                ? t("默认出口：")
+                                : t("基本信息：")}
                         </span>
                         {e.message}
                       </button>
@@ -1050,8 +1052,8 @@ export function Strategies() {
             <div className="flex items-center gap-1 rounded-lg border border-line bg-panel-2 p-0.5">
               {(
                 [
-                  ["groups", `代理组（${draft.groups.length}）`],
-                  ["rules", `路由规则（${draft.rules.length}）`],
+                  ["groups", t("代理组（{n}）", { n: draft.groups.length })],
+                  ["rules", t("路由规则（{n}）", { n: draft.rules.length })],
                 ] as const
               ).map(([id, label]) => (
                 <button
@@ -1071,7 +1073,7 @@ export function Strategies() {
               <div className="space-y-3">
                 {draft.groups.length === 0 && (
                   <div className="rounded-[var(--radius-card)] border border-dashed border-line p-8 text-center text-[13px] text-muted">
-                    这个策略没有代理组，规则只能直连或拒绝。需要分流到节点时请先新建代理组。
+                    {t("这个策略没有代理组，规则只能直连或拒绝。需要分流到节点时请先新建代理组。")}
                   </div>
                 )}
                 {draft.groups.map((g, i) => (
@@ -1088,7 +1090,7 @@ export function Strategies() {
                   />
                 ))}
                 <button type="button" onClick={addGroup} className={`${smallBtnCls} px-3 py-1.5`}>
-                  + 新建代理组
+                  {t("+ 新建代理组")}
                 </button>
               </div>
             )}
@@ -1096,11 +1098,11 @@ export function Strategies() {
             {tab === "rules" && (
               <div className="space-y-2.5">
                 <p className="text-[12px] text-muted">
-                  规则从上到下依次匹配，命中第一条后按它的动作转发；可拖动左侧 ⋮⋮ 调整顺序。
+                  {t("规则从上到下依次匹配，命中第一条后按它的动作转发；可拖动左侧 ⋮⋮ 调整顺序。")}
                 </p>
                 {draft.rules.length === 0 && (
                   <div className="rounded-[var(--radius-card)] border border-dashed border-line p-8 text-center text-[13px] text-muted">
-                    还没有规则，所有流量都会使用下面的默认出口。
+                    {t("还没有规则，所有流量都会使用下面的默认出口。")}
                   </div>
                 )}
                 {draft.rules.length > 0 && (
@@ -1108,7 +1110,7 @@ export function Strategies() {
                     <input
                       value={ruleQuery}
                       onChange={(e) => setRuleQuery(e.target.value)}
-                      placeholder="搜索规则（域名、关键词、动作…）"
+                      placeholder={t("搜索规则（域名、关键词、动作…）")}
                       className={`${inputCls} max-w-64 py-1 text-[12px]`}
                     />
                     <select
@@ -1116,21 +1118,21 @@ export function Strategies() {
                       onChange={(e) => setRuleAction(e.target.value)}
                       className="rounded-lg border border-line bg-panel-2 px-2 py-1 text-[12px] outline-none focus:border-accent"
                     >
-                      <option value="all">全部动作</option>
-                      <option value="proxy">走代理组</option>
-                      <option value="direct">直连</option>
-                      <option value="reject">拒绝</option>
+                      <option value="all">{t("全部动作")}</option>
+                      <option value="proxy">{t("走代理组")}</option>
+                      <option value="direct">{t("直连")}</option>
+                      <option value="reject">{t("拒绝")}</option>
                     </select>
                     {(ruleQuery || ruleAction !== "all") && (
                       <span className="text-[12px] text-muted">
-                        显示 {visibleRules.length} / {draft.rules.length} 条
+                        {t("显示 {a} / {b} 条", { a: visibleRules.length, b: draft.rules.length })}
                       </span>
                     )}
                   </div>
                 )}
                 {draft.rules.length > 0 && visibleRules.length === 0 && (
                   <div className="rounded-[var(--radius-card)] border border-dashed border-line p-6 text-center text-[12px] text-muted">
-                    没有符合筛选条件的规则。
+                    {t("没有符合筛选条件的规则。")}
                   </div>
                 )}
                 {visibleRules.map(({ rule: r, index: i }) => (
@@ -1155,7 +1157,7 @@ export function Strategies() {
                   />
                 ))}
                 <button type="button" onClick={addRule} className={`${smallBtnCls} px-3 py-1.5`}>
-                  + 添加规则
+                  {t("+ 添加规则")}
                 </button>
 
                 <section
@@ -1164,8 +1166,8 @@ export function Strategies() {
                     showErrors && validation?.errors.some((e) => e.section === "final") ? "border-red-500/50" : "border-line"
                   }`}
                 >
-                  <div className="text-[13px] font-medium">默认出口</div>
-                  <p className="mt-0.5 text-[12px] text-muted">以上规则都没有命中时，流量走这里。</p>
+                  <div className="text-[13px] font-medium">{t("默认出口")}</div>
+                  <p className="mt-0.5 text-[12px] text-muted">{t("以上规则都没有命中时，流量走这里。")}</p>
                   <div className="mt-3">
                     <ActionEditor
                       action={draft.final}

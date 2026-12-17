@@ -175,3 +175,99 @@ func (r *Runtime) Logs(ctx context.Context, level string) (<-chan LogEntry, erro
 
 // ControllerAddr returns the loopback controller address.
 func (r *Runtime) ControllerAddr() string { return r.controller }
+
+// Connection is one active connection reported by the kernel controller.
+type Connection struct {
+	ID              string   `json:"id"`
+	Host            string   `json:"host"`
+	Network         string   `json:"network"`
+	Type            string   `json:"type"`
+	SourceIP        string   `json:"sourceIp,omitempty"`
+	SourcePort      string   `json:"sourcePort,omitempty"`
+	DestinationIP   string   `json:"destIp,omitempty"`
+	DestinationPort string   `json:"destPort,omitempty"`
+	ProcessPath     string   `json:"processPath,omitempty"`
+	Upload          int64    `json:"upload"`
+	Download        int64    `json:"download"`
+	Start           string   `json:"start,omitempty"`
+	Chains          []string `json:"chains,omitempty"`
+	Rule            string   `json:"rule,omitempty"`
+	RulePayload     string   `json:"rulePayload,omitempty"`
+}
+
+// ConnectionsSnapshot is the controller's /connections response.
+type ConnectionsSnapshot struct {
+	UploadTotal   int64        `json:"uploadTotal"`
+	DownloadTotal int64        `json:"downloadTotal"`
+	Connections   []Connection `json:"connections"`
+}
+
+// Connections returns a snapshot of active connections.
+func (r *Runtime) Connections(ctx context.Context) (ConnectionsSnapshot, error) {
+	var raw struct {
+		UploadTotal   int64 `json:"uploadTotal"`
+		DownloadTotal int64 `json:"downloadTotal"`
+		Connections   []struct {
+			ID          string   `json:"id"`
+			Upload      int64    `json:"upload"`
+			Download    int64    `json:"download"`
+			Start       string   `json:"start"`
+			Chains      []string `json:"chains"`
+			Rule        string   `json:"rule"`
+			RulePayload string   `json:"rulePayload"`
+			Metadata    struct {
+				Network         string `json:"network"`
+				Type            string `json:"type"`
+				Host            string `json:"host"`
+				SniffHost       string `json:"sniffHost"`
+				SourceIP        string `json:"sourceIP"`
+				SourcePort      string `json:"sourcePort"`
+				DestinationIP   string `json:"destinationIP"`
+				DestinationPort string `json:"destinationPort"`
+				ProcessPath     string `json:"processPath"`
+			} `json:"metadata"`
+		} `json:"connections"`
+	}
+	if err := r.getJSON(ctx, "/connections", &raw); err != nil {
+		return ConnectionsSnapshot{}, err
+	}
+	out := ConnectionsSnapshot{
+		UploadTotal:   raw.UploadTotal,
+		DownloadTotal: raw.DownloadTotal,
+		Connections:   make([]Connection, 0, len(raw.Connections)),
+	}
+	for _, c := range raw.Connections {
+		host := c.Metadata.Host
+		if host == "" {
+			host = c.Metadata.SniffHost
+		}
+		out.Connections = append(out.Connections, Connection{
+			ID:              c.ID,
+			Host:            host,
+			Network:         c.Metadata.Network,
+			Type:            c.Metadata.Type,
+			SourceIP:        c.Metadata.SourceIP,
+			SourcePort:      c.Metadata.SourcePort,
+			DestinationIP:   c.Metadata.DestinationIP,
+			DestinationPort: c.Metadata.DestinationPort,
+			ProcessPath:     c.Metadata.ProcessPath,
+			Upload:          c.Upload,
+			Download:        c.Download,
+			Start:           c.Start,
+			Chains:          c.Chains,
+			Rule:            c.Rule,
+			RulePayload:     c.RulePayload,
+		})
+	}
+	return out, nil
+}
+
+// CloseAllConnections asks the kernel to close every active connection.
+func (r *Runtime) CloseAllConnections(ctx context.Context) error {
+	return r.doJSON(ctx, http.MethodDelete, "/connections", nil, nil)
+}
+
+// CloseConnection closes one active connection by ID.
+func (r *Runtime) CloseConnection(ctx context.Context, id string) error {
+	return r.doJSON(ctx, http.MethodDelete, "/connections/"+url.PathEscape(id), nil, nil)
+}

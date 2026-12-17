@@ -1,4 +1,5 @@
 import type { Action, Group, Match, Rule } from "../mygo";
+import { t } from "./i18n";
 
 export const MODE_META: Record<string, { label: string; desc: string }> = {
   select: { label: "手动选择", desc: "你自己从组内节点中挑一个，不会自动切换。" },
@@ -35,7 +36,7 @@ export const MATCH_TYPES: MatchTypeMeta[] = [
 ];
 
 export function matchTypeMeta(type: string): MatchTypeMeta {
-  return MATCH_TYPES.find((m) => m.type === type) ?? { type, label: type || "未知条件", kind: "values" };
+  return MATCH_TYPES.find((m) => m.type === type) ?? { type, label: type || t("未知条件"), kind: "values" };
 }
 
 export const PROTOCOLS: { id: string; label: string }[] = [
@@ -58,62 +59,62 @@ export function actionLabel(action: Action, groups: Group[]): string {
   switch (action.type) {
     case "proxy": {
       const g = groups.find((x) => x.id === action.groupId);
-      return g ? `走「${g.name || "未命名组"}」` : "走代理组";
+      return g ? t("走「{name}」", { name: g.name || t("未命名组") }) : t("走代理组");
     }
     case "direct":
-      return "直连";
+      return t("直连");
     case "reject":
-      return "拒绝";
+      return t("拒绝");
     default:
-      return action.type || "未设置";
+      return action.type || t("未设置");
   }
 }
 
 function valuesText(m: Match): string {
   const vals = (m.values ?? []).filter((v) => v.trim() !== "");
-  if (vals.length === 0) return "（未填写）";
-  if (vals.length <= 3) return vals.map((v) => `\`${v}\``).join("、");
+  if (vals.length === 0) return t("（未填写）");
+  if (vals.length <= 3) return vals.map((v) => `\`${v}\``).join(t("、"));
   return `${vals
     .slice(0, 3)
     .map((v) => `\`${v}\``)
-    .join("、")} 等 ${vals.length} 项`;
+    .join(t("、"))}${t(" 等 {n} 项", { n: vals.length })}`;
 }
 
 export function describeMatch(m: Match, depth = 0): string {
   const meta = matchTypeMeta(m.type);
   switch (m.type) {
     case "domain_suffix":
-      return `域名后缀 ${valuesText(m)}`;
+      return t("域名后缀 {values}", { values: valuesText(m) });
     case "domain":
-      return `域名 ${valuesText(m)}`;
+      return t("域名 {values}", { values: valuesText(m) });
     case "domain_keyword":
-      return `域名包含 ${valuesText(m)}`;
+      return t("域名包含 {values}", { values: valuesText(m) });
     case "domain_regex":
-      return `域名匹配正则 ${valuesText(m)}`;
+      return t("域名匹配正则 {values}", { values: valuesText(m) });
     case "ip_cidr":
-      return `目标 IP 属于 ${valuesText(m)}${m.noResolve ? "（不解析域名）" : ""}`;
+      return `${t("目标 IP 属于 {values}", { values: valuesText(m) })}${m.noResolve ? t("（不解析域名）") : ""}`;
     case "geosite":
-      return `GeoSite 分类 \`${m.value || "未填写"}\``;
+      return t("GeoSite 分类 `{value}`", { value: m.value || t("未填写") });
     case "geoip":
-      return `GeoIP 地区 \`${m.value || "未填写"}\``;
+      return t("GeoIP 地区 `{value}`", { value: m.value || t("未填写") });
     case "port":
-      return `目标端口 ${valuesText(m)}`;
+      return t("目标端口 {values}", { values: valuesText(m) });
     case "port_range":
-      return `目标端口段 ${valuesText(m)}`;
+      return t("目标端口段 {values}", { values: valuesText(m) });
     case "network":
-      return `网络协议 ${valuesText(m)}`;
+      return t("网络协议 {values}", { values: valuesText(m) });
     case "process_name":
-      return `进程名 ${valuesText(m)}`;
+      return t("进程名 {values}", { values: valuesText(m) });
     case "logical": {
       const op = (m.op || "and").toLowerCase();
-      const opLabel = op === "and" ? "同时满足" : op === "or" ? "满足任一" : "不满足";
+      const opLabel = op === "and" ? t("同时满足") : op === "or" ? t("满足任一") : t("不满足");
       const parts = (m.rules ?? []).map((sub) => describeMatch(sub, depth + 1));
-      if (parts.length === 0) return `${opLabel}（未添加子条件）`;
-      if (op === "not") return `不满足：${parts[0]}`;
-      return `${opLabel}：${parts.join(" 且 ")}`;
+      if (parts.length === 0) return t("{op}（未添加子条件）", { op: opLabel });
+      if (op === "not") return t("不满足：{part}", { part: parts[0] ?? "" });
+      return `${opLabel}${t("：")}${parts.join(t(" 且 "))}`;
     }
     default:
-      return `${meta.label}`;
+      return `${t(meta.label)}`;
   }
 }
 

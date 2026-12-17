@@ -6,12 +6,19 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"skate/internal/node"
 	"skate/internal/probe"
 	"skate/internal/subscription"
+)
+
+const (
+	settingSubscriptionRefreshMinutes = "subscriptionRefreshMinutes"
+	settingSubscriptionUA             = "subscriptionUserAgent"
+	defaultSubscriptionUA             = "clash.meta"
 )
 
 // Subscription is a saved subscription source.
@@ -68,9 +75,34 @@ func (s *NodesService) PreviewSubscriptionBody(body string) (PreviewResult, erro
 	return PreviewResult{Format: format, Nodes: res.Nodes, Errors: res.Errors}, nil
 }
 
+// fetchOptions resolves the effective User-Agent and optional local proxy
+// used to fetch a subscription.
+func (s *NodesService) fetchOptions(useProxy bool, userAgent string) (subscription.FetchOptions, error) {
+	ua := strings.TrimSpace(userAgent)
+	if ua == "" {
+		ua = s.core.getSetting(settingSubscriptionUA, defaultSubscriptionUA)
+	}
+	if ua == "" {
+		ua = defaultSubscriptionUA
+	}
+	opts := subscription.FetchOptions{UserAgent: ua, Timeout: 30 * time.Second}
+	if useProxy {
+		st := s.core.rtm.status()
+		if !st.Running || st.MixedPort == 0 {
+			return opts, errors.New("代理未运行，无法经代理拉取订阅")
+		}
+		opts.ProxyURL = fmt.Sprintf("http://127.0.0.1:%d", st.MixedPort)
+	}
+	return opts, nil
+}
+
 // PreviewSubscription fetches a subscription URL and parses it without saving.
-func (s *NodesService) PreviewSubscription(rawURL, userAgent string) (PreviewResult, error) {
-	fetched, err := subscription.Fetch(context.Background(), rawURL, subscription.FetchOptions{UserAgent: userAgent})
+func (s *NodesService) PreviewSubscription(rawURL, userAgent string, useProxy bool) (PreviewResult, error) {
+	opts, err := s.fetchOptions(useProxy, userAgent)
+	if err != nil {
+		return PreviewResult{}, err
+	}
+	fetched, err := subscription.Fetch(context.Background(), rawURL, opts)
 	if err != nil {
 		return PreviewResult{}, err
 	}
@@ -119,6 +151,14 @@ func (s *NodesService) AddSubscription(name, rawURL, userAgent string, useProxy 
 // RefreshSubscription re-fetches a subscription and merges its nodes,
 // preserving node IDs and user overrides for unchanged nodes.
 func (s *NodesService) RefreshSubscription(id string) (Subscription, error) {
+	sub, err := s.refreshSubscription(id)
+	if err == nil {
+		s.reloadAfterNodeChange()
+	}
+	return sub, err
+}
+
+func (s *NodesService) refreshSubscription(id string) (Subscription, error) {
 	st, err := s.core.db()
 	if err != nil {
 		return Subscription{}, err
@@ -132,6 +172,127 @@ func (s *NodesService) RefreshSubscription(id string) (Subscription, error) {
 	return s.addOrUpdateSubscription(context.Background(), id, name, rawURL, ua, useProxy != 0)
 }
 
+// SubscriptionRefreshResult is the outcome of refreshing one subscription.
+type SubscriptionRefreshResult struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	OK        bool   `json:"ok"`
+	Error     string `json:"error,omitempty"`
+	NodeCount int    `json:"nodeCount,omitempty"`
+}
+
+// refreshIntervalMinutes reads the configured automatic refresh interval.
+func (s *NodesService) refreshIntervalMinutes() int {
+	v := strings.TrimSpace(s.core.getSetting(settingSubscriptionRefreshMinutes, ""))
+	if v == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+// subscriptionDue reports whether a subscription last updated at updatedAt
+// (unix seconds) should be refreshed at now given an interval in minutes.
+func subscriptionDue(updatedAt, now int64, intervalMinutes int) bool {
+	if intervalMinutes <= 0 {
+		return false
+	}
+	if updatedAt <= 0 {
+		return true
+	}
+	return now-updatedAt >= int64(intervalMinutes)*60
+}
+
+// RefreshSubscriptions refreshes enabled subscriptions. When onlyDue is true
+// it refreshes only those due under the subscriptionRefreshMinutes setting.
+func (s *NodesService) RefreshSubscriptions(onlyDue bool) ([]SubscriptionRefreshResult, error) {
+	subs, err := s.ListSubscriptions()
+	if err != nil {
+		return nil, err
+	}
+	interval := s.refreshIntervalMinutes()
+	now := time.Now().Unix()
+	out := []SubscriptionRefreshResult{}
+	changed := false
+	for _, sub := range subs {
+		if !sub.Enabled {
+			continue
+		}
+		if onlyDue && !subscriptionDue(sub.UpdatedAt, now, interval) {
+			continue
+		}
+		updated, err := s.refreshSubscription(sub.ID)
+		res := SubscriptionRefreshResult{ID: sub.ID, Name: sub.Name}
+		if err != nil {
+			res.Error = err.Error()
+		} else {
+			res.OK = true
+			res.NodeCount = updated.NodeCount
+			changed = true
+		}
+		out = append(out, res)
+	}
+	if changed {
+		s.reloadAfterNodeChange()
+	}
+	return out, nil
+}
+
+// UpdateSubscription updates subscription metadata without fetching.
+func (s *NodesService) UpdateSubscription(id, name, userAgent string, useProxy, enabled bool) error {
+	if strings.TrimSpace(id) == "" {
+		return errors.New("订阅 ID 不能为空")
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "订阅"
+	}
+	st, err := s.core.db()
+	if err != nil {
+		return err
+	}
+	res, err := st.DB().Exec(`UPDATE subscriptions SET name=?, user_agent=?, use_proxy=?, enabled=? WHERE id=?`,
+		name, strings.TrimSpace(userAgent), boolInt(useProxy), boolInt(enabled), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("订阅 %q 不存在", id)
+	}
+	return nil
+}
+
+// SetSubscriptionEnabled enables or disables a subscription's participation
+// in automatic refreshes.
+func (s *NodesService) SetSubscriptionEnabled(id string, enabled bool) error {
+	st, err := s.core.db()
+	if err != nil {
+		return err
+	}
+	res, err := st.DB().Exec(`UPDATE subscriptions SET enabled=? WHERE id=?`, boolInt(enabled), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("订阅 %q 不存在", id)
+	}
+	return nil
+}
+
+// reloadAfterNodeChange hot reloads the kernel so node refreshes take effect
+// on the running proxy. Errors are logged instead of failing the refresh.
+func (s *NodesService) reloadAfterNodeChange() {
+	if s.core.rtm == nil {
+		return
+	}
+	if err := s.core.rtm.reloadRunning(); err != nil && s.core.logs != nil {
+		s.core.logs.app("error", "刷新订阅后重载内核失败：%v", err)
+	}
+}
+
 func (s *NodesService) addOrUpdateSubscription(ctx context.Context, id, name, rawURL, userAgent string, useProxy bool) (Subscription, error) {
 	if strings.TrimSpace(rawURL) == "" {
 		return Subscription{}, errors.New("订阅地址不能为空")
@@ -143,13 +304,12 @@ func (s *NodesService) addOrUpdateSubscription(ctx context.Context, id, name, ra
 	if err != nil {
 		return Subscription{}, err
 	}
-	proxyURL := ""
-	if useProxy {
-		// Subscription fetches through the proxy are not wired to the kernel
-		// yet; refuse instead of silently fetching directly.
-		return Subscription{}, errors.New("经代理拉取订阅将在后续版本提供")
+	fetchOpts, err := s.fetchOptions(useProxy, userAgent)
+	if err != nil {
+		return Subscription{}, err
 	}
-	fetched, err := subscription.Fetch(ctx, rawURL, subscription.FetchOptions{UserAgent: userAgent, ProxyURL: proxyURL})
+	fetchOpts.Timeout = 30 * time.Second
+	fetched, err := subscription.Fetch(ctx, rawURL, fetchOpts)
 	if err != nil {
 		if id != "" {
 			_, _ = st.DB().Exec(`UPDATE subscriptions SET last_error=? WHERE id=?`, err.Error(), id)

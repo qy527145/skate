@@ -5,6 +5,7 @@ import {
   type SubscriptionInfo,
 } from "../mygo";
 import { Modal } from "./Modal";
+import { t as tr, useT } from "../lib/i18n";
 
 type Tab = "subscription" | "links";
 
@@ -21,7 +22,7 @@ function formatBytes(n: number) {
 }
 
 function formatExpire(sec: number) {
-  if (!sec) return "长期";
+  if (!sec) return tr("长期");
   return new Date(sec * 1000).toLocaleDateString();
 }
 
@@ -30,7 +31,7 @@ function InfoLine({ info }: { info: SubscriptionInfo }) {
   const used = info.upload + info.download;
   return (
     <p className="mt-2 text-xs text-muted">
-      流量 {formatBytes(used)} / {formatBytes(info.total)} · 到期 {formatExpire(info.expire)}
+      {tr("流量")} {formatBytes(used)} / {formatBytes(info.total)} · {tr("到期")} {formatExpire(info.expire)}
     </p>
   );
 }
@@ -44,10 +45,12 @@ export function ImportDialog({
   onClose: () => void;
   onImported: () => void;
 }) {
+  const { t } = useT();
   const [tab, setTab] = useState<Tab>(defaultTab);
   const [subName, setSubName] = useState("");
   const [subUrl, setSubUrl] = useState("");
   const [ua, setUa] = useState("");
+  const [useProxy, setUseProxy] = useState(false);
   const [links, setLinks] = useState("");
   const [preview, setPreview] = useState<PreviewResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -64,7 +67,7 @@ export function ImportDialog({
     try {
       const res =
         tab === "subscription"
-          ? await NodesService.previewSubscription(subUrl.trim(), ua.trim())
+          ? await NodesService.previewSubscription(subUrl.trim(), ua.trim(), useProxy)
           : await NodesService.previewLinks(links);
       setPreview(res);
     } catch (e) {
@@ -80,7 +83,7 @@ export function ImportDialog({
     setError(null);
     try {
       if (tab === "subscription") {
-        await NodesService.addSubscription(subName.trim() || "订阅", subUrl.trim(), ua.trim(), false);
+        await NodesService.addSubscription(subName.trim() || t("订阅"), subUrl.trim(), ua.trim(), useProxy);
       } else {
         await NodesService.importLinks(links);
       }
@@ -98,7 +101,7 @@ export function ImportDialog({
 
   return (
     <Modal
-      title="导入节点"
+      title={t("导入节点")}
       onClose={onClose}
       footer={
         <>
@@ -107,7 +110,7 @@ export function ImportDialog({
             onClick={onClose}
             className="rounded-lg px-3 py-1.5 text-[13px] text-muted hover:bg-panel-2 hover:text-fg"
           >
-            取消
+            {t("取消")}
           </button>
           <button
             type="button"
@@ -115,7 +118,7 @@ export function ImportDialog({
             onClick={() => void save()}
             className="rounded-lg bg-accent px-3.5 py-1.5 text-[13px] font-medium text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {busy ? "处理中…" : `导入 ${preview?.nodes.length ?? 0} 个节点`}
+            {busy ? t("处理中…") : t("导入 {n} 个节点", { n: preview?.nodes.length ?? 0 })}
           </button>
         </>
       }
@@ -123,8 +126,8 @@ export function ImportDialog({
       <div className="mb-4 flex gap-1 rounded-lg bg-panel-2 p-1 text-[13px]">
         {(
           [
-            ["subscription", "订阅链接"],
-            ["links", "节点链接"],
+            ["subscription", t("订阅链接")],
+            ["links", t("节点链接")],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -146,16 +149,16 @@ export function ImportDialog({
       {tab === "subscription" ? (
         <div className="space-y-3">
           <label className="block">
-            <span className="mb-1 block text-xs text-muted">名称（可选）</span>
+            <span className="mb-1 block text-xs text-muted">{t("名称（可选）")}</span>
             <input
               value={subName}
               onChange={(e) => setSubName(e.target.value)}
-              placeholder="例如：机场 A"
+              placeholder={t("例如：机场 A")}
               className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-[13px] outline-none focus:border-accent"
             />
           </label>
           <label className="block">
-            <span className="mb-1 block text-xs text-muted">订阅 URL</span>
+            <span className="mb-1 block text-xs text-muted">{t("订阅 URL")}</span>
             <input
               value={subUrl}
               onChange={(e) => {
@@ -167,7 +170,7 @@ export function ImportDialog({
             />
           </label>
           <label className="block">
-            <span className="mb-1 block text-xs text-muted">User-Agent（可选，默认 clash.meta）</span>
+            <span className="mb-1 block text-xs text-muted">{t("User-Agent（可选，默认 clash.meta）")}</span>
             <input
               value={ua}
               onChange={(e) => setUa(e.target.value)}
@@ -175,11 +178,20 @@ export function ImportDialog({
               className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-[12px] outline-none focus:border-accent"
             />
           </label>
+          <label className="flex items-center gap-2 text-xs text-muted">
+            <input
+              type="checkbox"
+              checked={useProxy}
+              onChange={(e) => setUseProxy(e.target.checked)}
+              className="accent-[var(--color-accent)]"
+            />
+            {t("经本地代理拉取（需先开启代理）")}
+          </label>
         </div>
       ) : (
         <label className="block">
           <span className="mb-1 block text-xs text-muted">
-            每行一条分享链接，支持 ss / vmess / vless / trojan / hysteria2 / tuic / anytls / socks / http
+            {t("每行一条分享链接，支持 ss / vmess / vless / trojan / hysteria2 / tuic / anytls / socks / http")}
           </span>
           <textarea
             value={links}
@@ -201,12 +213,12 @@ export function ImportDialog({
           onClick={() => void preview_()}
           className="rounded-lg border border-line bg-panel-2 px-3 py-1.5 text-[13px] font-medium hover:border-accent disabled:cursor-not-allowed disabled:opacity-40"
         >
-          {busy ? "解析中…" : "解析预览"}
+          {busy ? t("解析中…") : t("解析预览")}
         </button>
         {preview && (
           <span className="text-xs text-muted">
-            格式：{preview.format} · 识别 {preview.nodes.length} 个节点
-            {preview.errors.length > 0 && ` · ${preview.errors.length} 条无效`}
+            {t("格式：{format} · 识别 {n} 个节点", { format: preview.format, n: preview.nodes.length })}
+            {preview.errors.length > 0 && ` · ${preview.errors.length} ${t("条无效")}`}
           </span>
         )}
       </div>
@@ -239,11 +251,13 @@ export function ImportDialog({
             <ul className="mt-2 space-y-1 text-xs text-red-600 dark:text-red-400">
               {preview.errors.slice(0, 5).map((e, i) => (
                 <li key={i}>
-                  第 {e.Index + 1} 条：{e.Reason}
-                  {e.Raw ? `（${e.Raw}）` : ""}
+                  {tr("第 {n} 条：{error}", { n: e.Index + 1, error: e.Reason })}
+                  {e.Raw ? ` (${e.Raw})` : ""}
                 </li>
               ))}
-              {preview.errors.length > 5 && <li>…还有 {preview.errors.length - 5} 条无效</li>}
+              {preview.errors.length > 5 && (
+                <li>{tr("…还有 {n} 条无效", { n: preview.errors.length - 5 })}</li>
+              )}
             </ul>
           )}
         </div>
