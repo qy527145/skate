@@ -1,48 +1,40 @@
 import { useMemo, useState } from "react";
-import { NodesService } from "../mygo";
+import { NodesService, type NodeTest } from "../mygo";
 import { PageHeader } from "../components/Card";
 import { EmptyState } from "../components/EmptyState";
 import { ImportDialog } from "../components/ImportDialog";
-import { useNodes } from "../stores/useNodes";
+import { useNodes, type TestKind } from "../stores/useNodes";
+import { errorMessage, formatBytes, formatMbps, formatTime, latencyClass, speedClass } from "../lib/format";
 
-function latencyClass(error?: string, value?: number) {
-  if (error) return "bg-red-500/12 text-red-600 dark:text-red-400";
-  if (value == null) return "bg-panel-2 text-muted";
-  if (value < 150) return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400";
-  if (value < 400) return "bg-amber-500/15 text-amber-700 dark:text-amber-400";
-  return "bg-orange-500/15 text-orange-700 dark:text-orange-400";
-}
+const KIND_LABEL: Record<TestKind, string> = {
+  tcping: "TCP 测活",
+  delay: "延迟测试",
+  speed: "测速",
+};
 
-function TestBadge({ test }: { test?: { value: number; error: string } }) {
-  if (!test) return <span className="text-xs text-muted">未测</span>;
-  if (test.error) {
+function ResultBadge({ label, test, speed }: { label: string; test?: NodeTest; speed?: boolean }) {
+  if (!test) {
     return (
-      <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${latencyClass(test.error)}`} title={test.error}>
-        不可用
+      <span className="rounded-full bg-panel-2 px-2 py-0.5 text-[11px] text-muted" title="尚未测试">
+        {label} —
       </span>
     );
   }
+  const cls = speed ? speedClass(test.error, test.value) : latencyClass(test.error, test.value);
+  const valueText = speed ? formatMbps(test.value) : `${Math.round(test.value)} ms`;
+  const text = test.error ? `${label} 失败` : `${label} ${valueText}`;
+  const title = test.error
+    ? `${test.error}${test.testedAt ? ` · ${formatTime(test.testedAt)}` : ""}`
+    : `${valueText}${test.testedAt ? ` · ${formatTime(test.testedAt)}` : ""}`;
   return (
-    <span className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-medium ${latencyClass(undefined, test.value)}`}>
-      {Math.round(test.value)} ms
+    <span className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-medium ${cls}`} title={title}>
+      {text}
     </span>
   );
 }
 
-function formatBytes(n: number) {
-  if (!n) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let i = 0;
-  let v = n;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(v >= 100 || i === 0 ? 0 : 1)} ${units[i]}`;
-}
-
 export function Nodes() {
-  const { loading, error, nodes, subscriptions, tests, reload, testTCPing } = useNodes();
+  const { loading, error, nodes, subscriptions, tests, task, reload, runTest, cancelTest, clearError } = useNodes();
   const [importTab, setImportTab] = useState<"subscription" | "links" | null>(null);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -53,6 +45,11 @@ export function Nodes() {
     const m = new Map(subscriptions.map((s) => [s.id, s.name]));
     return (id?: string) => (id ? m.get(id) ?? "未知订阅" : "手动导入");
   }, [subscriptions]);
+
+  const nodeName = useMemo(() => {
+    const m = new Map(nodes.map((n) => [n.id, n.name]));
+    return (id?: string) => (id ? m.get(id) ?? id : "");
+  }, [nodes]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -85,15 +82,9 @@ export function Nodes() {
     });
   };
 
-  const runTest = async () => {
-    setBusy(true);
+  const startTest = (kind: TestKind) => {
     setNotice(null);
-    try {
-      await testTCPing([...selected]);
-      setNotice(selected.size > 0 ? `TCP 测试完成（${selected.size} 个节点）` : "TCP 测试完成（全部启用节点）");
-    } finally {
-      setBusy(false);
-    }
+    void runTest(kind, [...selected]);
   };
 
   const toggleNode = async (id: string, enabled: boolean) => {
@@ -101,7 +92,7 @@ export function Nodes() {
       await NodesService.setNodeEnabled(id, enabled);
       await reload();
     } catch (e) {
-      setNotice(String(e));
+      setNotice(errorMessage(e));
     }
   };
 
@@ -110,7 +101,7 @@ export function Nodes() {
       await NodesService.deleteNode(id);
       await reload();
     } catch (e) {
-      setNotice(String(e));
+      setNotice(errorMessage(e));
     }
   };
 
@@ -120,9 +111,13 @@ export function Nodes() {
       await NodesService.deleteSubscription(id);
       await reload();
     } catch (e) {
-      setNotice(String(e));
+      setNotice(errorMessage(e));
     }
   };
+
+  const enabledCount = useMemo(() => nodes.filter((n) => n.enabled).length, [nodes]);
+  const scopeText = selected.size > 0 ? `已选 ${selected.size} 个` : `全部启用（${enabledCount} 个）`;
+  const pct = task && task.total > 0 ? Math.min(100, (task.done / task.total) * 100) : 0;
 
   return (
     <div className="mx-auto max-w-5xl px-8 py-7">
@@ -147,9 +142,12 @@ export function Nodes() {
       </div>
 
       {error && (
-        <p className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-[13px] text-red-600 dark:text-red-400">
-          {error}
-        </p>
+        <div className="mb-4 flex items-center gap-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-[13px] text-red-600 dark:text-red-400">
+          <span className="min-w-0 flex-1">{error}</span>
+          <button type="button" onClick={clearError} className="shrink-0 text-xs underline-offset-2 hover:underline">
+            关闭
+          </button>
+        </div>
       )}
       {notice && (
         <p className="mb-4 rounded-lg border border-line bg-panel px-3 py-2 text-[13px] text-muted">{notice}</p>
@@ -184,7 +182,7 @@ export function Nodes() {
                     await NodesService.refreshSubscription(sub.id);
                     await reload();
                   } catch (e) {
-                    setNotice(String(e));
+                    setNotice(errorMessage(e));
                   } finally {
                     setBusy(false);
                   }
@@ -222,7 +220,9 @@ export function Nodes() {
               placeholder="搜索名称、地址或协议"
               className="w-60 rounded-lg border border-line bg-panel px-3 py-1.5 text-[13px] outline-none focus:border-accent"
             />
-            <span className="text-xs text-muted">共 {nodes.length} 个节点</span>
+            <span className="text-xs text-muted">
+              共 {nodes.length} 个节点 · 测试范围：{scopeText}
+            </span>
             <div className="ml-auto flex items-center gap-2">
               {selected.size > 0 && (
                 <button
@@ -235,14 +235,63 @@ export function Nodes() {
               )}
               <button
                 type="button"
-                disabled={busy}
-                onClick={() => void runTest()}
+                disabled={!!task}
+                onClick={() => startTest("tcping")}
+                title="直接探测节点服务器的 TCP 端口是否可达"
                 className="rounded-lg border border-line bg-panel px-3 py-1.5 text-[13px] font-medium hover:border-accent disabled:opacity-40"
               >
-                {busy ? "测试中…" : selected.size > 0 ? `TCP 测活（${selected.size}）` : "TCP 测活（全部启用）"}
+                TCP 测活
+              </button>
+              <button
+                type="button"
+                disabled={!!task}
+                onClick={() => startTest("delay")}
+                title="通过内核向测试地址发起请求，测量真实代理延迟"
+                className="rounded-lg border border-line bg-panel px-3 py-1.5 text-[13px] font-medium hover:border-accent disabled:opacity-40"
+              >
+                延迟测试
+              </button>
+              <button
+                type="button"
+                disabled={!!task}
+                onClick={() => startTest("speed")}
+                title="经探针节点下载测速文件，耗时较长，可随时取消"
+                className="rounded-lg border border-line bg-panel px-3 py-1.5 text-[13px] font-medium hover:border-accent disabled:opacity-40"
+              >
+                测速
               </button>
             </div>
           </div>
+
+          {task && (
+            <div className="mb-3 rounded-[var(--radius-card)] border border-line bg-panel px-4 py-3">
+              <div className="flex items-center gap-3">
+                <span className="text-[13px] font-medium">{KIND_LABEL[task.kind]}</span>
+                <span className="truncate text-xs text-muted">
+                  {task.total > 0 ? `${task.done} / ${task.total}` : "准备中…"}
+                  {task.current ? ` · ${nodeName(task.current)}` : ""}
+                  {task.kind === "speed" && task.total > 0 && task.done < task.total ? " · 正在测速" : ""}
+                </span>
+                <button
+                  type="button"
+                  onClick={cancelTest}
+                  className="ml-auto shrink-0 rounded-lg border border-line px-2.5 py-1 text-xs text-muted hover:border-red-500/50 hover:text-red-600"
+                >
+                  取消
+                </button>
+              </div>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-panel-2">
+                {task.total > 0 ? (
+                  <div
+                    className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out"
+                    style={{ width: `${pct}%` }}
+                  />
+                ) : (
+                  <div className="h-full w-1/3 animate-pulse rounded-full bg-accent" />
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="space-y-5">
             {grouped.map(([subId, list]) => (
@@ -250,7 +299,7 @@ export function Nodes() {
                 <h3 className="mb-1.5 px-1 text-xs font-medium text-muted">{subName(subId || undefined)}</h3>
                 <ul className="divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel">
                   {list.map((n) => {
-                    const test = tests[n.id]?.tcping;
+                    const tr = tests[n.id] ?? {};
                     const checked = selected.has(n.id);
                     return (
                       <li
@@ -268,10 +317,14 @@ export function Nodes() {
                           {n.protocol}
                         </span>
                         <span className="min-w-0 flex-1 truncate text-[13px]">{n.name}</span>
-                        <span className="hidden w-48 shrink-0 truncate font-mono text-[11px] text-muted md:block">
+                        <span className="hidden w-44 shrink-0 truncate font-mono text-[11px] text-muted lg:block">
                           {n.server}:{n.port}
                         </span>
-                        <TestBadge test={test} />
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <ResultBadge label="TCP" test={tr.tcping} />
+                          <ResultBadge label="延迟" test={tr.delay} />
+                          <ResultBadge label="测速" test={tr.speed} speed />
+                        </div>
                         <button
                           type="button"
                           onClick={() => void toggleNode(n.id, !n.enabled)}

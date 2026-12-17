@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"time"
 
 	"skate/internal/store"
+	"skate/internal/sysproxy"
 )
 
 // Version is the application version shown in the UI.
@@ -20,12 +22,18 @@ type Core struct {
 	dataDir string
 	mu      sync.Mutex
 	store   *store.Store
+	rtm     *runtimeManager
+	sys     *sysproxy.Manager
+
+	proxyRecoveredAt int64
 }
 
 // NewCore creates the Core. The data directory is set once the app knows its
 // user data path, and Open is called after binding generation (not during it).
 func NewCore(dataDir string) *Core {
-	return &Core{dataDir: dataDir}
+	c := &Core{dataDir: dataDir}
+	c.rtm = newRuntimeManager(c)
+	return c
 }
 
 // SetDataDir sets where the database lives. It must be called before Open.
@@ -38,29 +46,81 @@ func (c *Core) SetDataDir(dir string) {
 // Open opens the local database. It is safe to call more than once.
 func (c *Core) Open() error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.store != nil {
+		c.mu.Unlock()
 		return nil
 	}
 	if c.dataDir == "" {
+		c.mu.Unlock()
 		return errors.New("data directory is not configured")
 	}
 	s, err := store.Open(filepath.Join(c.dataDir, "skate.db"))
 	if err != nil {
+		c.mu.Unlock()
 		return err
 	}
 	c.store = s
+	if c.sys == nil {
+		c.sys = sysproxy.New(filepath.Join(c.dataDir, "system-proxy.json"))
+	}
+	sys := c.sys
+	c.mu.Unlock()
+
+	// Restore a system proxy left behind by an unclean exit.
+	if restored, err := sys.RecoverRestores(); err == nil && restored {
+		c.mu.Lock()
+		c.proxyRecoveredAt = time.Now().Unix()
+		c.mu.Unlock()
+	}
 	return nil
 }
 
-// Close releases the database.
+// Close stops the kernel, restores the system proxy and releases the
+// database.
 func (c *Core) Close() {
+	if c.rtm != nil {
+		c.rtm.shutdown()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.store != nil {
 		_ = c.store.Close()
 		c.store = nil
 	}
+}
+
+func (c *Core) sysproxyManager() *sysproxy.Manager {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sys
+}
+
+func (c *Core) proxyRecovered() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.proxyRecoveredAt > 0
+}
+
+func (c *Core) getSetting(key, def string) string {
+	st, err := c.db()
+	if err != nil {
+		return def
+	}
+	var v string
+	if err := st.DB().QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v); err != nil {
+		return def
+	}
+	return v
+}
+
+func (c *Core) setSetting(key, value string) error {
+	st, err := c.db()
+	if err != nil {
+		return err
+	}
+	_, err = st.DB().Exec(`INSERT INTO settings(key,value) VALUES(?,?)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
+	return err
 }
 
 func (c *Core) db() (*store.Store, error) {

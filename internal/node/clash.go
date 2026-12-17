@@ -99,11 +99,25 @@ func nodeFromClashMap(m map[string]any) (Node, error) {
 		n.Transport.Type = "grpc"
 		opts := mapMap(m, "grpc-opts")
 		n.Transport.ServiceName = firstStr(opts, "grpc-service-name", "serviceName")
-	case "h2", "http":
-		n.Transport.Type = "http"
+	case "h2":
+		n.Transport.Type = "h2"
 		opts := mapMap(m, "h2-opts")
 		n.Transport.Host = hostValue(firstStr(opts, "host", "Host"))
 		n.Transport.Path = strMap(opts, "path")
+	case "http":
+		n.Transport.Type = "http"
+		opts := mapMap(m, "http-opts")
+		n.Transport.Path = firstStrFromSlice(opts["path"])
+		if hdrs := mapMap(opts, "headers"); hdrs != nil {
+			for k, v := range hdrs {
+				if strings.EqualFold(k, "host") {
+					n.Transport.Host = hostValue(firstStrFromSlice(v))
+				}
+			}
+		}
+		if n.Transport.Host == "" {
+			n.Transport.Host = hostValue(firstStrFromSlice(opts["host"]))
+		}
 	case "httpupgrade":
 		n.Transport.Type = "httpupgrade"
 		opts := mapMap(m, "http-opts")
@@ -339,4 +353,20 @@ func mapMap(m map[string]any, key string) map[string]any {
 	}
 	out, _ := v.(map[string]any)
 	return out
+}
+
+func firstStrFromSlice(v any) string {
+	switch t := v.(type) {
+	case []any:
+		if len(t) > 0 {
+			return fmt.Sprint(t[0])
+		}
+	case []string:
+		if len(t) > 0 {
+			return t[0]
+		}
+	case string:
+		return t
+	}
+	return ""
 }

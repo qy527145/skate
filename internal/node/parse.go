@@ -164,8 +164,12 @@ func applyQuery(n *Node, q url.Values) {
 		if n.Transport.ServiceName == "" {
 			n.Transport.ServiceName = q.Get("path")
 		}
-	case "http", "h2":
+	case "http":
 		n.Transport.Type = "http"
+		n.Transport.Host = hostValue(q.Get("host"))
+		n.Transport.Path = q.Get("path")
+	case "h2":
+		n.Transport.Type = "h2"
 		n.Transport.Host = hostValue(q.Get("host"))
 		n.Transport.Path = q.Get("path")
 	case "quic":
@@ -616,8 +620,12 @@ func parseVMess(link string) (Node, error) {
 		if n.Transport.ServiceName == "" {
 			n.Transport.ServiceName = str("host")
 		}
-	case "h2", "http":
+	case "http":
 		n.Transport.Type = "http"
+		n.Transport.Host = hostValue(str("host"))
+		n.Transport.Path = str("path")
+	case "h2":
+		n.Transport.Type = "h2"
 		n.Transport.Host = hostValue(str("host"))
 		n.Transport.Path = str("path")
 	case "quic":

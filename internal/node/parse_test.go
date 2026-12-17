@@ -261,8 +261,8 @@ func TestParseSingBox(t *testing.T) {
 			map[string]any{"type": "selector", "tag": "proxy", "outbounds": []any{"a"}},
 			map[string]any{
 				"type": "vless", "tag": "A", "server": "a.example.com", "server_port": 443,
-				"uuid": "11111111-2222-3333-4444-555555555555",
-				"tls":  map[string]any{"enabled": true, "server_name": "a.example.com", "reality": map[string]any{"enabled": true, "public_key": "pk", "short_id": "12"}},
+				"uuid":      "11111111-2222-3333-4444-555555555555",
+				"tls":       map[string]any{"enabled": true, "server_name": "a.example.com", "reality": map[string]any{"enabled": true, "public_key": "pk", "short_id": "12"}},
 				"transport": map[string]any{"type": "ws", "path": "/w", "headers": map[string]any{"Host": "h.example.com"}},
 			},
 			map[string]any{"type": "trojan", "tag": "B", "server": "b.example.com", "server_port": 443, "password": "pw"},
@@ -322,4 +322,57 @@ func ExampleParseLinks() {
 	res := ParseLinks(fmt.Sprintf("trojan://pw@example.com:443#%s", "ok"))
 	fmt.Println(len(res.Nodes), len(res.Errors))
 	// Output: 1 0
+}
+
+func TestParseHTTPH2Transports(t *testing.T) {
+	n, err := ParseLink("vless://11111111-2222-3333-4444-555555555555@a.example.com:443?security=tls&type=h2&host=h2.example.com&path=/h2#H2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Transport.Type != "h2" || n.Transport.Host != "h2.example.com" || n.Transport.Path != "/h2" {
+		t.Fatalf("h2 link transport: %+v", n.Transport)
+	}
+	n, err = ParseLink("vless://11111111-2222-3333-4444-555555555555@a.example.com:443?security=tls&type=http&host=h.example.com&path=/h#HTTP")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Transport.Type != "http" {
+		t.Fatalf("http link transport: %+v", n.Transport)
+	}
+	res, err := ParseClash(`
+proxies:
+  - name: H2
+    type: vless
+    server: a.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: h2
+    h2-opts:
+      host: h2.example.com
+      path: /h2
+  - name: HTTP
+    type: vless
+    server: a.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: http
+    http-opts:
+      path:
+        - /h
+      headers:
+        Host:
+          - h.example.com
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Nodes) != 2 {
+		t.Fatalf("clash nodes = %d: %+v", len(res.Nodes), res.Errors)
+	}
+	if res.Nodes[0].Transport.Type != "h2" || res.Nodes[0].Transport.Host != "h2.example.com" {
+		t.Fatalf("clash h2 transport: %+v", res.Nodes[0].Transport)
+	}
+	if res.Nodes[1].Transport.Type != "http" || res.Nodes[1].Transport.Path != "/h" || res.Nodes[1].Transport.Host != "h.example.com" {
+		t.Fatalf("clash http transport: %+v", res.Nodes[1].Transport)
+	}
 }

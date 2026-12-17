@@ -48,14 +48,24 @@ func New(opts Options) (*Runtime, error) {
 	if opts.HomeDir == "" {
 		return nil, fmt.Errorf("mihomo: HomeDir is required")
 	}
-	if err := os.MkdirAll(opts.HomeDir, 0o700); err != nil {
+	homeDir, err := filepath.Abs(opts.HomeDir)
+	if err != nil {
+		return nil, fmt.Errorf("mihomo: resolve home dir: %w", err)
+	}
+	if err := os.MkdirAll(homeDir, 0o700); err != nil {
 		return nil, fmt.Errorf("mihomo: create home dir: %w", err)
 	}
-	constant.SetHomeDir(opts.HomeDir)
-	_ = config.Init(opts.HomeDir)
+	constant.SetHomeDir(homeDir)
+	// config.Init creates config.yaml when missing. Without an absolute
+	// config path it writes into the process working directory instead of
+	// the home dir, so pin it explicitly.
+	constant.SetConfig(filepath.Join(homeDir, "config.yaml"))
+	if err := config.Init(homeDir); err != nil {
+		return nil, fmt.Errorf("mihomo: init config: %w", err)
+	}
 	route.SetEmbedMode(true)
 	return &Runtime{
-		homeDir:    opts.HomeDir,
+		homeDir:    homeDir,
 		controller: opts.ControllerAddr,
 		secret:     opts.Secret,
 		client:     &http.Client{Timeout: 10 * time.Second},

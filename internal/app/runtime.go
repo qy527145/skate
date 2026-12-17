@@ -1,0 +1,691 @@
+package app
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+
+	"skate/internal/core/mihomo"
+	"skate/internal/node"
+	"skate/internal/sysproxy"
+)
+
+const (
+	settingStrategy    = "strategy"
+	settingMixedPort   = "mixedPort"
+	settingSystemProxy = "systemProxy"
+	settingDelayURL    = "delayTestUrl"
+	settingSpeedURL    = "speedTestUrl"
+
+	defaultSpeedTestURL = "https://speed.cloudflare.com/__down?bytes=25000000"
+)
+
+// GroupView describes one proxy group of the running strategy.
+type GroupView struct {
+	Name string   `json:"name"`
+	Type string   `json:"type"`
+	Now  string   `json:"now"`
+	All  []string `json:"all"`
+}
+
+// RuntimeStatus is the kernel state shown in the UI.
+type RuntimeStatus struct {
+	Running              bool        `json:"running"`
+	Phase                string      `json:"phase"` // stopped | running | probing
+	Strategy             string      `json:"strategy"`
+	MixedPort            int         `json:"mixedPort"`
+	ProbePort            int         `json:"probePort,omitempty"`
+	SystemProxy          bool        `json:"systemProxy"`
+	SystemProxySupported bool        `json:"systemProxySupported"`
+	SystemProxyRecovered bool        `json:"systemProxyRecovered,omitempty"`
+	KernelVersion        string      `json:"kernelVersion,omitempty"`
+	StartedAt            int64       `json:"startedAt,omitempty"`
+	LastError            string      `json:"lastError,omitempty"`
+	Groups               []GroupView `json:"groups,omitempty"`
+}
+
+// TrafficSample is one live traffic reading.
+type TrafficSample struct {
+	Up        int64 `json:"up"`
+	Down      int64 `json:"down"`
+	UpTotal   int64 `json:"upTotal"`
+	DownTotal int64 `json:"downTotal"`
+	Time      int64 `json:"time"`
+}
+
+// runtimeManager owns the embedded mihomo kernel and the system proxy for
+// the lifetime of Core. opMu serializes every operation that starts, stops
+// or reconfigures the kernel, including test sessions.
+type runtimeManager struct {
+	core *Core
+	opMu sync.Mutex
+	mu   sync.Mutex
+
+	rt       *mihomo.Runtime
+	ctrlPort int
+	ctrlAddr string
+	secret   string
+
+	running       bool
+	probeOnly     bool
+	mode          mihomo.StrategyMode
+	plan          *mihomo.Plan
+	probePlan     *mihomo.Plan
+	startedAt     int64
+	kernelVersion string
+	lastError     string
+
+	sysBackup  *sysproxy.Backup
+	sysEnabled bool
+}
+
+func newRuntimeManager(core *Core) *runtimeManager {
+	return &runtimeManager{core: core}
+}
+
+func randomSecret() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 16)
+	}
+	return hex.EncodeToString(b)
+}
+
+func (r *runtimeManager) testURL() string {
+	if v := r.core.getSetting(settingDelayURL, ""); v != "" {
+		return v
+	}
+	return mihomo.DefaultTestURL
+}
+
+func (r *runtimeManager) speedURL() string {
+	if v := r.core.getSetting(settingSpeedURL, ""); v != "" {
+		return v
+	}
+	return defaultSpeedTestURL
+}
+
+func (r *runtimeManager) runtimePtr() *mihomo.Runtime {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.rt
+}
+
+// ensureRuntimeLocked creates the Runtime object once, allocating a
+// controller port and secret. The caller must hold opMu.
+func (r *runtimeManager) ensureRuntimeLocked() (*mihomo.Runtime, error) {
+	if rt := r.runtimePtr(); rt != nil {
+		return rt, nil
+	}
+	if r.core.dataDir == "" {
+		return nil, errors.New("数据目录未初始化")
+	}
+	if r.ctrlAddr == "" {
+		port, err := mihomo.FreePort(0)
+		if err != nil {
+			return nil, err
+		}
+		r.ctrlPort = port
+		r.ctrlAddr = fmt.Sprintf("127.0.0.1:%d", port)
+		r.secret = randomSecret()
+	}
+	rt, err := mihomo.New(mihomo.Options{
+		HomeDir:        filepath.Join(r.core.dataDir, "mihomo"),
+		ControllerAddr: r.ctrlAddr,
+		Secret:         r.secret,
+	})
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	r.rt = rt
+	r.mu.Unlock()
+	return rt, nil
+}
+
+func (r *runtimeManager) enabledNodes() ([]node.Node, error) {
+	all, err := NewNodesService(r.core).ListNodes()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]node.Node, 0, len(all))
+	for _, n := range all {
+		if n.Enabled {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+// startKernelLocked applies plan and waits for the controller to answer.
+// The caller must hold opMu.
+func (r *runtimeManager) startKernelLocked(plan *mihomo.Plan) error {
+	rt, err := r.ensureRuntimeLocked()
+	if err != nil {
+		return err
+	}
+	if err := rt.Start(plan.Config); err != nil {
+		return fmt.Errorf("启动内核失败：%w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if err := rt.WaitReady(ctx); err != nil {
+		_ = rt.Stop()
+		return fmt.Errorf("内核未就绪：%w", err)
+	}
+	ver, _ := rt.Version(ctx)
+	r.mu.Lock()
+	r.kernelVersion = ver
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *runtimeManager) stopKernelLocked() {
+	rt := r.runtimePtr()
+	if rt != nil {
+		_ = rt.Stop()
+	}
+	r.mu.Lock()
+	r.running = false
+	r.probeOnly = false
+	r.plan = nil
+	r.probePlan = nil
+	r.startedAt = 0
+	r.mu.Unlock()
+}
+
+func (r *runtimeManager) setError(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err == nil {
+		r.lastError = ""
+		return
+	}
+	r.lastError = err.Error()
+}
+
+func parsePortSetting(core *Core, key string, def int) int {
+	v := core.getSetting(key, "")
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 || n > 65535 {
+		return def
+	}
+	return n
+}
+
+func (r *runtimeManager) start(strategy string, systemProxy bool) (RuntimeStatus, error) {
+	if strategy == "" {
+		strategy = r.core.getSetting(settingStrategy, string(mihomo.StrategyRule))
+	}
+	mode, err := mihomo.ParseStrategyMode(strategy)
+	if err != nil {
+		return r.status(), err
+	}
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+
+	r.mu.Lock()
+	already := r.running
+	r.mu.Unlock()
+	if already {
+		return r.status(), errors.New("代理已在运行")
+	}
+
+	nodes, err := r.enabledNodes()
+	if err != nil {
+		r.setError(err)
+		return r.status(), err
+	}
+	if len(nodes) == 0 {
+		err := errors.New("没有启用的节点，请先在「节点」页启用节点")
+		r.setError(err)
+		return r.status(), err
+	}
+	if _, err := r.ensureRuntimeLocked(); err != nil {
+		r.setError(err)
+		return r.status(), err
+	}
+	preferred := parsePortSetting(r.core, settingMixedPort, mihomo.DefaultMixedPort)
+	mixedPort, err := mihomo.FreePort(preferred)
+	if err != nil {
+		r.setError(err)
+		return r.status(), err
+	}
+	probePort, err := mihomo.FreePort(0)
+	if err != nil {
+		r.setError(err)
+		return r.status(), err
+	}
+	plan, err := mihomo.Compile(nodes, mihomo.CompileOptions{
+		Mode:       mode,
+		MixedPort:  mixedPort,
+		ProbePort:  probePort,
+		Controller: r.ctrlAddr,
+		Secret:     r.secret,
+		TestURL:    r.testURL(),
+	})
+	if err != nil {
+		r.setError(err)
+		return r.status(), err
+	}
+	if err := r.startKernelLocked(plan); err != nil {
+		r.setError(err)
+		return r.status(), err
+	}
+	r.mu.Lock()
+	r.running = true
+	r.mode = mode
+	r.plan = plan
+	r.startedAt = time.Now().Unix()
+	r.lastError = ""
+	r.mu.Unlock()
+	_ = r.core.setSetting(settingStrategy, string(mode))
+	_ = r.core.setSetting(settingSystemProxy, boolString(systemProxy))
+
+	if systemProxy {
+		if err := r.enableSystemProxyLocked(mixedPort); err != nil {
+			// Do not leave the kernel running when the user asked for the
+			// system proxy and it could not be applied.
+			r.stopKernelLocked()
+			r.setError(err)
+			return r.status(), err
+		}
+	}
+	return r.status(), nil
+}
+
+func (r *runtimeManager) stop() (RuntimeStatus, error) {
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	var firstErr error
+	if err := r.disableSystemProxyLocked(); err != nil {
+		firstErr = err
+	}
+	r.stopKernelLocked()
+	return r.status(), firstErr
+}
+
+func (r *runtimeManager) setStrategy(strategy string) (RuntimeStatus, error) {
+	mode, err := mihomo.ParseStrategyMode(strategy)
+	if err != nil {
+		return r.status(), err
+	}
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+
+	r.mu.Lock()
+	running := r.running
+	plan := r.plan
+	r.mu.Unlock()
+	if !running || plan == nil || plan.Mode == mode {
+		if err := r.core.setSetting(settingStrategy, string(mode)); err != nil {
+			return r.status(), err
+		}
+		r.mu.Lock()
+		r.mode = mode
+		r.mu.Unlock()
+		return r.status(), nil
+	}
+
+	nodes, err := r.enabledNodes()
+	if err != nil {
+		return r.status(), err
+	}
+	newPlan, err := mihomo.Compile(nodes, mihomo.CompileOptions{
+		Mode:       mode,
+		MixedPort:  plan.MixedPort,
+		ProbePort:  plan.ProbePort,
+		Controller: r.ctrlAddr,
+		Secret:     r.secret,
+		TestURL:    r.testURL(),
+	})
+	if err != nil {
+		return r.status(), err
+	}
+	rt := r.runtimePtr()
+	if rt == nil {
+		return r.status(), errors.New("内核未运行")
+	}
+	if err := rt.Reload(newPlan.Config); err != nil {
+		// Reload validates before touching the running config, so the old
+		// strategy is still active.
+		return r.status(), fmt.Errorf("切换策略失败：%w", err)
+	}
+	if err := r.core.setSetting(settingStrategy, string(mode)); err != nil {
+		return r.status(), err
+	}
+	r.mu.Lock()
+	r.plan = newPlan
+	r.mode = mode
+	r.lastError = ""
+	r.mu.Unlock()
+	return r.status(), nil
+}
+
+func (r *runtimeManager) setSystemProxy(enabled bool) (RuntimeStatus, error) {
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+
+	r.mu.Lock()
+	sysEnabled := r.sysEnabled
+	running := r.running
+	plan := r.plan
+	r.mu.Unlock()
+
+	if enabled {
+		if sysEnabled {
+			return r.status(), nil
+		}
+		if !running || plan == nil {
+			return r.status(), errors.New("请先开启代理")
+		}
+		if err := r.enableSystemProxyLocked(plan.MixedPort); err != nil {
+			return r.status(), err
+		}
+	} else {
+		if !sysEnabled {
+			return r.status(), nil
+		}
+		if err := r.disableSystemProxyLocked(); err != nil {
+			return r.status(), err
+		}
+	}
+	_ = r.core.setSetting(settingSystemProxy, boolString(enabled))
+	return r.status(), nil
+}
+
+func (r *runtimeManager) enableSystemProxyLocked(port int) error {
+	mgr := r.core.sysproxyManager()
+	if mgr == nil {
+		return errors.New("数据目录未初始化")
+	}
+	if !mgr.Available() {
+		return sysproxy.ErrUnsupported
+	}
+	backup, err := mgr.Enable("127.0.0.1", port)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.sysBackup = &backup
+	r.sysEnabled = true
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *runtimeManager) disableSystemProxyLocked() error {
+	mgr := r.core.sysproxyManager()
+	r.mu.Lock()
+	backup := r.sysBackup
+	r.mu.Unlock()
+	if mgr == nil || backup == nil {
+		r.mu.Lock()
+		r.sysEnabled = false
+		r.sysBackup = nil
+		r.mu.Unlock()
+		return nil
+	}
+	if err := mgr.Restore(*backup); err != nil {
+		return fmt.Errorf("恢复系统代理失败：%w", err)
+	}
+	r.mu.Lock()
+	r.sysEnabled = false
+	r.sysBackup = nil
+	r.mu.Unlock()
+	return nil
+}
+
+// shutdown stops everything on application exit.
+func (r *runtimeManager) shutdown() {
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	_ = r.disableSystemProxyLocked()
+	r.stopKernelLocked()
+	r.mu.Lock()
+	r.rt = nil
+	r.mu.Unlock()
+}
+
+func (r *runtimeManager) status() RuntimeStatus {
+	r.mu.Lock()
+	running := r.running
+	probeOnly := r.probeOnly
+	mode := r.mode
+	plan := r.plan
+	startedAt := r.startedAt
+	kernelVersion := r.kernelVersion
+	lastError := r.lastError
+	sysEnabled := r.sysEnabled
+	rt := r.rt
+	r.mu.Unlock()
+
+	if mode == "" {
+		mode, _ = mihomo.ParseStrategyMode(r.core.getSetting(settingStrategy, string(mihomo.StrategyRule)))
+	}
+	phase := "stopped"
+	if probeOnly {
+		phase = "probing"
+	} else if running {
+		phase = "running"
+	}
+	st := RuntimeStatus{
+		Running:              running,
+		Phase:                phase,
+		Strategy:             string(mode),
+		SystemProxy:          sysEnabled,
+		SystemProxySupported: r.core.systemProxySupported(),
+		SystemProxyRecovered: r.core.proxyRecovered(),
+		KernelVersion:        kernelVersion,
+		StartedAt:            startedAt,
+		LastError:            lastError,
+	}
+	if plan != nil {
+		st.MixedPort = plan.MixedPort
+		st.ProbePort = plan.ProbePort
+	}
+	if running && plan != nil && rt != nil {
+		st.Groups = r.groupViews(rt, plan)
+	}
+	return st
+}
+
+func (r *runtimeManager) groupViews(rt *mihomo.Runtime, plan *mihomo.Plan) []GroupView {
+	if len(plan.Groups) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+	defer cancel()
+	proxies, err := rt.Proxies(ctx)
+	if err != nil {
+		return nil
+	}
+	out := make([]GroupView, 0, len(plan.Groups))
+	for _, name := range plan.Groups {
+		p, ok := proxies[name]
+		if !ok {
+			continue
+		}
+		out = append(out, GroupView{Name: name, Type: p.Type, Now: p.Now, All: p.All})
+	}
+	return out
+}
+
+// planForTestLocked returns the kernel plan to test against. When the user
+// proxy is stopped it starts a probe-only kernel, which the caller must stop
+// by calling stopProbeLocked when the returned bool is true. The caller must
+// hold opMu.
+func (r *runtimeManager) planForTestLocked(nodes []node.Node) (*mihomo.Plan, bool, error) {
+	r.mu.Lock()
+	running := r.running
+	plan := r.plan
+	probeOnly := r.probeOnly
+	probePlan := r.probePlan
+	r.mu.Unlock()
+	if running && plan != nil {
+		return plan, false, nil
+	}
+	if probeOnly && probePlan != nil {
+		return probePlan, false, nil
+	}
+	if _, err := r.ensureRuntimeLocked(); err != nil {
+		return nil, false, err
+	}
+	probePort, err := mihomo.FreePort(0)
+	if err != nil {
+		return nil, false, err
+	}
+	p, err := mihomo.Compile(nodes, mihomo.CompileOptions{
+		ProbeOnly:  true,
+		ProbePort:  probePort,
+		Controller: r.ctrlAddr,
+		Secret:     r.secret,
+		TestURL:    r.testURL(),
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	if err := r.startKernelLocked(p); err != nil {
+		return nil, false, err
+	}
+	r.mu.Lock()
+	r.probeOnly = true
+	r.probePlan = p
+	r.mu.Unlock()
+	return p, true, nil
+}
+
+func (r *runtimeManager) stopProbeLocked() {
+	r.mu.Lock()
+	active := r.probeOnly
+	rt := r.rt
+	r.mu.Unlock()
+	if !active {
+		return
+	}
+	if rt != nil {
+		_ = rt.Stop()
+	}
+	r.mu.Lock()
+	r.probeOnly = false
+	r.probePlan = nil
+	r.mu.Unlock()
+}
+
+func boolString(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
+}
+
+// RuntimeService exposes kernel lifecycle and group selection to the UI.
+type RuntimeService struct{ core *Core }
+
+// NewRuntimeService binds a RuntimeService to core.
+func NewRuntimeService(core *Core) *RuntimeService { return &RuntimeService{core: core} }
+
+// Status returns the current runtime state.
+func (s *RuntimeService) Status() RuntimeStatus {
+	return s.core.rtm.status()
+}
+
+// Start compiles the enabled nodes into the core and starts the proxy. It
+// optionally points the system proxy at the local mixed port.
+func (s *RuntimeService) Start(strategy string, systemProxy bool) (RuntimeStatus, error) {
+	return s.core.rtm.start(strategy, systemProxy)
+}
+
+// Stop stops the proxy and restores the system proxy.
+func (s *RuntimeService) Stop() (RuntimeStatus, error) {
+	return s.core.rtm.stop()
+}
+
+// SetStrategy switches the built-in strategy, hot reloading when running.
+func (s *RuntimeService) SetStrategy(strategy string) (RuntimeStatus, error) {
+	return s.core.rtm.setStrategy(strategy)
+}
+
+// SetSystemProxy turns the system proxy on or off while running.
+func (s *RuntimeService) SetSystemProxy(enabled bool) (RuntimeStatus, error) {
+	return s.core.rtm.setSystemProxy(enabled)
+}
+
+// SelectGroup switches a select group to the given kernel proxy name.
+func (s *RuntimeService) SelectGroup(group, node string) error {
+	rt := s.core.rtm.runtimePtr()
+	if rt == nil || !s.core.rtm.status().Running {
+		return errors.New("代理未运行")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return rt.Select(ctx, group, node)
+}
+
+// Proxies returns the kernel's proxies and groups with their current state.
+func (s *RuntimeService) Proxies() (map[string]mihomo.ProxyInfo, error) {
+	if !s.core.rtm.status().Running {
+		return nil, errors.New("代理未运行")
+	}
+	rt := s.core.rtm.runtimePtr()
+	if rt == nil {
+		return nil, errors.New("代理未运行")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return rt.Proxies(ctx)
+}
+
+// WatchTraffic streams live traffic samples until the call is canceled or
+// the kernel stops.
+func (s *RuntimeService) WatchTraffic(ctx context.Context, ch *mygo.Channel[TrafficSample]) error {
+	r := s.core.rtm
+	r.mu.Lock()
+	rt := r.rt
+	running := r.running
+	r.mu.Unlock()
+	if !running || rt == nil {
+		return nil
+	}
+	stream, err := rt.Traffic(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
+	for t := range stream {
+		sample := TrafficSample{
+			Up:        t.Up,
+			Down:      t.Down,
+			UpTotal:   t.UpTotal,
+			DownTotal: t.DownTotal,
+			Time:      time.Now().UnixMilli(),
+		}
+		if ch != nil {
+			if err := ch.Send(sample); err != nil {
+				return nil
+			}
+		}
+	}
+	return nil
+}
+
+// systemProxySupported reports whether this platform can set the system
+// proxy.
+func (c *Core) systemProxySupported() bool {
+	if mgr := c.sysproxyManager(); mgr != nil {
+		return mgr.Available()
+	}
+	return false
+}
