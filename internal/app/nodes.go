@@ -1,0 +1,550 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"skate/internal/node"
+	"skate/internal/probe"
+	"skate/internal/subscription"
+)
+
+// Subscription is a saved subscription source.
+type Subscription struct {
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	URL       string            `json:"url"`
+	Enabled   bool              `json:"enabled"`
+	UserAgent string            `json:"userAgent"`
+	UseProxy  bool              `json:"useProxy"`
+	Info      subscription.Info `json:"info"`
+	UpdatedAt int64             `json:"updatedAt"`
+	LastError string            `json:"lastError"`
+	NodeCount int               `json:"nodeCount"`
+}
+
+// PreviewResult summarizes a parse before saving.
+type PreviewResult struct {
+	Format string            `json:"format"`
+	Nodes  []node.Node       `json:"nodes"`
+	Errors []node.ParseError `json:"errors"`
+	Info   subscription.Info `json:"info"`
+}
+
+// NodeTest is a stored test outcome for a node.
+type NodeTest struct {
+	NodeID   string  `json:"nodeId"`
+	Kind     string  `json:"kind"` // tcping | delay | speed
+	Value    float64 `json:"value"`
+	Error    string  `json:"error"`
+	TestedAt int64   `json:"testedAt"`
+}
+
+// NodesService manages subscriptions, nodes and their connectivity tests.
+type NodesService struct {
+	core *Core
+}
+
+// NewNodesService binds a NodesService to core.
+func NewNodesService(core *Core) *NodesService { return &NodesService{core: core} }
+
+// PreviewLinks parses pasted share links without saving them.
+func (s *NodesService) PreviewLinks(text string) PreviewResult {
+	res := node.ParseLinks(text)
+	return PreviewResult{Format: "links", Nodes: res.Nodes, Errors: res.Errors}
+}
+
+// PreviewSubscriptionBody parses subscription content without saving it.
+func (s *NodesService) PreviewSubscriptionBody(body string) (PreviewResult, error) {
+	res, format, err := subscription.DetectAndParse([]byte(body))
+	if err != nil {
+		return PreviewResult{}, err
+	}
+	return PreviewResult{Format: format, Nodes: res.Nodes, Errors: res.Errors}, nil
+}
+
+// PreviewSubscription fetches a subscription URL and parses it without saving.
+func (s *NodesService) PreviewSubscription(rawURL, userAgent string) (PreviewResult, error) {
+	fetched, err := subscription.Fetch(context.Background(), rawURL, subscription.FetchOptions{UserAgent: userAgent})
+	if err != nil {
+		return PreviewResult{}, err
+	}
+	res, format, err := subscription.DetectAndParse(fetched.Body)
+	if err != nil {
+		return PreviewResult{}, err
+	}
+	return PreviewResult{Format: format, Nodes: res.Nodes, Errors: res.Errors, Info: fetched.Info}, nil
+}
+
+// ListSubscriptions returns all saved subscriptions with node counts.
+func (s *NodesService) ListSubscriptions() ([]Subscription, error) {
+	st, err := s.core.db()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := st.DB().Query(`SELECT s.id, s.name, s.url, s.enabled, s.user_agent, s.use_proxy, s.info, s.updated_at, s.last_error,
+		(SELECT count(*) FROM nodes n WHERE n.subscription_id = s.id)
+		FROM subscriptions s ORDER BY s.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Subscription{}
+	for rows.Next() {
+		var sub Subscription
+		var enabled, useProxy int
+		var infoJSON string
+		if err := rows.Scan(&sub.ID, &sub.Name, &sub.URL, &enabled, &sub.UserAgent, &useProxy, &infoJSON, &sub.UpdatedAt, &sub.LastError, &sub.NodeCount); err != nil {
+			return nil, err
+		}
+		sub.Enabled = enabled != 0
+		sub.UseProxy = useProxy != 0
+		_ = json.Unmarshal([]byte(infoJSON), &sub.Info)
+		out = append(out, sub)
+	}
+	return out, rows.Err()
+}
+
+// AddSubscription fetches the URL, parses it and saves the subscription and
+// its nodes after a successful parse.
+func (s *NodesService) AddSubscription(name, rawURL, userAgent string, useProxy bool) (Subscription, error) {
+	return s.addOrUpdateSubscription(context.Background(), "", name, rawURL, userAgent, useProxy)
+}
+
+// RefreshSubscription re-fetches a subscription and merges its nodes,
+// preserving node IDs and user overrides for unchanged nodes.
+func (s *NodesService) RefreshSubscription(id string) (Subscription, error) {
+	st, err := s.core.db()
+	if err != nil {
+		return Subscription{}, err
+	}
+	var name, rawURL, ua string
+	var useProxy int
+	err = st.DB().QueryRow(`SELECT name, url, user_agent, use_proxy FROM subscriptions WHERE id=?`, id).Scan(&name, &rawURL, &ua, &useProxy)
+	if err != nil {
+		return Subscription{}, fmt.Errorf("subscription %q not found: %w", id, err)
+	}
+	return s.addOrUpdateSubscription(context.Background(), id, name, rawURL, ua, useProxy != 0)
+}
+
+func (s *NodesService) addOrUpdateSubscription(ctx context.Context, id, name, rawURL, userAgent string, useProxy bool) (Subscription, error) {
+	if strings.TrimSpace(rawURL) == "" {
+		return Subscription{}, errors.New("订阅地址不能为空")
+	}
+	if name == "" {
+		name = "订阅"
+	}
+	st, err := s.core.db()
+	if err != nil {
+		return Subscription{}, err
+	}
+	proxyURL := ""
+	if useProxy {
+		// Subscription fetches through the proxy are not wired to the kernel
+		// yet; refuse instead of silently fetching directly.
+		return Subscription{}, errors.New("经代理拉取订阅将在后续版本提供")
+	}
+	fetched, err := subscription.Fetch(ctx, rawURL, subscription.FetchOptions{UserAgent: userAgent, ProxyURL: proxyURL})
+	if err != nil {
+		if id != "" {
+			_, _ = st.DB().Exec(`UPDATE subscriptions SET last_error=? WHERE id=?`, err.Error(), id)
+		}
+		return Subscription{}, err
+	}
+	res, format, err := subscription.DetectAndParse(fetched.Body)
+	_ = format
+	if err != nil {
+		if id != "" {
+			_, _ = st.DB().Exec(`UPDATE subscriptions SET last_error=? WHERE id=?`, err.Error(), id)
+		}
+		return Subscription{}, err
+	}
+	if len(res.Nodes) == 0 {
+		msg := "订阅中没有可解析的节点"
+		if id != "" {
+			_, _ = st.DB().Exec(`UPDATE subscriptions SET last_error=? WHERE id=?`, msg, id)
+		}
+		return Subscription{}, errors.New(msg)
+	}
+	now := time.Now().Unix()
+	if id == "" {
+		id = newID("sub")
+		_, err = st.DB().Exec(`INSERT INTO subscriptions(id,name,url,enabled,user_agent,use_proxy,info,updated_at,last_error) VALUES(?,?,?,?,?,?,?,?,'')`,
+			id, name, rawURL, 1, userAgent, boolInt(useProxy), mustJSON(fetched.Info), now)
+		if err != nil {
+			return Subscription{}, err
+		}
+	} else {
+		_, err = st.DB().Exec(`UPDATE subscriptions SET name=?, url=?, user_agent=?, use_proxy=?, info=?, updated_at=?, last_error='' WHERE id=?`,
+			name, rawURL, userAgent, boolInt(useProxy), mustJSON(fetched.Info), now, id)
+		if err != nil {
+			return Subscription{}, err
+		}
+	}
+	if err := s.mergeSubscriptionNodes(id, res.Nodes, now); err != nil {
+		return Subscription{}, err
+	}
+	subs, err := s.ListSubscriptions()
+	if err != nil {
+		return Subscription{}, err
+	}
+	for _, sub := range subs {
+		if sub.ID == id {
+			return sub, nil
+		}
+	}
+	return Subscription{}, errors.New("subscription disappeared after save")
+}
+
+// mergeSubscriptionNodes upserts by fingerprint: existing nodes keep their ID
+// and user overrides (renamed, enabled), removed nodes are deleted.
+func (s *NodesService) mergeSubscriptionNodes(subID string, incoming []node.Node, now int64) error {
+	st, err := s.core.db()
+	if err != nil {
+		return err
+	}
+	tx, err := st.DB().Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	type existing struct {
+		id      string
+		name    string
+		enabled bool
+		renamed bool
+	}
+	rows, err := tx.Query(`SELECT id, name, enabled, data FROM nodes WHERE subscription_id=?`, subID)
+	if err != nil {
+		return err
+	}
+	byFP := map[string]existing{}
+	for rows.Next() {
+		var e existing
+		var data string
+		if err := rows.Scan(&e.id, &e.name, &e.enabled, &data); err != nil {
+			rows.Close()
+			return err
+		}
+		var old node.Node
+		_ = json.Unmarshal([]byte(data), &old)
+		e.renamed = old.Renamed
+		byFP[old.Fingerprint] = e
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	seen := map[string]bool{}
+	for _, n := range incoming {
+		fp := n.ComputeFingerprint()
+		seen[fp] = true
+		n.Fingerprint = fp
+		n.SubscriptionID = subID
+		n.Enabled = true
+		if old, ok := byFP[fp]; ok {
+			n.ID = old.id
+			n.Enabled = old.enabled
+			if old.renamed {
+				n.Name = old.name
+				n.Renamed = true
+			}
+			data := mustJSON(n)
+			if _, err := tx.Exec(`UPDATE nodes SET name=?, protocol=?, server=?, port=?, enabled=?, data=?, updated_at=? WHERE id=?`,
+				n.Name, n.Protocol, n.Server, n.Port, boolInt(n.Enabled), data, now, n.ID); err != nil {
+				return err
+			}
+		} else {
+			n.ID = newID("n")
+			data := mustJSON(n)
+			if _, err := tx.Exec(`INSERT INTO nodes(id,subscription_id,fingerprint,name,protocol,server,port,enabled,data,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+				n.ID, subID, fp, n.Name, n.Protocol, n.Server, n.Port, boolInt(n.Enabled), data, now, now); err != nil {
+				return err
+			}
+		}
+	}
+	// Remove nodes that are no longer in the subscription.
+	for fp, old := range byFP {
+		if !seen[fp] {
+			if _, err := tx.Exec(`DELETE FROM nodes WHERE id=?`, old.id); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+// ImportLinks parses and saves pasted share links as standalone nodes.
+func (s *NodesService) ImportLinks(text string) (PreviewResult, error) {
+	res := node.ParseLinks(text)
+	if len(res.Nodes) == 0 {
+		if len(res.Errors) > 0 {
+			return PreviewResult{Format: "links", Errors: res.Errors}, fmt.Errorf("没有解析出有效节点：%s", res.Errors[0].Reason)
+		}
+		return PreviewResult{Format: "links"}, errors.New("没有可导入的节点")
+	}
+	st, err := s.core.db()
+	if err != nil {
+		return PreviewResult{}, err
+	}
+	now := time.Now().Unix()
+	tx, err := st.DB().Begin()
+	if err != nil {
+		return PreviewResult{}, err
+	}
+	defer tx.Rollback()
+	for i := range res.Nodes {
+		n := &res.Nodes[i]
+		fp := n.ComputeFingerprint()
+		n.Fingerprint = fp
+		var exists string
+		err := tx.QueryRow(`SELECT id FROM nodes WHERE fingerprint=? AND subscription_id=''`, fp).Scan(&exists)
+		if err == nil {
+			// Keep the existing manual node, avoid duplicates.
+			n.ID = exists
+			continue
+		}
+		n.ID = newID("n")
+		n.Enabled = true
+		if _, err := tx.Exec(`INSERT INTO nodes(id,subscription_id,fingerprint,name,protocol,server,port,enabled,data,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+			n.ID, "", fp, n.Name, n.Protocol, n.Server, n.Port, 1, mustJSON(*n), now, now); err != nil {
+			return PreviewResult{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return PreviewResult{}, err
+	}
+	return PreviewResult{Format: "links", Nodes: res.Nodes, Errors: res.Errors}, nil
+}
+
+// DeleteSubscription removes a subscription and its nodes.
+func (s *NodesService) DeleteSubscription(id string) error {
+	st, err := s.core.db()
+	if err != nil {
+		return err
+	}
+	tx, err := st.DB().Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM nodes WHERE subscription_id=?`, id); err != nil {
+		return err
+	}
+	res, err := tx.Exec(`DELETE FROM subscriptions WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("subscription %q not found", id)
+	}
+	return tx.Commit()
+}
+
+// ListNodes returns all nodes ordered by subscription then name.
+func (s *NodesService) ListNodes() ([]node.Node, error) {
+	st, err := s.core.db()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := st.DB().Query(`SELECT data FROM nodes ORDER BY subscription_id, name COLLATE NOCASE`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []node.Node{}
+	for rows.Next() {
+		var data string
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
+		var n node.Node
+		if err := json.Unmarshal([]byte(data), &n); err != nil {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// SetNodeEnabled toggles a node's enabled state.
+func (s *NodesService) SetNodeEnabled(id string, enabled bool) error {
+	st, err := s.core.db()
+	if err != nil {
+		return err
+	}
+	var data string
+	if err := st.DB().QueryRow(`SELECT data FROM nodes WHERE id=?`, id).Scan(&data); err != nil {
+		return fmt.Errorf("node %q not found: %w", id, err)
+	}
+	var n node.Node
+	if err := json.Unmarshal([]byte(data), &n); err != nil {
+		return err
+	}
+	n.Enabled = enabled
+	_, err = st.DB().Exec(`UPDATE nodes SET enabled=?, data=?, updated_at=? WHERE id=?`, boolInt(enabled), mustJSON(n), time.Now().Unix(), id)
+	return err
+}
+
+// RenameNode sets a user-visible name, marking the name as user-owned so a
+// subscription refresh does not overwrite it.
+func (s *NodesService) RenameNode(id, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errors.New("节点名称不能为空")
+	}
+	st, err := s.core.db()
+	if err != nil {
+		return err
+	}
+	var data string
+	if err := st.DB().QueryRow(`SELECT data FROM nodes WHERE id=?`, id).Scan(&data); err != nil {
+		return fmt.Errorf("node %q not found: %w", id, err)
+	}
+	var n node.Node
+	if err := json.Unmarshal([]byte(data), &n); err != nil {
+		return err
+	}
+	n.Name = name
+	n.Renamed = true
+	_, err = st.DB().Exec(`UPDATE nodes SET name=?, data=?, updated_at=? WHERE id=?`, name, mustJSON(n), time.Now().Unix(), id)
+	return err
+}
+
+// DeleteNode removes one node.
+func (s *NodesService) DeleteNode(id string) error {
+	st, err := s.core.db()
+	if err != nil {
+		return err
+	}
+	res, err := st.DB().Exec(`DELETE FROM nodes WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("node %q not found", id)
+	}
+	return nil
+}
+
+// NodeTestResult pairs a node with its stored test results.
+type NodeTestResult struct {
+	NodeID string              `json:"nodeId"`
+	Tests  map[string]NodeTest `json:"tests"`
+}
+
+// ListTests returns the stored test results for all nodes.
+func (s *NodesService) ListTests() (map[string]map[string]NodeTest, error) {
+	st, err := s.core.db()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := st.DB().Query(`SELECT node_id, kind, value, error, tested_at FROM node_results`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]map[string]NodeTest{}
+	for rows.Next() {
+		var tr NodeTest
+		if err := rows.Scan(&tr.NodeID, &tr.Kind, &tr.Value, &tr.Error, &tr.TestedAt); err != nil {
+			return nil, err
+		}
+		if out[tr.NodeID] == nil {
+			out[tr.NodeID] = map[string]NodeTest{}
+		}
+		out[tr.NodeID][tr.Kind] = tr
+	}
+	return out, rows.Err()
+}
+
+// TestTCPing runs TCP connectivity tests for the given node IDs (or all
+// enabled nodes when ids is empty) and stores the results.
+func (s *NodesService) TestTCPing(ids []string) (map[string]NodeTest, error) {
+	nodes, err := s.selectNodes(ids)
+	if err != nil {
+		return nil, err
+	}
+	targets := make([]probe.Target, 0, len(nodes))
+	byID := map[string]node.Node{}
+	for _, n := range nodes {
+		targets = append(targets, probe.Target{Key: n.ID, Host: n.Server, Port: n.Port})
+		byID[n.ID] = n
+	}
+	res := probe.TCPingAll(context.Background(), targets, 16, 5*time.Second)
+	now := time.Now().Unix()
+	out := make(map[string]NodeTest, len(res))
+	for id, r := range res {
+		tr := NodeTest{NodeID: id, Kind: "tcping", Value: float64(r.DelayMs), Error: r.Error, TestedAt: now}
+		out[id] = tr
+		if err := s.saveTest(tr); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (s *NodesService) selectNodes(ids []string) ([]node.Node, error) {
+	all, err := s.ListNodes()
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		out := make([]node.Node, 0, len(all))
+		for _, n := range all {
+			if n.Enabled {
+				out = append(out, n)
+			}
+		}
+		return out, nil
+	}
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	var out []node.Node
+	for _, n := range all {
+		if want[n.ID] {
+			out = append(out, n)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (s *NodesService) saveTest(tr NodeTest) error {
+	st, err := s.core.db()
+	if err != nil {
+		return err
+	}
+	_, err = st.DB().Exec(`INSERT INTO node_results(node_id, kind, value, error, tested_at) VALUES(?,?,?,?,?)
+		ON CONFLICT(node_id, kind) DO UPDATE SET value=excluded.value, error=excluded.error, tested_at=excluded.tested_at`,
+		tr.NodeID, tr.Kind, tr.Value, tr.Error, tr.TestedAt)
+	return err
+}
+
+func newID(prefix string) string {
+	return fmt.Sprintf("%s_%d", prefix, time.Now().UnixNano())
+}
+
+func mustJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}

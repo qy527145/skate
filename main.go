@@ -12,6 +12,7 @@ func main() {
 	core := app.NewCore("")
 	mygo.Bind(app.NewAppService(core))
 	mygo.Bind(app.NewSettingsService(core))
+	mygo.Bind(app.NewNodesService(core))
 
 	mygo.App.WhenReady(func() {
 		dataDir, err := mygo.App.Path(mygo.PathUserData)

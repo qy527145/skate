@@ -13,6 +13,95 @@ export interface Info {
   dataDir: string;
 }
 
+export interface Node {
+  id: string;
+  name: string;
+  protocol: string;
+  server: string;
+  port: number;
+  uuid?: string;
+  password?: string;
+  method?: string;
+  flow?: string;
+  alterId?: number;
+  security?: string;
+  plugin?: string;
+  pluginOpts?: string;
+  transport: Transport;
+  tls: TLS;
+  udp: boolean;
+  extra?: Record<string, unknown>;
+  enabled: boolean;
+  subscriptionId?: string;
+  fingerprint?: string;
+  renamed?: boolean;
+}
+
+/** NodeTest is a stored test outcome for a node. */
+export interface NodeTest {
+  nodeId: string;
+  /** tcping | delay | speed */
+  kind: string;
+  value: number;
+  error: string;
+  testedAt: number;
+}
+
+export interface ParseError {
+  Index: number;
+  Raw: string;
+  Reason: string;
+}
+
+/** PreviewResult summarizes a parse before saving. */
+export interface PreviewResult {
+  format: string;
+  nodes: Node[];
+  errors: ParseError[];
+  info: SubscriptionInfo;
+}
+
+/** Subscription is a saved subscription source. */
+export interface Subscription {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  userAgent: string;
+  useProxy: boolean;
+  info: SubscriptionInfo;
+  updatedAt: number;
+  lastError: string;
+  nodeCount: number;
+}
+
+export interface SubscriptionInfo {
+  upload: number;
+  download: number;
+  total: number;
+  expire: number;
+}
+
+export interface TLS {
+  enabled?: boolean;
+  sni?: string;
+  insecure?: boolean;
+  fingerprint?: string;
+  alpn?: string[];
+  publicKey?: string;
+  shortId?: string;
+  spiderX?: string;
+}
+
+export interface Transport {
+  type?: string;
+  host?: string;
+  path?: string;
+  serviceName?: string;
+  headerType?: string;
+  mode?: string;
+}
+
 // ---- Services ----
 
 /** AppService exposes app-level information to the frontend. */
@@ -27,4 +116,48 @@ export const SettingsService = {
   all: bind<[], Record<string, string>>("SettingsService.All", () => []),
   /** Set stores one setting. */
   set: bind<[string, string], void>("SettingsService.Set", (key: string, value: string) => [key, value]),
+} as const;
+
+/** NodesService manages subscriptions, nodes and their connectivity tests. */
+export const NodesService = {
+  /**
+   * AddSubscription fetches the URL, parses it and saves the subscription and
+   * its nodes after a successful parse.
+   */
+  addSubscription: bind<[string, string, string, boolean], Subscription>("NodesService.AddSubscription", (name: string, rawURL: string, userAgent: string, useProxy: boolean) => [name, rawURL, userAgent, useProxy]),
+  /** DeleteNode removes one node. */
+  deleteNode: bind<[string], void>("NodesService.DeleteNode", (id: string) => [id]),
+  /** DeleteSubscription removes a subscription and its nodes. */
+  deleteSubscription: bind<[string], void>("NodesService.DeleteSubscription", (id: string) => [id]),
+  /** ImportLinks parses and saves pasted share links as standalone nodes. */
+  importLinks: bind<[string], PreviewResult>("NodesService.ImportLinks", (text: string) => [text]),
+  /** ListNodes returns all nodes ordered by subscription then name. */
+  listNodes: bind<[], Node[]>("NodesService.ListNodes", () => []),
+  /** ListSubscriptions returns all saved subscriptions with node counts. */
+  listSubscriptions: bind<[], Subscription[]>("NodesService.ListSubscriptions", () => []),
+  /** ListTests returns the stored test results for all nodes. */
+  listTests: bind<[], Record<string, Record<string, NodeTest>>>("NodesService.ListTests", () => []),
+  /** PreviewLinks parses pasted share links without saving them. */
+  previewLinks: bind<[string], PreviewResult>("NodesService.PreviewLinks", (text: string) => [text]),
+  /** PreviewSubscription fetches a subscription URL and parses it without saving. */
+  previewSubscription: bind<[string, string], PreviewResult>("NodesService.PreviewSubscription", (rawURL: string, userAgent: string) => [rawURL, userAgent]),
+  /** PreviewSubscriptionBody parses subscription content without saving it. */
+  previewSubscriptionBody: bind<[string], PreviewResult>("NodesService.PreviewSubscriptionBody", (body: string) => [body]),
+  /**
+   * RefreshSubscription re-fetches a subscription and merges its nodes,
+   * preserving node IDs and user overrides for unchanged nodes.
+   */
+  refreshSubscription: bind<[string], Subscription>("NodesService.RefreshSubscription", (id: string) => [id]),
+  /**
+   * RenameNode sets a user-visible name, marking the name as user-owned so a
+   * subscription refresh does not overwrite it.
+   */
+  renameNode: bind<[string, string], void>("NodesService.RenameNode", (id: string, name: string) => [id, name]),
+  /** SetNodeEnabled toggles a node's enabled state. */
+  setNodeEnabled: bind<[string, boolean], void>("NodesService.SetNodeEnabled", (id: string, enabled: boolean) => [id, enabled]),
+  /**
+   * TestTCPing runs TCP connectivity tests for the given node IDs (or all
+   * enabled nodes when ids is empty) and stores the results.
+   */
+  testTCPing: bind<[string[]], Record<string, NodeTest>>("NodesService.TestTCPing", (ids: string[]) => [ids]),
 } as const;

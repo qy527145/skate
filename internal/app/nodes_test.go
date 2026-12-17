@@ -1,0 +1,184 @@
+package app
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+const twoLinks = "trojan://pw1@a.example.com:443?sni=a.example.com#A\nvless://11111111-2222-3333-4444-555555555555@b.example.com:8443?security=tls&sni=b.example.com#B\n"
+
+func newTestNodesService(t *testing.T) (*NodesService, *Core) {
+	t.Helper()
+	core := NewCore(t.TempDir())
+	if err := core.Open(); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(core.Close)
+	return NewNodesService(core), core
+}
+
+func TestPreviewLinks(t *testing.T) {
+	svc, _ := newTestNodesService(t)
+	res := svc.PreviewLinks(twoLinks + "garbage\n")
+	if len(res.Nodes) != 2 || len(res.Errors) != 1 {
+		t.Fatalf("preview = %+v", res)
+	}
+}
+
+func TestImportLinksAndList(t *testing.T) {
+	svc, _ := newTestNodesService(t)
+	if _, err := svc.ImportLinks(twoLinks); err != nil {
+		t.Fatal(err)
+	}
+	nodes, err := svc.ListNodes()
+	if err != nil || len(nodes) != 2 {
+		t.Fatalf("list = %d, %v", len(nodes), err)
+	}
+	// Re-importing the same links must not duplicate nodes.
+	if _, err := svc.ImportLinks(twoLinks); err != nil {
+		t.Fatal(err)
+	}
+	nodes, _ = svc.ListNodes()
+	if len(nodes) != 2 {
+		t.Fatalf("after reimport nodes = %d", len(nodes))
+	}
+	if _, err := svc.ImportLinks("bad link"); err == nil {
+		t.Fatal("expected error for bad links")
+	}
+}
+
+func TestNodeEnableRenameDelete(t *testing.T) {
+	svc, _ := newTestNodesService(t)
+	if _, err := svc.ImportLinks(twoLinks); err != nil {
+		t.Fatal(err)
+	}
+	nodes, _ := svc.ListNodes()
+	id := nodes[0].ID
+	if err := svc.SetNodeEnabled(id, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RenameNode(id, " 新名字 "); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RenameNode(id, ""); err == nil {
+		t.Fatal("empty rename should fail")
+	}
+	nodes, _ = svc.ListNodes()
+	for _, n := range nodes {
+		if n.ID == id {
+			if n.Enabled || n.Name != "新名字" {
+				t.Fatalf("node = %+v", n)
+			}
+		}
+	}
+	if err := svc.DeleteNode(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteNode(id); err == nil {
+		t.Fatal("second delete should fail")
+	}
+}
+
+func TestSubscriptionAddRefreshPreservesOverrides(t *testing.T) {
+	body := twoLinks
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("subscription-userinfo", "upload=10; download=20; total=100; expire=99")
+		w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	svc, _ := newTestNodesService(t)
+	sub, err := svc.AddSubscription("我的订阅", srv.URL, "ag", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sub.NodeCount != 2 || sub.Info.Total != 100 || !sub.Enabled {
+		t.Fatalf("sub = %+v", sub)
+	}
+	nodes, _ := svc.ListNodes()
+	renameID := nodes[0].ID
+	if err := svc.RenameNode(renameID, "自定义名"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetNodeEnabled(renameID, false); err != nil {
+		t.Fatal(err)
+	}
+	// Subscription update removes one node and adds another.
+	body = "trojan://pw1@a.example.com:443?sni=a.example.com#A-renamed-upstream\n" +
+		"vless://22222222-2222-3333-4444-555555555555@c.example.com:443?security=tls#C\n"
+	sub, err = svc.RefreshSubscription(sub.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sub.NodeCount != 2 {
+		t.Fatalf("node count = %d", sub.NodeCount)
+	}
+	nodes, _ = svc.ListNodes()
+	byName := map[string]int{}
+	for _, n := range nodes {
+		byName[n.Name]++
+	}
+	if byName["自定义名"] != 1 || byName["C"] != 1 {
+		t.Fatalf("names = %+v", byName)
+	}
+	if nodes[0].ID == "" {
+		t.Fatal("missing node ids")
+	}
+	subs, _ := svc.ListSubscriptions()
+	if len(subs) != 1 || subs[0].NodeCount != 2 {
+		t.Fatalf("subs = %+v", subs)
+	}
+	if err := svc.DeleteSubscription(sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	if nodes, _ := svc.ListNodes(); len(nodes) != 0 {
+		t.Fatalf("nodes after delete = %d", len(nodes))
+	}
+}
+
+func TestSubscriptionErrors(t *testing.T) {
+	svc, _ := newTestNodesService(t)
+	if _, err := svc.AddSubscription("x", "", "", false); err == nil {
+		t.Fatal("empty url should fail")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("nothing useful"))
+	}))
+	defer srv.Close()
+	if _, err := svc.AddSubscription("x", srv.URL, "", false); err == nil {
+		t.Fatal("unparseable body should fail")
+	}
+	if _, err := svc.AddSubscription("x", "http://example.com", "", true); err == nil {
+		t.Fatal("proxy fetch should fail as unsupported")
+	}
+	if _, err := svc.RefreshSubscription("missing"); err == nil {
+		t.Fatal("missing subscription should fail")
+	}
+	if err := svc.DeleteSubscription("missing"); err == nil {
+		t.Fatal("deleting missing subscription should fail")
+	}
+}
+
+func TestTestTCPing(t *testing.T) {
+	svc, _ := newTestNodesService(t)
+	if _, err := svc.ImportLinks("trojan://pw@127.0.0.1:1#local\n"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.TestTCPing(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 1 {
+		t.Fatalf("results = %+v", res)
+	}
+	for _, tr := range res {
+		if tr.Kind != "tcping" || tr.Error == "" {
+			t.Fatalf("port 1 should fail: %+v", tr)
+		}
+	}
+	stored, err := svc.ListTests()
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("stored = %+v, %v", stored, err)
+	}
+}
