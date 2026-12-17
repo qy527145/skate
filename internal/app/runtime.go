@@ -8,18 +8,22 @@ import (
 	"fmt"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 
+	"skate/internal/assets"
+	"skate/internal/compiler"
 	"skate/internal/core/mihomo"
+	"skate/internal/model"
 	"skate/internal/node"
+	"skate/internal/strategy"
 	"skate/internal/sysproxy"
 )
 
 const (
-	settingStrategy    = "strategy"
 	settingMixedPort   = "mixedPort"
 	settingSystemProxy = "systemProxy"
 	settingDelayURL    = "delayTestUrl"
@@ -28,12 +32,21 @@ const (
 	defaultSpeedTestURL = "https://speed.cloudflare.com/__down?bytes=25000000"
 )
 
+// GroupMember maps a group member node to its kernel proxy name.
+type GroupMember struct {
+	NodeID string `json:"nodeId"`
+	Name   string `json:"name"`
+}
+
 // GroupView describes one proxy group of the running strategy.
 type GroupView struct {
-	Name string   `json:"name"`
-	Type string   `json:"type"`
-	Now  string   `json:"now"`
-	All  []string `json:"all"`
+	ID        string        `json:"id"`
+	Name      string        `json:"name"`
+	Type      string        `json:"type"`
+	Now       string        `json:"now"`
+	NowNodeID string        `json:"nowNodeId,omitempty"`
+	All       []string      `json:"all"`
+	Members   []GroupMember `json:"members,omitempty"`
 }
 
 // RuntimeStatus is the kernel state shown in the UI.
@@ -41,6 +54,7 @@ type RuntimeStatus struct {
 	Running              bool        `json:"running"`
 	Phase                string      `json:"phase"` // stopped | running | probing
 	Strategy             string      `json:"strategy"`
+	StrategyName         string      `json:"strategyName,omitempty"`
 	MixedPort            int         `json:"mixedPort"`
 	ProbePort            int         `json:"probePort,omitempty"`
 	SystemProxy          bool        `json:"systemProxy"`
@@ -76,9 +90,10 @@ type runtimeManager struct {
 
 	running       bool
 	probeOnly     bool
-	mode          mihomo.StrategyMode
-	plan          *mihomo.Plan
-	probePlan     *mihomo.Plan
+	strategyID    string
+	strategyName  string
+	plan          *compiler.Result
+	probePlan     *compiler.Result
 	startedAt     int64
 	kernelVersion string
 	lastError     string
@@ -137,8 +152,12 @@ func (r *runtimeManager) ensureRuntimeLocked() (*mihomo.Runtime, error) {
 		r.ctrlAddr = fmt.Sprintf("127.0.0.1:%d", port)
 		r.secret = randomSecret()
 	}
+	home := filepath.Join(r.core.dataDir, "mihomo")
+	if _, err := assets.Ensure(home); err != nil {
+		return nil, fmt.Errorf("准备内置规则数据失败：%w", err)
+	}
 	rt, err := mihomo.New(mihomo.Options{
-		HomeDir:        filepath.Join(r.core.dataDir, "mihomo"),
+		HomeDir:        home,
 		ControllerAddr: r.ctrlAddr,
 		Secret:         r.secret,
 	})
@@ -151,23 +170,38 @@ func (r *runtimeManager) ensureRuntimeLocked() (*mihomo.Runtime, error) {
 	return rt, nil
 }
 
-func (r *runtimeManager) enabledNodes() ([]node.Node, error) {
-	all, err := NewNodesService(r.core).ListNodes()
+// compileStrategy loads a strategy and its persisted selections and
+// compiles it into a kernel configuration bound to the given ports.
+func (r *runtimeManager) compileStrategy(strategyID string, mixedPort, probePort int) (*compiler.Result, model.Strategy, error) {
+	row, err := r.core.loadStrategyRow(strategyID)
 	if err != nil {
-		return nil, err
+		return nil, model.Strategy{}, err
 	}
-	out := make([]node.Node, 0, len(all))
-	for _, n := range all {
-		if n.Enabled {
-			out = append(out, n)
-		}
+	sel, err := r.core.loadSelections(strategyID)
+	if err != nil {
+		return nil, model.Strategy{}, err
 	}
-	return out, nil
+	nodes, err := NewNodesService(r.core).ListNodes()
+	if err != nil {
+		return nil, model.Strategy{}, err
+	}
+	res, err := compiler.CompileStrategy(row.Data, nodes, compiler.Options{
+		MixedPort:  mixedPort,
+		ProbePort:  probePort,
+		Controller: r.ctrlAddr,
+		Secret:     r.secret,
+		TestURL:    r.testURL(),
+		Selections: sel,
+	})
+	if err != nil {
+		return nil, model.Strategy{}, err
+	}
+	return res, row.Data, nil
 }
 
 // startKernelLocked applies plan and waits for the controller to answer.
 // The caller must hold opMu.
-func (r *runtimeManager) startKernelLocked(plan *mihomo.Plan) error {
+func (r *runtimeManager) startKernelLocked(plan *compiler.Result) error {
 	rt, err := r.ensureRuntimeLocked()
 	if err != nil {
 		return err
@@ -196,6 +230,8 @@ func (r *runtimeManager) stopKernelLocked() {
 	r.mu.Lock()
 	r.running = false
 	r.probeOnly = false
+	r.strategyID = ""
+	r.strategyName = ""
 	r.plan = nil
 	r.probePlan = nil
 	r.startedAt = 0
@@ -224,13 +260,9 @@ func parsePortSetting(core *Core, key string, def int) int {
 	return n
 }
 
-func (r *runtimeManager) start(strategy string, systemProxy bool) (RuntimeStatus, error) {
-	if strategy == "" {
-		strategy = r.core.getSetting(settingStrategy, string(mihomo.StrategyRule))
-	}
-	mode, err := mihomo.ParseStrategyMode(strategy)
-	if err != nil {
-		return r.status(), err
+func (r *runtimeManager) start(strategyID string, systemProxy bool) (RuntimeStatus, error) {
+	if strategyID == "" {
+		strategyID = r.core.activeStrategyID()
 	}
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
@@ -242,16 +274,6 @@ func (r *runtimeManager) start(strategy string, systemProxy bool) (RuntimeStatus
 		return r.status(), errors.New("代理已在运行")
 	}
 
-	nodes, err := r.enabledNodes()
-	if err != nil {
-		r.setError(err)
-		return r.status(), err
-	}
-	if len(nodes) == 0 {
-		err := errors.New("没有启用的节点，请先在「节点」页启用节点")
-		r.setError(err)
-		return r.status(), err
-	}
 	if _, err := r.ensureRuntimeLocked(); err != nil {
 		r.setError(err)
 		return r.status(), err
@@ -267,14 +289,14 @@ func (r *runtimeManager) start(strategy string, systemProxy bool) (RuntimeStatus
 		r.setError(err)
 		return r.status(), err
 	}
-	plan, err := mihomo.Compile(nodes, mihomo.CompileOptions{
-		Mode:       mode,
-		MixedPort:  mixedPort,
-		ProbePort:  probePort,
-		Controller: r.ctrlAddr,
-		Secret:     r.secret,
-		TestURL:    r.testURL(),
-	})
+	if mixedPort == probePort {
+		probePort, err = mihomo.FreePort(0)
+		if err != nil {
+			r.setError(err)
+			return r.status(), err
+		}
+	}
+	plan, st, err := r.compileStrategy(strategyID, mixedPort, probePort)
 	if err != nil {
 		r.setError(err)
 		return r.status(), err
@@ -285,12 +307,13 @@ func (r *runtimeManager) start(strategy string, systemProxy bool) (RuntimeStatus
 	}
 	r.mu.Lock()
 	r.running = true
-	r.mode = mode
+	r.strategyID = strategyID
+	r.strategyName = st.Name
 	r.plan = plan
 	r.startedAt = time.Now().Unix()
 	r.lastError = ""
 	r.mu.Unlock()
-	_ = r.core.setSetting(settingStrategy, string(mode))
+	_ = r.core.setSetting(settingActiveStrategy, strategyID)
 	_ = r.core.setSetting(settingSystemProxy, boolString(systemProxy))
 
 	if systemProxy {
@@ -316,40 +339,44 @@ func (r *runtimeManager) stop() (RuntimeStatus, error) {
 	return r.status(), firstErr
 }
 
-func (r *runtimeManager) setStrategy(strategy string) (RuntimeStatus, error) {
-	mode, err := mihomo.ParseStrategyMode(strategy)
-	if err != nil {
-		return r.status(), err
-	}
+func (r *runtimeManager) setStrategy(strategyID string) (RuntimeStatus, error) {
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
 
+	row, err := r.core.loadStrategyRow(strategyID)
+	if err != nil {
+		return r.status(), err
+	}
 	r.mu.Lock()
 	running := r.running
 	plan := r.plan
 	r.mu.Unlock()
-	if !running || plan == nil || plan.Mode == mode {
-		if err := r.core.setSetting(settingStrategy, string(mode)); err != nil {
+	if !running || plan == nil {
+		if r.core.activeStrategyID() == strategyID {
+			return r.status(), nil
+		}
+		// Stopped: make sure the strategy is structurally valid before
+		// making it the active choice.
+		nodes, _ := NewNodesService(r.core).ListNodes()
+		val := strategy.Validate(row.Data, nodes)
+		if !val.Valid {
+			msg := "策略校验未通过"
+			if len(val.Errors) > 0 {
+				msg = val.Errors[0].Message
+			}
+			return r.status(), errors.New(msg)
+		}
+		if err := r.core.setSetting(settingActiveStrategy, strategyID); err != nil {
 			return r.status(), err
 		}
 		r.mu.Lock()
-		r.mode = mode
+		r.strategyID = strategyID
+		r.strategyName = row.Data.Name
 		r.mu.Unlock()
 		return r.status(), nil
 	}
 
-	nodes, err := r.enabledNodes()
-	if err != nil {
-		return r.status(), err
-	}
-	newPlan, err := mihomo.Compile(nodes, mihomo.CompileOptions{
-		Mode:       mode,
-		MixedPort:  plan.MixedPort,
-		ProbePort:  plan.ProbePort,
-		Controller: r.ctrlAddr,
-		Secret:     r.secret,
-		TestURL:    r.testURL(),
-	})
+	newPlan, st, err := r.compileStrategy(strategyID, plan.MixedPort, plan.ProbePort)
 	if err != nil {
 		return r.status(), err
 	}
@@ -362,15 +389,77 @@ func (r *runtimeManager) setStrategy(strategy string) (RuntimeStatus, error) {
 		// strategy is still active.
 		return r.status(), fmt.Errorf("切换策略失败：%w", err)
 	}
-	if err := r.core.setSetting(settingStrategy, string(mode)); err != nil {
+	if err := r.core.setSetting(settingActiveStrategy, strategyID); err != nil {
 		return r.status(), err
 	}
 	r.mu.Lock()
 	r.plan = newPlan
-	r.mode = mode
+	r.strategyID = strategyID
+	r.strategyName = st.Name
 	r.lastError = ""
 	r.mu.Unlock()
 	return r.status(), nil
+}
+
+// reloadRunning recompiles and hot reloads the active strategy. It is a
+// no-op when the proxy is stopped.
+func (r *runtimeManager) reloadRunning() error {
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	return r.reloadRunningLocked()
+}
+
+func (r *runtimeManager) reloadRunningLocked() error {
+	r.mu.Lock()
+	running := r.running
+	plan := r.plan
+	strategyID := r.strategyID
+	r.mu.Unlock()
+	if !running || plan == nil {
+		return nil
+	}
+	newPlan, _, err := r.compileStrategy(strategyID, plan.MixedPort, plan.ProbePort)
+	if err != nil {
+		return err
+	}
+	rt := r.runtimePtr()
+	if rt == nil {
+		return errors.New("内核未运行")
+	}
+	if err := rt.Reload(newPlan.Config); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.plan = newPlan
+	r.lastError = ""
+	r.mu.Unlock()
+	return nil
+}
+
+// selectNode switches a select group of the active strategy to the given
+// node ID through the kernel controller.
+func (r *runtimeManager) selectNode(groupID, nodeID string) error {
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	r.mu.Lock()
+	running := r.running
+	plan := r.plan
+	rt := r.rt
+	r.mu.Unlock()
+	if !running || plan == nil || rt == nil {
+		return errors.New("代理未运行")
+	}
+	kernelGroup, ok := plan.GroupNames[groupID]
+	if !ok {
+		return fmt.Errorf("代理组不存在：%s", groupID)
+	}
+	kernelNode, ok := plan.KernelNames[nodeID]
+	if !ok {
+		return errors.New("所选节点不在内核配置中")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return rt.Select(ctx, kernelGroup, kernelNode)
 }
 
 func (r *runtimeManager) setSystemProxy(enabled bool) (RuntimeStatus, error) {
@@ -461,7 +550,8 @@ func (r *runtimeManager) status() RuntimeStatus {
 	r.mu.Lock()
 	running := r.running
 	probeOnly := r.probeOnly
-	mode := r.mode
+	strategyID := r.strategyID
+	strategyName := r.strategyName
 	plan := r.plan
 	startedAt := r.startedAt
 	kernelVersion := r.kernelVersion
@@ -470,8 +560,11 @@ func (r *runtimeManager) status() RuntimeStatus {
 	rt := r.rt
 	r.mu.Unlock()
 
-	if mode == "" {
-		mode, _ = mihomo.ParseStrategyMode(r.core.getSetting(settingStrategy, string(mihomo.StrategyRule)))
+	if strategyID == "" {
+		strategyID = r.core.activeStrategyID()
+		if row, err := r.core.loadStrategyRow(strategyID); err == nil {
+			strategyName = row.Data.Name
+		}
 	}
 	phase := "stopped"
 	if probeOnly {
@@ -482,7 +575,8 @@ func (r *runtimeManager) status() RuntimeStatus {
 	st := RuntimeStatus{
 		Running:              running,
 		Phase:                phase,
-		Strategy:             string(mode),
+		Strategy:             strategyID,
+		StrategyName:         strategyName,
 		SystemProxy:          sysEnabled,
 		SystemProxySupported: r.core.systemProxySupported(),
 		SystemProxyRecovered: r.core.proxyRecovered(),
@@ -500,7 +594,7 @@ func (r *runtimeManager) status() RuntimeStatus {
 	return st
 }
 
-func (r *runtimeManager) groupViews(rt *mihomo.Runtime, plan *mihomo.Plan) []GroupView {
+func (r *runtimeManager) groupViews(rt *mihomo.Runtime, plan *compiler.Result) []GroupView {
 	if len(plan.Groups) == 0 {
 		return nil
 	}
@@ -510,13 +604,39 @@ func (r *runtimeManager) groupViews(rt *mihomo.Runtime, plan *mihomo.Plan) []Gro
 	if err != nil {
 		return nil
 	}
+	nodeIDByKernel := make(map[string]string, len(plan.KernelNames))
+	for id, kname := range plan.KernelNames {
+		nodeIDByKernel[kname] = id
+	}
 	out := make([]GroupView, 0, len(plan.Groups))
-	for _, name := range plan.Groups {
-		p, ok := proxies[name]
+	for _, g := range plan.Groups {
+		p, ok := proxies[g.KernelName]
 		if !ok {
 			continue
 		}
-		out = append(out, GroupView{Name: name, Type: p.Type, Now: p.Now, All: p.All})
+		members := make([]GroupMember, 0, len(g.MemberNames))
+		ids := make(map[string]string, len(g.MemberNames))
+		for i, kname := range g.MemberNames {
+			id := ""
+			if i < len(g.MemberIDs) {
+				id = g.MemberIDs[i]
+			}
+			members = append(members, GroupMember{NodeID: id, Name: kname})
+			ids[kname] = id
+		}
+		groupType := g.Type
+		if groupType == "" {
+			groupType = strings.ToLower(p.Type)
+		}
+		out = append(out, GroupView{
+			ID:        g.ID,
+			Name:      g.Name,
+			Type:      groupType,
+			Now:       p.Now,
+			NowNodeID: ids[p.Now],
+			All:       p.All,
+			Members:   members,
+		})
 	}
 	return out
 }
@@ -525,7 +645,7 @@ func (r *runtimeManager) groupViews(rt *mihomo.Runtime, plan *mihomo.Plan) []Gro
 // proxy is stopped it starts a probe-only kernel, which the caller must stop
 // by calling stopProbeLocked when the returned bool is true. The caller must
 // hold opMu.
-func (r *runtimeManager) planForTestLocked(nodes []node.Node) (*mihomo.Plan, bool, error) {
+func (r *runtimeManager) planForTestLocked(nodes []node.Node) (*compiler.Result, bool, error) {
 	r.mu.Lock()
 	running := r.running
 	plan := r.plan
@@ -545,8 +665,7 @@ func (r *runtimeManager) planForTestLocked(nodes []node.Node) (*mihomo.Plan, boo
 	if err != nil {
 		return nil, false, err
 	}
-	p, err := mihomo.Compile(nodes, mihomo.CompileOptions{
-		ProbeOnly:  true,
+	p, err := compiler.CompileProbeOnly(nodes, compiler.Options{
 		ProbePort:  probePort,
 		Controller: r.ctrlAddr,
 		Secret:     r.secret,
@@ -600,8 +719,9 @@ func (s *RuntimeService) Status() RuntimeStatus {
 	return s.core.rtm.status()
 }
 
-// Start compiles the enabled nodes into the core and starts the proxy. It
-// optionally points the system proxy at the local mixed port.
+// Start compiles the given strategy (default: the active strategy) with the
+// enabled nodes and starts the proxy. It optionally points the system proxy
+// at the local mixed port.
 func (s *RuntimeService) Start(strategy string, systemProxy bool) (RuntimeStatus, error) {
 	return s.core.rtm.start(strategy, systemProxy)
 }
@@ -611,7 +731,7 @@ func (s *RuntimeService) Stop() (RuntimeStatus, error) {
 	return s.core.rtm.stop()
 }
 
-// SetStrategy switches the built-in strategy, hot reloading when running.
+// SetStrategy activates a strategy by ID, hot reloading when running.
 func (s *RuntimeService) SetStrategy(strategy string) (RuntimeStatus, error) {
 	return s.core.rtm.setStrategy(strategy)
 }

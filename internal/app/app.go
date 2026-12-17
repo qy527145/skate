@@ -66,6 +66,10 @@ func (c *Core) Open() error {
 	sys := c.sys
 	c.mu.Unlock()
 
+	if err := c.ensureStrategies(); err != nil {
+		return fmt.Errorf("初始化策略数据失败：%w", err)
+	}
+
 	// Restore a system proxy left behind by an unclean exit.
 	if restored, err := sys.RecoverRestores(); err == nil && restored {
 		c.mu.Lock()

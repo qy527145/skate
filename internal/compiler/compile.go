@@ -1,0 +1,472 @@
+// Package compiler turns a strategy document and the current nodes into a
+// concrete kernel configuration (mihomo YAML today).
+package compiler
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+
+	"gopkg.in/yaml.v3"
+
+	"skate/internal/core/mihomo"
+	"skate/internal/model"
+	"skate/internal/node"
+	"skate/internal/strategy"
+)
+
+// Options are the runtime settings injected into a compiled configuration.
+type Options struct {
+	MixedPort  int
+	ProbePort  int
+	Controller string
+	Secret     string
+	TestURL    string
+	LogLevel   string
+	// Selections maps group ID to the selected node ID for select groups.
+	// The selected node is placed first so the kernel selects it by default.
+	Selections map[string]string
+}
+
+// GroupInfo describes a compiled proxy group.
+type GroupInfo struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	KernelName  string   `json:"kernelName"`
+	Type        string   `json:"type"`
+	MemberIDs   []string `json:"memberIds"`
+	MemberNames []string `json:"memberNames"`
+}
+
+// CompiledRule is one kernel rule line mapped back to its model rule.
+type CompiledRule struct {
+	RuleID string `json:"ruleId"`
+	Text   string `json:"text"`
+}
+
+// Result is a compiled configuration plus the mappings the runtime needs.
+type Result struct {
+	Config       []byte
+	StrategyID   string
+	StrategyName string
+	KernelNames  map[string]string // node ID -> kernel proxy name
+	GroupNames   map[string]string // group ID -> kernel group name
+	Groups       []GroupInfo
+	Rules        []CompiledRule
+	Final        string // kernel target of the MATCH rule
+	FinalGroupID string
+	MixedPort    int
+	ProbePort    int
+	Controller   string
+	TestURL      string
+}
+
+// ValidationError wraps strategy field errors produced before compiling.
+type ValidationError struct {
+	Errors []strategy.FieldError
+}
+
+func (e *ValidationError) Error() string {
+	if len(e.Errors) == 0 {
+		return "strategy is invalid"
+	}
+	return e.Errors[0].Message
+}
+
+// AsValidationError extracts a ValidationError from err.
+func AsValidationError(err error) (*ValidationError, bool) {
+	var ve *ValidationError
+	if errors.As(err, &ve) {
+		return ve, true
+	}
+	return nil, false
+}
+
+type yamlProfile struct {
+	StoreSelected bool `yaml:"store-selected"`
+	StoreFakeIP   bool `yaml:"store-fake-ip"`
+}
+
+type yamlConfig struct {
+	MixedPort          int              `yaml:"mixed-port,omitempty"`
+	AllowLan           bool             `yaml:"allow-lan"`
+	BindAddress        string           `yaml:"bind-address,omitempty"`
+	Mode               string           `yaml:"mode"`
+	LogLevel           string           `yaml:"log-level"`
+	IPv6               bool             `yaml:"ipv6"`
+	ExternalController string           `yaml:"external-controller"`
+	Secret             string           `yaml:"secret,omitempty"`
+	Profile            yamlProfile      `yaml:"profile"`
+	Proxies            []map[string]any `yaml:"proxies"`
+	ProxyGroups        []map[string]any `yaml:"proxy-groups"`
+	Rules              []string         `yaml:"rules"`
+	Listeners          []map[string]any `yaml:"listeners"`
+}
+
+// CompileStrategy validates the strategy, resolves groups against the
+// enabled nodes and renders a mihomo configuration.
+func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result, error) {
+	st := s.Clone()
+	strategy.Normalize(&st)
+	if opts.TestURL == "" {
+		opts.TestURL = mihomo.DefaultTestURL
+	}
+	if opts.Controller == "" {
+		return nil, errors.New("缺少控制器地址")
+	}
+	if opts.ProbePort <= 0 || opts.ProbePort > 65535 {
+		return nil, fmt.Errorf("探针端口无效：%d", opts.ProbePort)
+	}
+	if opts.MixedPort <= 0 || opts.MixedPort > 65535 {
+		return nil, fmt.Errorf("混合端口无效：%d", opts.MixedPort)
+	}
+	if opts.MixedPort == opts.ProbePort {
+		return nil, errors.New("混合端口与探针端口不能相同")
+	}
+	if opts.LogLevel == "" {
+		opts.LogLevel = "warning"
+	}
+
+	val := strategy.Validate(st, nodes)
+	if !val.Valid {
+		return nil, &ValidationError{Errors: val.Errors}
+	}
+	previews := make(map[string][]node.Node, len(val.Groups))
+	for _, p := range val.Groups {
+		previews[p.GroupID] = p.Nodes
+	}
+
+	enabled := make([]node.Node, 0, len(nodes))
+	for _, n := range nodes {
+		if n.Enabled {
+			enabled = append(enabled, n)
+		}
+	}
+	if len(enabled) == 0 {
+		return nil, &ValidationError{Errors: []strategy.FieldError{{
+			Path: "groups", Section: "general", Index: -1, Message: "没有启用的节点，请先在「节点」页启用节点",
+		}}}
+	}
+
+	used := map[string]bool{
+		strings.ToLower(mihomo.ProbeGroupName): true,
+	}
+	for _, reserved := range []string{"DIRECT", "REJECT", "REJECT-DROP", "REJECT-TINYGIF", "PASS", "PASS-RULE", "COMPATIBLE", "GLOBAL", "PROBE"} {
+		used[strings.ToLower(reserved)] = true
+	}
+
+	groupNames := make(map[string]string, len(st.Groups))
+	for _, g := range st.Groups {
+		groupNames[g.ID] = AllocateName(g.Name, used)
+	}
+
+	nodeNames := make(map[string]string, len(enabled))
+	for _, n := range enabled {
+		if err := n.Validate(); err != nil {
+			return nil, &ValidationError{Errors: []strategy.FieldError{{
+				Path: "nodes", Section: "general", Index: -1, Message: fmt.Sprintf("节点「%s」无效：%v", n.Name, err),
+			}}}
+		}
+		nodeNames[n.ID] = AllocateName(n.Name, used)
+	}
+
+	proxies := make([]map[string]any, 0, len(enabled))
+	allKernelNames := make([]string, 0, len(enabled))
+	for _, n := range enabled {
+		kname := nodeNames[n.ID]
+		p, err := mihomo.ProxyConfig(n, kname)
+		if err != nil {
+			return nil, &ValidationError{Errors: []strategy.FieldError{{
+				Path: "nodes", Section: "general", Index: -1, Message: fmt.Sprintf("节点「%s」无法转换为内核配置：%v", n.Name, err),
+			}}}
+		}
+		proxies = append(proxies, p)
+		allKernelNames = append(allKernelNames, kname)
+	}
+
+	res := &Result{
+		StrategyID:   st.ID,
+		StrategyName: st.Name,
+		KernelNames:  nodeNames,
+		GroupNames:   groupNames,
+		FinalGroupID: st.Final.GroupID,
+		MixedPort:    opts.MixedPort,
+		ProbePort:    opts.ProbePort,
+		Controller:   opts.Controller,
+		TestURL:      opts.TestURL,
+	}
+
+	groupConfigs := make([]map[string]any, 0, len(st.Groups)+1)
+	for _, g := range st.Groups {
+		members := strategy.ApplySelections(g, previews[g.ID], opts.Selections)
+		info := GroupInfo{
+			ID:         g.ID,
+			Name:       g.Name,
+			KernelName: groupNames[g.ID],
+			Type:       g.Mode,
+		}
+		memberKernel := make([]string, 0, len(members))
+		for _, n := range members {
+			kn, ok := nodeNames[n.ID]
+			if !ok {
+				continue
+			}
+			info.MemberIDs = append(info.MemberIDs, n.ID)
+			info.MemberNames = append(info.MemberNames, kn)
+			memberKernel = append(memberKernel, kn)
+		}
+		res.Groups = append(res.Groups, info)
+		groupConfigs = append(groupConfigs, groupYAML(g, groupNames[g.ID], memberKernel, opts.TestURL))
+	}
+	// The hidden probe group and listener exist in every configuration.
+	probeGroup := map[string]any{
+		"name":    mihomo.ProbeGroupName,
+		"type":    "select",
+		"proxies": allKernelNames,
+		"hidden":  true,
+	}
+	groupConfigs = append(groupConfigs, probeGroup)
+
+	target := func(a model.Action) (string, error) {
+		switch a.Type {
+		case model.ActionProxy:
+			kn, ok := groupNames[a.GroupID]
+			if !ok {
+				return "", fmt.Errorf("代理组 %q 不存在", a.GroupID)
+			}
+			return kn, nil
+		case model.ActionDirect:
+			return "DIRECT", nil
+		case model.ActionReject:
+			return "REJECT", nil
+		}
+		return "", fmt.Errorf("不支持的动作类型 %q", a.Type)
+	}
+
+	rules := make([]string, 0, len(st.Rules)+1)
+	for _, r := range st.Rules {
+		if !r.Enabled {
+			continue
+		}
+		t, err := target(r.Action)
+		if err != nil {
+			return nil, &ValidationError{Errors: []strategy.FieldError{{
+				Path: "rules", Section: "rule", ItemID: r.ID, Index: -1, Message: err.Error(),
+			}}}
+		}
+		lines, err := compileMatchLines(r.Match, t)
+		if err != nil {
+			return nil, &ValidationError{Errors: []strategy.FieldError{{
+				Path: "rules", Section: "rule", ItemID: r.ID, Index: -1, Message: err.Error(),
+			}}}
+		}
+		for _, line := range lines {
+			rules = append(rules, line)
+			res.Rules = append(res.Rules, CompiledRule{RuleID: r.ID, Text: line})
+		}
+	}
+	finalTarget, err := target(st.Final)
+	if err != nil {
+		return nil, &ValidationError{Errors: []strategy.FieldError{{
+			Path: "final", Section: "final", Index: -1, Message: err.Error(),
+		}}}
+	}
+	res.Final = finalTarget
+	rules = append(rules, "MATCH,"+finalTarget)
+
+	cfg := yamlConfig{
+		MixedPort:          opts.MixedPort,
+		AllowLan:           false,
+		BindAddress:        "127.0.0.1",
+		Mode:               "rule",
+		LogLevel:           opts.LogLevel,
+		ExternalController: opts.Controller,
+		Secret:             opts.Secret,
+		Profile:            yamlProfile{StoreSelected: false, StoreFakeIP: false},
+		Proxies:            proxies,
+		ProxyGroups:        groupConfigs,
+		Rules:              rules,
+		Listeners:          []map[string]any{probeListener(opts.ProbePort)},
+	}
+	out, err := yaml.Marshal(&cfg)
+	if err != nil {
+		return nil, fmt.Errorf("序列化内核配置：%w", err)
+	}
+	res.Config = out
+	return res, nil
+}
+
+// CompileProbeOnly builds a minimal configuration for testing the given
+// nodes while the user proxy is stopped: proxies, the hidden probe group,
+// the probe listener and the controller, with no user-facing port.
+func CompileProbeOnly(nodes []node.Node, opts Options) (*Result, error) {
+	if opts.Controller == "" {
+		return nil, errors.New("缺少控制器地址")
+	}
+	if opts.ProbePort <= 0 || opts.ProbePort > 65535 {
+		return nil, fmt.Errorf("探针端口无效：%d", opts.ProbePort)
+	}
+	if len(nodes) == 0 {
+		return nil, errors.New("没有可测试的节点")
+	}
+	used := map[string]bool{
+		strings.ToLower(mihomo.ProbeGroupName): true,
+	}
+	for _, reserved := range []string{"DIRECT", "REJECT", "REJECT-DROP", "REJECT-TINYGIF", "PASS", "PASS-RULE", "COMPATIBLE", "GLOBAL", "PROBE"} {
+		used[strings.ToLower(reserved)] = true
+	}
+	nodeNames := make(map[string]string, len(nodes))
+	proxies := make([]map[string]any, 0, len(nodes))
+	allKernelNames := make([]string, 0, len(nodes))
+	for i := range nodes {
+		n := nodes[i]
+		if err := n.Validate(); err != nil {
+			return nil, fmt.Errorf("节点「%s」无效：%w", n.Name, err)
+		}
+		id := n.ID
+		if id == "" {
+			id = fmt.Sprintf("#%d", i)
+			n.ID = id
+		}
+		kname := AllocateName(n.Name, used)
+		p, err := mihomo.ProxyConfig(n, kname)
+		if err != nil {
+			return nil, fmt.Errorf("节点「%s」无法转换为内核配置：%w", n.Name, err)
+		}
+		nodeNames[id] = kname
+		proxies = append(proxies, p)
+		allKernelNames = append(allKernelNames, kname)
+	}
+	logLevel := opts.LogLevel
+	if logLevel == "" {
+		logLevel = "warning"
+	}
+	cfg := yamlConfig{
+		AllowLan:           false,
+		Mode:               "rule",
+		LogLevel:           logLevel,
+		ExternalController: opts.Controller,
+		Secret:             opts.Secret,
+		Profile:            yamlProfile{StoreSelected: false, StoreFakeIP: false},
+		Proxies:            proxies,
+		ProxyGroups: []map[string]any{{
+			"name":    mihomo.ProbeGroupName,
+			"type":    "select",
+			"proxies": allKernelNames,
+			"hidden":  true,
+		}},
+		Rules:     []string{"MATCH,DIRECT"},
+		Listeners: []map[string]any{probeListener(opts.ProbePort)},
+	}
+	out, err := yaml.Marshal(&cfg)
+	if err != nil {
+		return nil, fmt.Errorf("序列化内核配置：%w", err)
+	}
+	return &Result{
+		KernelNames: nodeNames,
+		ProbePort:   opts.ProbePort,
+		Controller:  opts.Controller,
+		Config:      out,
+	}, nil
+}
+
+func probeListener(port int) map[string]any {
+	return map[string]any{
+		"name":   mihomo.ProbeListenerName,
+		"type":   "mixed",
+		"listen": "127.0.0.1",
+		"port":   port,
+		"udp":    true,
+		"proxy":  mihomo.ProbeGroupName,
+	}
+}
+
+func groupYAML(g model.Group, kernelName string, members []string, defaultURL string) map[string]any {
+	m := map[string]any{
+		"name":    kernelName,
+		"type":    g.Mode,
+		"proxies": members,
+	}
+	opts := g.Options
+	url := opts.URL
+	if url == "" {
+		url = defaultURL
+	}
+	switch g.Mode {
+	case model.GroupModeURLTest:
+		m["url"] = url
+		m["interval"] = positiveOr(opts.IntervalSec, strategy.DefaultIntervalSec)
+		m["tolerance"] = positiveOr(opts.ToleranceMs, strategy.DefaultToleranceMs)
+		m["timeout"] = positiveOr(opts.TimeoutMs, strategy.DefaultTimeoutMs)
+		m["lazy"] = true
+	case model.GroupModeFallback:
+		m["url"] = url
+		m["interval"] = positiveOr(opts.IntervalSec, strategy.DefaultIntervalSec)
+		m["timeout"] = positiveOr(opts.TimeoutMs, strategy.DefaultTimeoutMs)
+		m["lazy"] = true
+	case model.GroupModeLoadBalance:
+		m["url"] = url
+		m["interval"] = positiveOr(opts.IntervalSec, strategy.DefaultIntervalSec)
+		m["timeout"] = positiveOr(opts.TimeoutMs, strategy.DefaultTimeoutMs)
+		m["lazy"] = true
+	}
+	return m
+}
+
+func positiveOr(v, def int) int {
+	if v > 0 {
+		return v
+	}
+	return def
+}
+
+// AllocateName cleans a display name and makes it unique among the names
+// already used. Names are compared case-insensitively to avoid confusion
+// even though mihomo itself is case-sensitive.
+func AllocateName(raw string, used map[string]bool) string {
+	base := SanitizeName(raw)
+	if base == "" {
+		base = "节点"
+	}
+	if strings.HasPrefix(base, "__") {
+		base = "节点" + base
+	}
+	candidate := base
+	for n := 2; used[strings.ToLower(candidate)]; n++ {
+		candidate = fmt.Sprintf("%s (%d)", base, n)
+	}
+	used[strings.ToLower(candidate)] = true
+	return candidate
+}
+
+// SanitizeName trims control characters and collapses whitespace; it keeps
+// the name readable and safe for YAML.
+func SanitizeName(raw string) string {
+	var b strings.Builder
+	lastSpace := false
+	count := 0
+	for _, r := range strings.TrimSpace(raw) {
+		switch {
+		case r == '\n' || r == '\r' || r == '\t':
+			r = ' '
+		case unicode.IsControl(r):
+			continue
+		}
+		if unicode.IsSpace(r) {
+			if lastSpace {
+				continue
+			}
+			lastSpace = true
+			b.WriteByte(' ')
+			continue
+		}
+		lastSpace = false
+		b.WriteRune(r)
+		count++
+		if count >= 80 {
+			break
+		}
+	}
+	return strings.TrimSpace(b.String())
+}

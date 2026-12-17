@@ -1,0 +1,165 @@
+import type { Action, Group, Match, Rule } from "../mygo";
+
+export const MODE_META: Record<string, { label: string; desc: string }> = {
+  select: { label: "手动选择", desc: "你自己从组内节点中挑一个，不会自动切换。" },
+  "url-test": { label: "自动测优", desc: "定期测试组内节点的延迟，自动选用延迟最低的节点。" },
+  fallback: { label: "故障转移", desc: "按顺序使用第一个可用节点，不可用时自动切到下一个。" },
+  "load-balance": { label: "负载均衡", desc: "把连接分散到组内多个节点（实验性）。" },
+};
+
+export const MODE_ORDER = ["select", "url-test", "fallback", "load-balance"];
+
+export type MatchKind = "values" | "value" | "network" | "logical";
+
+export interface MatchTypeMeta {
+  type: string;
+  label: string;
+  kind: MatchKind;
+  placeholder?: string;
+  hint?: string;
+}
+
+export const MATCH_TYPES: MatchTypeMeta[] = [
+  { type: "domain_suffix", label: "域名后缀", kind: "values", placeholder: "example.com", hint: "匹配该域名及其所有子域名，每行一个" },
+  { type: "domain", label: "精确域名", kind: "values", placeholder: "www.example.com", hint: "只匹配完全相同的域名，每行一个" },
+  { type: "domain_keyword", label: "域名关键词", kind: "values", placeholder: "google", hint: "域名中包含该关键词即命中，每行一个" },
+  { type: "domain_regex", label: "域名正则", kind: "values", placeholder: "^.*\\.example\\.com$", hint: "Go RE2 正则，每行一条" },
+  { type: "ip_cidr", label: "IP 段", kind: "values", placeholder: "10.0.0.0/8", hint: "CIDR 写法，每行一个；单个 IP 请写成 /32 或 /128" },
+  { type: "geosite", label: "GeoSite 分类", kind: "value", placeholder: "cn", hint: "内置 GeoSite 分类名，例如 cn、geolocation-!cn、category-ads-all" },
+  { type: "geoip", label: "GeoIP 地区", kind: "value", placeholder: "cn", hint: "国家或地区代码，例如 cn、us" },
+  { type: "port", label: "目标端口", kind: "values", placeholder: "80", hint: "单个端口或端口段（8000-9000）混写均可，每行一个" },
+  { type: "port_range", label: "端口段", kind: "values", placeholder: "8000-9000", hint: "形如 8000-9000，每行一个" },
+  { type: "network", label: "网络协议", kind: "network" },
+  { type: "process_name", label: "进程名", kind: "values", placeholder: "curl", hint: "桌面端按发起连接的进程名匹配，每行一个" },
+  { type: "logical", label: "逻辑组合", kind: "logical" },
+];
+
+export function matchTypeMeta(type: string): MatchTypeMeta {
+  return MATCH_TYPES.find((m) => m.type === type) ?? { type, label: type || "未知条件", kind: "values" };
+}
+
+export const PROTOCOLS: { id: string; label: string }[] = [
+  { id: "vless", label: "VLESS" },
+  { id: "vmess", label: "VMess" },
+  { id: "trojan", label: "Trojan" },
+  { id: "ss", label: "Shadowsocks" },
+  { id: "hysteria2", label: "Hysteria2" },
+  { id: "tuic", label: "TUIC" },
+  { id: "anytls", label: "AnyTLS" },
+  { id: "socks", label: "SOCKS" },
+  { id: "http", label: "HTTP" },
+];
+
+export function protocolLabel(proto: string): string {
+  return PROTOCOLS.find((p) => p.id === proto)?.label ?? proto;
+}
+
+export function actionLabel(action: Action, groups: Group[]): string {
+  switch (action.type) {
+    case "proxy": {
+      const g = groups.find((x) => x.id === action.groupId);
+      return g ? `走「${g.name || "未命名组"}」` : "走代理组";
+    }
+    case "direct":
+      return "直连";
+    case "reject":
+      return "拒绝";
+    default:
+      return action.type || "未设置";
+  }
+}
+
+function valuesText(m: Match): string {
+  const vals = (m.values ?? []).filter((v) => v.trim() !== "");
+  if (vals.length === 0) return "（未填写）";
+  if (vals.length <= 3) return vals.map((v) => `\`${v}\``).join("、");
+  return `${vals
+    .slice(0, 3)
+    .map((v) => `\`${v}\``)
+    .join("、")} 等 ${vals.length} 项`;
+}
+
+export function describeMatch(m: Match, depth = 0): string {
+  const meta = matchTypeMeta(m.type);
+  switch (m.type) {
+    case "domain_suffix":
+      return `域名后缀 ${valuesText(m)}`;
+    case "domain":
+      return `域名 ${valuesText(m)}`;
+    case "domain_keyword":
+      return `域名包含 ${valuesText(m)}`;
+    case "domain_regex":
+      return `域名匹配正则 ${valuesText(m)}`;
+    case "ip_cidr":
+      return `目标 IP 属于 ${valuesText(m)}${m.noResolve ? "（不解析域名）" : ""}`;
+    case "geosite":
+      return `GeoSite 分类 \`${m.value || "未填写"}\``;
+    case "geoip":
+      return `GeoIP 地区 \`${m.value || "未填写"}\``;
+    case "port":
+      return `目标端口 ${valuesText(m)}`;
+    case "port_range":
+      return `目标端口段 ${valuesText(m)}`;
+    case "network":
+      return `网络协议 ${valuesText(m)}`;
+    case "process_name":
+      return `进程名 ${valuesText(m)}`;
+    case "logical": {
+      const op = (m.op || "and").toLowerCase();
+      const opLabel = op === "and" ? "同时满足" : op === "or" ? "满足任一" : "不满足";
+      const parts = (m.rules ?? []).map((sub) => describeMatch(sub, depth + 1));
+      if (parts.length === 0) return `${opLabel}（未添加子条件）`;
+      if (op === "not") return `不满足：${parts[0]}`;
+      return `${opLabel}：${parts.join(" 且 ")}`;
+    }
+    default:
+      return `${meta.label}`;
+  }
+}
+
+export function describeRule(rule: Rule, groups: Group[]): string {
+  return `${describeMatch(rule.match)} → ${actionLabel(rule.action, groups)}`;
+}
+
+let seq = 0;
+export function localID(prefix: string): string {
+  seq += 1;
+  return `${prefix}_${Date.now().toString(36)}${seq.toString(36)}`;
+}
+
+export function emptyMatch(type = "domain_suffix"): Match {
+  switch (type) {
+    case "geosite":
+    case "geoip":
+      return { type, value: "" };
+    case "network":
+      return { type, values: ["tcp"] };
+    case "logical":
+      return { type, op: "and", rules: [emptyMatch("domain_suffix"), emptyMatch("domain_suffix")] };
+    case "ip_cidr":
+      return { type, values: [] };
+    default:
+      return { type, values: [] };
+  }
+}
+
+/** convertValues switches the match type while doing a best-effort carry-over. */
+export function convertMatchType(m: Match, nextType: string): Match {
+  if (m.type === nextType) return m;
+  if (nextType === "logical") return emptyMatch("logical");
+  if (m.type === "geosite" || m.type === "geoip") {
+    const nm = emptyMatch(nextType);
+    if (m.value) nm.values = [m.value];
+    return nm;
+  }
+  const nm = emptyMatch(nextType);
+  if (nextType === "network") {
+    const vals = (m.values ?? []).map((v) => v.toLowerCase()).filter((v) => v === "tcp" || v === "udp");
+    nm.values = vals.length > 0 ? vals : ["tcp"];
+    return nm;
+  }
+  if (nextType !== "geosite" && nextType !== "geoip") {
+    nm.values = [...(m.values ?? [])];
+  }
+  return nm;
+}

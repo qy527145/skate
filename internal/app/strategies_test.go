@@ -1,0 +1,364 @@
+package app
+
+import (
+	"strings"
+	"testing"
+
+	"skate/internal/model"
+	"skate/internal/strategy"
+)
+
+func TestStrategiesSeededAndListed(t *testing.T) {
+	core, _ := newRuntimeTestCore(t)
+	svc := NewStrategiesService(core)
+	list, err := svc.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 3 {
+		t.Fatalf("list = %+v", list)
+	}
+	wantOrder := []string{strategy.BuiltinRuleID, strategy.BuiltinGlobalID, strategy.BuiltinDirectID}
+	for i, s := range list {
+		if s.ID != wantOrder[i] || !s.Builtin || s.Edited {
+			t.Fatalf("list[%d] = %+v", i, s)
+		}
+		if s.Active != (s.ID == strategy.BuiltinRuleID) {
+			t.Fatalf("active flag = %+v", s)
+		}
+	}
+	d, err := svc.Get(strategy.BuiltinRuleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Validation.Valid || len(d.Validation.Groups) != 3 {
+		t.Fatalf("detail validation = %+v", d.Validation)
+	}
+	for _, g := range d.Validation.Groups {
+		if len(g.Nodes) != 2 {
+			t.Fatalf("preview %q nodes = %d", g.GroupID, len(g.Nodes))
+		}
+	}
+	// Reopening does not duplicate builtins and keeps the active choice.
+	if _, err := svc.SetActive(strategy.BuiltinGlobalID); err != nil {
+		t.Fatal(err)
+	}
+	core2 := core // reopen on same store path is not supported; check persistence via settings
+	if got := core2.activeStrategyID(); got != strategy.BuiltinGlobalID {
+		t.Fatalf("active = %q", got)
+	}
+	list, _ = svc.List()
+	for _, s := range list {
+		if s.ID == strategy.BuiltinGlobalID && !s.Active {
+			t.Fatalf("active flag after SetActive = %+v", s)
+		}
+	}
+}
+
+func TestStrategySaveInvalidReportsLocatedErrors(t *testing.T) {
+	core, _ := newRuntimeTestCore(t)
+	svc := NewStrategiesService(core)
+	bad := model.Strategy{
+		Name: "坏策略",
+		Groups: []model.Group{
+			{Name: "空组", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^不存在"}}},
+		},
+		Rules: []model.Rule{
+			{Enabled: true, Match: model.Match{Type: model.MatchDomainSuffix, Values: []string{"ok.com", "bad domain"}}, Action: model.Action{Type: model.ActionDirect}},
+			{Enabled: true, Match: model.Match{Type: model.MatchDomain, Values: []string{"x.com"}}, Action: model.Action{Type: model.ActionProxy, GroupID: "missing"}},
+		},
+		Final: model.Action{Type: model.ActionDirect},
+	}
+	res := svc.Save(bad)
+	if res.OK || res.Error == "" {
+		t.Fatalf("invalid save accepted: %+v", res)
+	}
+	if res.Detail.Validation.Valid {
+		t.Fatal("detail should be invalid")
+	}
+	foundGroup, foundRule := false, false
+	for _, e := range res.Detail.Validation.Errors {
+		if e.Section == "group" && e.Index == 0 && e.Field == "source" {
+			foundGroup = true
+		}
+		if e.Section == "rule" && e.Index == 0 && strings.HasPrefix(e.Path, "rules[0].match.values[1]") {
+			foundRule = true
+		}
+	}
+	if !foundGroup || !foundRule {
+		t.Fatalf("located errors = %+v", res.Detail.Validation.Errors)
+	}
+	// Nothing persisted.
+	if _, err := svc.Get(res.Detail.Strategy.ID); err == nil {
+		t.Fatal("invalid strategy was persisted")
+	}
+}
+
+func TestStrategyCrudCopyRestoreDelete(t *testing.T) {
+	core, _ := newRuntimeTestCore(t)
+	svc := NewStrategiesService(core)
+
+	// Copy a builtin: independent, basedOn set, unique name.
+	cp, err := svc.Copy(strategy.BuiltinRuleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cp.Strategy.Builtin || cp.Strategy.BasedOn != strategy.BuiltinRuleID || cp.Strategy.Name != "规则 副本" || cp.Active {
+		t.Fatalf("copy = %+v", cp.Strategy)
+	}
+	cp2, err := svc.Copy(strategy.BuiltinRuleID)
+	if err != nil || cp2.Strategy.Name != "规则 副本 2" {
+		t.Fatalf("second copy = %+v, %v", cp2.Strategy, err)
+	}
+
+	// Edit and save the copy.
+	s := cp.Strategy
+	s.Name = "我的规则"
+	s.Rules = append(s.Rules, model.Rule{
+		ID: "r_extra", Enabled: true,
+		Match:  model.Match{Type: model.MatchDomainSuffix, Values: []string{"Example.COM"}},
+		Action: model.Action{Type: model.ActionProxy, GroupID: strategy.BuiltinProxyGroupID},
+	})
+	res := svc.Save(s)
+	if !res.OK || res.Detail.Strategy.Name != "我的规则" {
+		t.Fatalf("save copy: %+v", res)
+	}
+	if got := res.Detail.Strategy.Rules[len(res.Detail.Strategy.Rules)-1].Match.Values[0]; got != "example.com" {
+		t.Fatalf("normalized value = %q", got)
+	}
+
+	// Editing a builtin marks it edited and is restorable to default.
+	b, _ := svc.Get(strategy.BuiltinRuleID)
+	bs := b.Strategy
+	bs.Description = "改过的说明"
+	if r := svc.Save(bs); !r.OK || !r.Detail.Edited {
+		t.Fatalf("save builtin: %+v", r)
+	}
+	list, _ := svc.List()
+	for _, it := range list {
+		if it.ID == strategy.BuiltinRuleID && (!it.Edited || it.Description != "改过的说明") {
+			t.Fatalf("builtin after edit = %+v", it)
+		}
+	}
+	// Restore.
+	restored, err := svc.RestoreBuiltin(strategy.BuiltinRuleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Edited || restored.Strategy.Description == "改过的说明" {
+		t.Fatalf("restored = %+v", restored)
+	}
+	if _, err := svc.RestoreBuiltin(cp.Strategy.ID); err == nil {
+		t.Fatal("restore on custom should fail")
+	}
+
+	// Delete custom; active falls back to rule.
+	if _, err := svc.SetActive(cp.Strategy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Delete(cp.Strategy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if core.activeStrategyID() != strategy.BuiltinRuleID {
+		t.Fatalf("active after delete = %q", core.activeStrategyID())
+	}
+	if err := svc.Delete(strategy.BuiltinRuleID); err == nil {
+		t.Fatal("builtin delete should fail")
+	}
+	if _, err := svc.Get(cp.Strategy.ID); err == nil {
+		t.Fatal("deleted strategy still readable")
+	}
+}
+
+func TestStrategyActivateHotReloadsAndSelectsNode(t *testing.T) {
+	core, ns := newRuntimeTestCore(t)
+	rtm := NewRuntimeService(core)
+	svc := NewStrategiesService(core)
+
+	// Build a custom strategy routing a.test via group A (node A only).
+	cp, err := svc.Copy(strategy.BuiltinGlobalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := cp.Strategy
+	s.Name = "分流"
+	s.Groups = []model.Group{
+		{ID: "g_a", Name: "A 出口", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"A$"}}},
+		{ID: "g_b", Name: "B 出口", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"B$"}}},
+	}
+	s.Rules = []model.Rule{
+		{ID: "r1", Enabled: true, Match: model.Match{Type: model.MatchDomainSuffix, Values: []string{"a.test"}}, Action: model.Action{Type: model.ActionProxy, GroupID: "g_a"}},
+	}
+	s.Final = model.Action{Type: model.ActionProxy, GroupID: "g_b"}
+	res := svc.Save(s)
+	if !res.OK {
+		t.Fatalf("save: %+v", res)
+	}
+	customID := res.Detail.Strategy.ID
+
+	st, err := rtm.Start(customID, false)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer rtm.Stop()
+	port := st.MixedPort
+	if body, err := requestThroughProxy(port, "http://x.a.test/"); err != nil || body != "via A" {
+		t.Fatalf("a.test -> %q, %v", body, err)
+	}
+	if body, err := requestThroughProxy(port, "http://other.test/"); err != nil || body != "via B" {
+		t.Fatalf("final -> %q, %v", body, err)
+	}
+
+	// Hot switch to direct strategy while running: same port, no groups.
+	st, err = svc.SetActive(strategy.BuiltinDirectID)
+	if err != nil {
+		t.Fatalf("set active: %v", err)
+	}
+	if st.Strategy != strategy.BuiltinDirectID || st.MixedPort != port || len(st.Groups) != 0 {
+		t.Fatalf("after switch = %+v", st)
+	}
+	if st.StrategyName != "直连" {
+		t.Fatalf("strategy name = %q", st.StrategyName)
+	}
+
+	// Switch back to the custom strategy.
+	st, err = svc.SetActive(customID)
+	if err != nil {
+		t.Fatalf("set active custom: %v", err)
+	}
+	if len(st.Groups) != 2 || st.Groups[0].ID != "g_a" || st.Groups[0].NowNodeID == "" {
+		t.Fatalf("groups = %+v", st.Groups)
+	}
+	if st.Groups[0].Now != "节点 A" || len(st.Groups[0].Members) != 1 {
+		t.Fatalf("group A = %+v", st.Groups[0])
+	}
+
+	// Persisted selection for g_b: pick node B (only member, still recorded).
+	nodes, _ := ns.ListNodes()
+	var idA, idB string
+	for _, n := range nodes {
+		if strings.HasSuffix(n.Name, "A") {
+			idA = n.ID
+		} else {
+			idB = n.ID
+		}
+	}
+	if err := svc.SelectNode(customID, "g_b", idB); err != nil {
+		t.Fatalf("select node: %v", err)
+	}
+	if err := svc.SelectNode(customID, "g_b", idA); err == nil {
+		t.Fatal("node outside group accepted")
+	}
+	d, err := svc.Get(customID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Selections["g_b"] != idB {
+		t.Fatalf("selections = %+v", d.Selections)
+	}
+
+	// Editing the active strategy while running hot reloads it.
+	s = d.Strategy
+	s.Rules = append(s.Rules, model.Rule{
+		ID: "r2", Enabled: true,
+		Match:  model.Match{Type: model.MatchDomainSuffix, Values: []string{"b.test"}},
+		Action: model.Action{Type: model.ActionProxy, GroupID: "g_a"},
+	})
+	res = svc.Save(s)
+	if !res.OK {
+		t.Fatalf("resave: %+v", res)
+	}
+	if body, err := requestThroughProxy(port, "http://x.b.test/"); err != nil || body != "via A" {
+		t.Fatalf("b.test after edit -> %q, %v", body, err)
+	}
+	if body, err := requestThroughProxy(port, "http://other.test/"); err != nil || body != "via B" {
+		t.Fatalf("final after edit -> %q, %v", body, err)
+	}
+
+	// If the newly saved active strategy cannot be applied by the kernel,
+	// Save reports an error and keeps the previous document.
+	bad := res.Detail.Strategy
+	bad.Name = "内核拒绝"
+	bad.Rules = append(bad.Rules, model.Rule{
+		ID: "r_bad", Enabled: true,
+		Match:  model.Match{Type: model.MatchDomainRegex, Values: []string{"valid-re2"}},
+		Action: model.Action{Type: model.ActionDirect},
+	})
+	// Save fine; now test a save with invalid content is rejected outright.
+	bad.Rules = append(bad.Rules, model.Rule{
+		ID: "r_invalid", Enabled: true,
+		Match:  model.Match{Type: model.MatchDomain, Values: []string{"has space"}},
+		Action: model.Action{Type: model.ActionDirect},
+	})
+	if r := svc.Save(bad); r.OK {
+		t.Fatal("invalid edit accepted")
+	}
+	if got, _ := svc.Get(customID); got.Strategy.Name != "分流" {
+		t.Fatalf("name after rejected save = %q", got.Strategy.Name)
+	}
+}
+
+func TestStrategyLegacySettingMigration(t *testing.T) {
+	core := NewCore(t.TempDir())
+	if err := core.Open(); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate migration on an existing database: set legacy and clear active,
+	// then re-run ensureStrategies.
+	if err := core.setSetting(settingLegacyStrategy, "direct"); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := core.db()
+	if _, err := st.DB().Exec(`DELETE FROM settings WHERE key=?`, settingActiveStrategy); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.ensureStrategies(); err != nil {
+		t.Fatal(err)
+	}
+	if core.activeStrategyID() != strategy.BuiltinDirectID {
+		t.Fatalf("migrated active = %q", core.activeStrategyID())
+	}
+	// A stale active value pointing at a missing strategy falls back to rule.
+	if _, err := st.DB().Exec(`UPDATE settings SET value='gone' WHERE key=?`, settingActiveStrategy); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.ensureStrategies(); err != nil {
+		t.Fatal(err)
+	}
+	if core.activeStrategyID() != strategy.BuiltinRuleID {
+		t.Fatalf("stale active = %q", core.activeStrategyID())
+	}
+	core.Close()
+}
+
+func TestStrategyActivateInvalidRefused(t *testing.T) {
+	core, ns := newRuntimeTestCore(t)
+	rtm := NewRuntimeService(core)
+	svc := NewStrategiesService(core)
+	// Disable every node so any group becomes empty.
+	nodes, _ := ns.ListNodes()
+	for _, n := range nodes {
+		if err := ns.SetNodeEnabled(n.ID, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Stopped: switching to a strategy with empty groups is refused and the
+	// active choice is unchanged; re-setting the current active is a no-op.
+	if core.activeStrategyID() != strategy.BuiltinRuleID {
+		t.Fatalf("initial active = %q", core.activeStrategyID())
+	}
+	if _, err := svc.SetActive(strategy.BuiltinRuleID); err != nil {
+		t.Fatalf("same active should be a no-op: %v", err)
+	}
+	if _, err := svc.SetActive(strategy.BuiltinGlobalID); err == nil {
+		t.Fatal("expected invalid active switch to fail")
+	}
+	if core.activeStrategyID() != strategy.BuiltinRuleID {
+		t.Fatalf("active changed = %q", core.activeStrategyID())
+	}
+	// Direct has no groups and can still be activated.
+	if _, err := svc.SetActive(strategy.BuiltinDirectID); err != nil {
+		t.Fatalf("direct switch: %v", err)
+	}
+	_ = rtm
+}

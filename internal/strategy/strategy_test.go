@@ -1,0 +1,286 @@
+package strategy
+
+import (
+	"strings"
+	"testing"
+
+	"skate/internal/model"
+	"skate/internal/node"
+)
+
+func testNodes() []node.Node {
+	return []node.Node{
+		{ID: "n1", Name: "香港 01", Protocol: node.ProtoVLESS, SubscriptionID: "s1", Enabled: true},
+		{ID: "n2", Name: "香港 02", Protocol: node.ProtoVMess, SubscriptionID: "s1", Enabled: true},
+		{ID: "n3", Name: "日本 01", Protocol: node.ProtoTrojan, SubscriptionID: "s2", Enabled: true},
+		{ID: "n4", Name: "香港 03 停用", Protocol: node.ProtoVLESS, SubscriptionID: "s1", Enabled: false},
+	}
+}
+
+func TestBuiltins(t *testing.T) {
+	bs := Builtins()
+	if len(bs) != 3 {
+		t.Fatalf("builtins = %d", len(bs))
+	}
+	wantIDs := []string{BuiltinRuleID, BuiltinGlobalID, BuiltinDirectID}
+	wantNames := []string{"规则", "全局", "直连"}
+	for i, s := range bs {
+		if s.ID != wantIDs[i] || s.Name != wantNames[i] || !s.Builtin {
+			t.Fatalf("builtin[%d] = %s/%s/%v", i, s.ID, s.Name, s.Builtin)
+		}
+		v := Validate(s, testNodes())
+		if !v.Valid {
+			t.Fatalf("builtin %s invalid: %+v", s.ID, v.Errors)
+		}
+	}
+	// Copies must be independent.
+	a, _ := Builtin(BuiltinRuleID)
+	a.Name = "changed"
+	a.Rules[0].Action.Type = model.ActionReject
+	b, _ := Builtin(BuiltinRuleID)
+	if b.Name == "changed" || b.Rules[0].Action.Type == model.ActionReject {
+		t.Fatal("Builtin returned shared state")
+	}
+	if _, ok := Builtin("nope"); ok {
+		t.Fatal("unknown builtin accepted")
+	}
+}
+
+func TestResolveGroup(t *testing.T) {
+	nodes := testNodes()
+	g := model.Group{Source: model.GroupSource{IncludeRegex: []string{"^香港"}, ExcludeRegex: []string{"02"}}}
+	got, err := ResolveGroup(g, nodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "n1" {
+		t.Fatalf("resolved = %+v", got)
+	}
+	// Multiple include regexes are OR-ed.
+	g.Source.IncludeRegex = []string{"^香港", "^日本"}
+	got, _ = ResolveGroup(g, nodes)
+	if len(got) != 2 || got[0].ID != "n1" || got[1].ID != "n3" {
+		t.Fatalf("or resolved = %+v", got)
+	}
+	// Subscription and protocol filters.
+	g = model.Group{Source: model.GroupSource{SubscriptionIDs: []string{"s2"}}}
+	got, _ = ResolveGroup(g, nodes)
+	if len(got) != 1 || got[0].ID != "n3" {
+		t.Fatalf("sub resolved = %+v", got)
+	}
+	g = model.Group{Source: model.GroupSource{Protocols: []string{"vmess", "trojan"}}}
+	got, _ = ResolveGroup(g, nodes)
+	if len(got) != 2 || got[0].ID != "n2" || got[1].ID != "n3" {
+		t.Fatalf("proto resolved = %+v", got)
+	}
+	// Manual NodeIDs always win, even when excluded or filtered out, but
+	// disabled nodes never appear.
+	g = model.Group{Source: model.GroupSource{
+		IncludeRegex: []string{"^日本"},
+		ExcludeRegex: []string{"日本"},
+		NodeIDs:      []string{"n1", "n4"},
+	}}
+	got, _ = ResolveGroup(g, nodes)
+	if len(got) != 1 || got[0].ID != "n1" {
+		t.Fatalf("manual resolved = %+v", got)
+	}
+	// Invalid regex is reported.
+	g = model.Group{Source: model.GroupSource{IncludeRegex: []string{"("}}}
+	if _, err := ResolveGroup(g, nodes); err == nil {
+		t.Fatal("expected regex error")
+	}
+}
+
+func TestValidateLocatesErrors(t *testing.T) {
+	nodes := testNodes()
+	base := func() model.Strategy {
+		s, _ := Builtin(BuiltinRuleID)
+		return s
+	}
+	hasErr := func(v Validation, section, path string) bool {
+		for _, e := range v.Errors {
+			if e.Section == section && (path == "" || e.Path == path) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Empty group membership.
+	s := base()
+	s.Groups[0].Source.IncludeRegex = []string{"^不存在"}
+	v := Validate(s, nodes)
+	if v.Valid || !hasErr(v, "group", "groups[0]") {
+		t.Fatalf("empty group validation = %+v", v.Errors)
+	}
+
+	// Invalid regex.
+	s = base()
+	s.Groups[1].Source.IncludeRegex = []string{"["}
+	v = Validate(s, nodes)
+	if v.Valid || !hasErr(v, "group", "groups[1].source.includeRegex[0]") {
+		t.Fatalf("regex validation = %+v", v.Errors)
+	}
+
+	// Reserved and duplicate group names.
+	s = base()
+	s.Groups[1].Name = "DIRECT"
+	s.Groups[2].Name = "代理"
+	v = Validate(s, nodes)
+	if !hasErr(v, "group", "groups[1].name") || !hasErr(v, "group", "groups[2].name") {
+		t.Fatalf("name validation = %+v", v.Errors)
+	}
+
+	// Rule value errors point at values[i].
+	s = base()
+	s.Rules = append(s.Rules,
+		model.Rule{ID: "bad-domain", Enabled: true, Match: model.Match{Type: model.MatchDomainSuffix, Values: []string{"ok.com", "bad domain"}}, Action: model.Action{Type: model.ActionDirect}},
+		model.Rule{ID: "bad-cidr", Enabled: true, Match: model.Match{Type: model.MatchIPCIDR, Values: []string{"10.0.0.1"}}, Action: model.Action{Type: model.ActionDirect}},
+		model.Rule{ID: "bad-port", Enabled: true, Match: model.Match{Type: model.MatchPort, Values: []string{"70000"}}, Action: model.Action{Type: model.ActionDirect}},
+		model.Rule{ID: "bad-ref", Enabled: true, Match: model.Match{Type: model.MatchDomain, Values: []string{"x.com"}}, Action: model.Action{Type: model.ActionProxy, GroupID: "missing"}},
+		model.Rule{ID: "bad-net", Enabled: true, Match: model.Match{Type: model.MatchNetwork, Values: []string{"icmp"}}, Action: model.Action{Type: model.ActionDirect}},
+	)
+	v = Validate(s, nodes)
+	for _, path := range []string{
+		"rules[3].match.values[1]",
+		"rules[4].match.values[0]",
+		"rules[5].match.values[0]",
+		"rules[6].action.groupId",
+		"rules[7].match.values[0]",
+	} {
+		if !hasErr(v, "rule", path) {
+			t.Fatalf("missing error at %s in %+v", path, v.Errors)
+		}
+	}
+	for _, e := range v.Errors {
+		if e.Section == "rule" && e.Index < 3 {
+			t.Fatalf("builtin rule flagged: %+v", e)
+		}
+	}
+	// CIDR single IP suggests /32.
+	foundHint := false
+	for _, e := range v.Errors {
+		if e.Path == "rules[4].match.values[0]" && strings.Contains(e.Message, "/32") {
+			foundHint = true
+		}
+	}
+	if !foundHint {
+		t.Fatalf("missing /32 hint: %+v", v.Errors)
+	}
+
+	// Final cannot reject.
+	s = base()
+	s.Final = model.Action{Type: model.ActionReject}
+	v = Validate(s, nodes)
+	if v.Valid || !hasErr(v, "final", "final.type") {
+		t.Fatalf("final reject = %+v", v.Errors)
+	}
+
+	// Disabled rules skip content checks but still need unique IDs.
+	s = base()
+	s.Rules = append(s.Rules,
+		model.Rule{ID: "off", Enabled: false, Match: model.Match{Type: "nonsense"}, Action: model.Action{Type: "nonsense"}},
+		model.Rule{ID: "off", Enabled: false, Match: model.Match{Type: model.MatchDomain, Values: []string{"a.com"}}, Action: model.Action{Type: model.ActionDirect}},
+	)
+	v = Validate(s, nodes)
+	if hasErr(v, "rule", "rules[3].match.type") || hasErr(v, "rule", "rules[3].action.type") {
+		t.Fatalf("disabled rule content checked: %+v", v.Errors)
+	}
+	if !hasErr(v, "rule", "rules[4].id") {
+		t.Fatalf("duplicate id not caught: %+v", v.Errors)
+	}
+
+	// Logical rules.
+	s = base()
+	s.Rules = append(s.Rules,
+		model.Rule{ID: "l1", Enabled: true, Match: model.Match{Type: model.MatchLogical, Op: "not", Rules: []model.Match{
+			{Type: model.MatchDomain, Values: []string{"a.com"}},
+			{Type: model.MatchDomain, Values: []string{"b.com"}},
+		}}, Action: model.Action{Type: model.ActionDirect}},
+		model.Rule{ID: "l2", Enabled: true, Match: model.Match{Type: model.MatchLogical, Op: "and", Rules: []model.Match{
+			{Type: model.MatchDomain, Values: []string{"a.com"}},
+		}}, Action: model.Action{Type: model.ActionDirect}},
+	)
+	v = Validate(s, nodes)
+	if !hasErr(v, "rule", "rules[3].match.rules") || !hasErr(v, "rule", "rules[4].match.rules") {
+		t.Fatalf("logical validation = %+v", v.Errors)
+	}
+}
+
+func TestNormalize(t *testing.T) {
+	s := model.Strategy{
+		Name: "  My Rule ",
+		Groups: []model.Group{
+			{
+				ID: " g1 ", Name: " G ", Mode: " URL-TEST ",
+				Source: model.GroupSource{IncludeRegex: []string{" a ", ""}, Protocols: []string{" VLESS "}},
+			},
+			{ID: "g2", Name: "S", Mode: "SELECT", Options: model.GroupOptions{URL: "http://x", IntervalSec: 5}},
+		},
+		Rules: []model.Rule{
+			{
+				ID: " r1 ", Enabled: true,
+				Match:  model.Match{Type: " DOMAIN_SUFFIX ", Values: []string{" Example.COM. ", ""}},
+				Action: model.Action{Type: " DIRECT ", GroupID: "g1"},
+			},
+			{
+				ID: "r2", Enabled: true,
+				Match:  model.Match{Type: "GEOSITE", Value: " CN ", Values: []string{"x"}},
+				Action: model.Action{Type: "PROXY", GroupID: " g1 "},
+			},
+		},
+		Final: model.Action{Type: " DIRECT ", GroupID: "g1"},
+	}
+	Normalize(&s)
+	if s.Name != "My Rule" {
+		t.Fatalf("name = %q", s.Name)
+	}
+	g := s.Groups[0]
+	if g.ID != "g1" || g.Mode != model.GroupModeURLTest || len(g.Source.IncludeRegex) != 1 || g.Source.IncludeRegex[0] != "a" {
+		t.Fatalf("group normalized = %+v", g)
+	}
+	if g.Source.Protocols[0] != "vless" {
+		t.Fatalf("protocols = %+v", g.Source.Protocols)
+	}
+	if g.Options.URL != DefaultTestURL || g.Options.IntervalSec != DefaultIntervalSec || g.Options.ToleranceMs != DefaultToleranceMs || g.Options.TimeoutMs != DefaultTimeoutMs {
+		t.Fatalf("url-test defaults = %+v", g.Options)
+	}
+	if s.Groups[1].Options != (model.GroupOptions{}) {
+		t.Fatalf("select options not cleared: %+v", s.Groups[1].Options)
+	}
+	r1 := s.Rules[0]
+	if r1.ID != "r1" || r1.Action.Type != model.ActionDirect || r1.Action.GroupID != "" {
+		t.Fatalf("rule1 = %+v", r1)
+	}
+	if len(r1.Match.Values) != 1 || r1.Match.Values[0] != "example.com" {
+		t.Fatalf("suffix values = %+v", r1.Match.Values)
+	}
+	r2 := s.Rules[1]
+	if r2.Match.Value != "cn" || r2.Match.Values != nil || r2.Action.GroupID != "g1" {
+		t.Fatalf("rule2 = %+v", r2)
+	}
+	if s.Final.Type != model.ActionDirect || s.Final.GroupID != "" {
+		t.Fatalf("final = %+v", s.Final)
+	}
+}
+
+func TestApplySelections(t *testing.T) {
+	ns := testNodes()[:3]
+	g := model.Group{ID: "g", DefaultNodeID: "n2"}
+	got := ApplySelections(g, ns, map[string]string{"g": "n3"})
+	if got[0].ID != "n3" {
+		t.Fatalf("persisted selection = %+v", got)
+	}
+	// Original slice untouched.
+	if ns[0].ID != "n1" {
+		t.Fatal("input slice mutated")
+	}
+	got = ApplySelections(g, ns, nil)
+	if got[0].ID != "n2" {
+		t.Fatalf("default selection = %+v", got)
+	}
+	got = ApplySelections(g, ns, map[string]string{"g": "missing"})
+	if got[0].ID != "n1" {
+		t.Fatalf("unknown selection = %+v", got)
+	}
+}

@@ -1,6 +1,8 @@
 package app
 
 import (
+	"skate/internal/strategy"
+
 	"bufio"
 	"context"
 	"fmt"
@@ -108,14 +110,14 @@ func TestRuntimeStartSelectStrategyStop(t *testing.T) {
 	rt := NewRuntimeService(core)
 
 	st := rt.Status()
-	if st.Running || st.Phase != "stopped" || st.Strategy != "rule" {
+	if st.Running || st.Phase != "stopped" || st.Strategy != strategy.BuiltinRuleID {
 		t.Fatalf("initial status = %+v", st)
 	}
 	if !st.SystemProxySupported {
 		t.Log("system proxy not supported on this platform")
 	}
 
-	st, err := rt.Start("global", false)
+	st, err := rt.Start(strategy.BuiltinGlobalID, false)
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -161,16 +163,16 @@ func TestRuntimeStartSelectStrategyStop(t *testing.T) {
 	}
 
 	// Starting again while running is refused.
-	if _, err := rt.Start("global", false); err == nil {
+	if _, err := rt.Start(strategy.BuiltinGlobalID, false); err == nil {
 		t.Fatal("expected error starting twice")
 	}
 
 	// Switching strategy hot reloads without changing the mixed port.
-	st, err = rt.SetStrategy("rule")
+	st, err = rt.SetStrategy(strategy.BuiltinRuleID)
 	if err != nil {
 		t.Fatalf("set strategy: %v", err)
 	}
-	if st.Strategy != "rule" || st.MixedPort != mixedPort {
+	if st.Strategy != strategy.BuiltinRuleID || st.MixedPort != mixedPort {
 		t.Fatalf("after strategy switch = %+v", st)
 	}
 	if len(st.Groups) != 3 {
@@ -179,7 +181,7 @@ func TestRuntimeStartSelectStrategyStop(t *testing.T) {
 	if body, err := requestThroughProxy(mixedPort, "http://target.invalid/"); err != nil || !strings.HasPrefix(body, "via ") {
 		t.Fatalf("through rule strategy = %q, %v", body, err)
 	}
-	st, err = rt.SetStrategy("direct")
+	st, err = rt.SetStrategy(strategy.BuiltinDirectID)
 	if err != nil {
 		t.Fatalf("set direct: %v", err)
 	}
@@ -189,7 +191,7 @@ func TestRuntimeStartSelectStrategyStop(t *testing.T) {
 	if _, err := rt.SetStrategy("bogus"); err == nil {
 		t.Fatal("expected error for unknown strategy")
 	}
-	if st = rt.Status(); st.Strategy != "direct" {
+	if st = rt.Status(); st.Strategy != strategy.BuiltinDirectID {
 		t.Fatalf("strategy should stay direct after failed switch: %+v", st)
 	}
 
@@ -219,8 +221,8 @@ func TestRuntimeStartSelectStrategyStop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restart: %v", err)
 	}
-	if st.Strategy != "direct" {
-		t.Fatalf("restarted strategy = %q, want direct", st.Strategy)
+	if st.Strategy != strategy.BuiltinDirectID {
+		t.Fatalf("restarted strategy = %q, want builtin:direct", st.Strategy)
 	}
 	if _, err := rt.Stop(); err != nil {
 		t.Fatal(err)
@@ -234,7 +236,7 @@ func TestRuntimeStartRequiresEnabledNodes(t *testing.T) {
 	}
 	defer core.Close()
 	rt := NewRuntimeService(core)
-	if _, err := rt.Start("rule", false); err == nil {
+	if _, err := rt.Start(strategy.BuiltinRuleID, false); err == nil {
 		t.Fatal("expected error without nodes")
 	}
 	if st := rt.Status(); st.Running || st.LastError == "" {
@@ -245,7 +247,7 @@ func TestRuntimeStartRequiresEnabledNodes(t *testing.T) {
 func TestDelayAndSpeedWhileRunning(t *testing.T) {
 	core, ns := newRuntimeTestCore(t)
 	rt := NewRuntimeService(core)
-	if _, err := rt.Start("global", false); err != nil {
+	if _, err := rt.Start(strategy.BuiltinGlobalID, false); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	defer rt.Stop()
@@ -326,7 +328,7 @@ func TestProbeTestsRespectDisabledNodesWhileRunning(t *testing.T) {
 	if err := ns.SetNodeEnabled(all[1].ID, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rt.Start("global", false); err != nil {
+	if _, err := rt.Start(strategy.BuiltinGlobalID, false); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	defer rt.Stop()
@@ -352,7 +354,7 @@ func TestWatchTraffic(t *testing.T) {
 	if err := rt.WatchTraffic(context.Background(), nil); err != nil {
 		t.Fatalf("watch while stopped: %v", err)
 	}
-	if _, err := rt.Start("global", false); err != nil {
+	if _, err := rt.Start(strategy.BuiltinGlobalID, false); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	defer rt.Stop()

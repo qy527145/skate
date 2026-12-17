@@ -1,18 +1,12 @@
-import { useEffect, useState } from "react";
-import { SettingsService, type GroupView, type TrafficSample } from "../mygo";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { SettingsService, StrategiesService, type GroupView, type StrategySummary, type TrafficSample } from "../mygo";
 import { Card, PageHeader } from "../components/Card";
 import { useRuntime } from "../stores/useRuntime";
 import { formatBytes, formatRate, formatTime } from "../lib/format";
 
-const STRATEGIES = [
-  { id: "rule", label: "规则", hint: "局域网地址直连，其余流量自动选择延迟最低的节点。" },
-  { id: "global", label: "全局", hint: "所有流量都经「全部节点」中手动选择的节点。" },
-  { id: "direct", label: "直连", hint: "不使用任何节点，所有流量直接连接。" },
-];
-
 const GROUP_TYPE_LABEL: Record<string, string> = {
   select: "手动选择",
-  "url-test": "自动测速",
+  "url-test": "自动测优",
   fallback: "故障转移",
   "load-balance": "负载均衡",
 };
@@ -56,8 +50,10 @@ function GroupRow({
 }: {
   group: GroupView;
   busy: boolean;
-  onSelect: (group: string, node: string) => void;
+  onSelect: (groupID: string, nodeID: string) => void;
 }) {
+  const members = group.members ?? [];
+  const isSelect = group.type === "select";
   return (
     <li className="flex items-center gap-3 py-2.5">
       <div className="min-w-0 flex-1">
@@ -67,20 +63,19 @@ function GroupRow({
             {GROUP_TYPE_LABEL[group.type] ?? group.type}
           </span>
         </div>
-        {group.type !== "select" && (
-          <p className="mt-0.5 truncate text-xs text-muted">当前：{group.now || "—"}</p>
-        )}
+        {!isSelect && <p className="mt-0.5 truncate text-xs text-muted">当前：{group.now || "—"}</p>}
       </div>
-      {group.type === "select" ? (
+      {isSelect && members.length > 0 ? (
         <select
-          value={group.all?.includes(group.now) ? group.now : (group.all?.[0] ?? "")}
-          disabled={busy || !group.all?.length}
-          onChange={(e) => onSelect(group.name, e.target.value)}
+          value={group.nowNodeId ?? ""}
+          disabled={busy}
+          onChange={(e) => onSelect(group.id, e.target.value)}
           className="max-w-56 rounded-lg border border-line bg-panel-2 px-2 py-1 text-[12px] outline-none focus:border-accent disabled:opacity-50"
         >
-          {(group.all ?? []).map((name) => (
-            <option key={name} value={name}>
-              {name}
+          {!group.nowNodeId && <option value="">{group.now || "请选择节点"}</option>}
+          {members.map((m) => (
+            <option key={m.nodeId} value={m.nodeId}>
+              {m.name}
             </option>
           ))}
         </select>
@@ -121,6 +116,7 @@ export function Dashboard() {
   const { status, error, busy, traffic, samples } = runtime;
   const [prefSystemProxy, setPrefSystemProxy] = useState(false);
   const [prefLoaded, setPrefLoaded] = useState(false);
+  const [strategies, setStrategies] = useState<StrategySummary[]>([]);
 
   useEffect(() => {
     SettingsService.all()
@@ -131,8 +127,23 @@ export function Dashboard() {
       .catch(() => setPrefLoaded(true));
   }, []);
 
-  const strategy = status?.strategy ?? "rule";
-  const strategyMeta = STRATEGIES.find((s) => s.id === strategy) ?? STRATEGIES[0]!;
+  const activeStrategy = status?.strategy ?? "";
+  const loadStrategies = useCallback(async () => {
+    try {
+      setStrategies(await StrategiesService.list());
+    } catch {
+      // The list is only used for the switcher; keep the last known one.
+    }
+  }, []);
+  useEffect(() => {
+    void loadStrategies();
+  }, [loadStrategies, activeStrategy]);
+
+  const strategy = activeStrategy;
+  const strategyMeta = useMemo(
+    () => strategies.find((s) => s.id === strategy) ?? null,
+    [strategies, strategy],
+  );
   const running = status?.running ?? false;
   const sysSupported = status?.systemProxySupported ?? false;
   const sysChecked = running ? (status?.systemProxy ?? false) : prefLoaded && prefSystemProxy;
@@ -214,25 +225,29 @@ export function Dashboard() {
             )}
 
             <div className="mt-5 border-t border-line pt-4">
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <span className="text-[13px] font-medium">策略</span>
-                <div className="inline-flex rounded-lg border border-line bg-panel-2 p-0.5">
-                  {STRATEGIES.map((s) => (
+                <div className="flex flex-wrap gap-1 rounded-lg border border-line bg-panel-2 p-0.5">
+                  {strategies.map((s) => (
                     <button
                       key={s.id}
                       type="button"
                       disabled={busy}
                       onClick={() => void runtime.setStrategy(s.id)}
-                      className={`rounded-md px-3 py-1 text-[12px] font-medium transition-colors disabled:opacity-50 ${
+                      title={s.description || s.name}
+                      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors disabled:opacity-50 ${
                         strategy === s.id ? "bg-panel text-fg shadow-sm" : "text-muted hover:text-fg"
                       }`}
                     >
-                      {s.label}
+                      {s.name}
+                      {!s.builtin && <span className="size-1.5 rounded-full bg-accent" aria-hidden="true" />}
                     </button>
                   ))}
                 </div>
               </div>
-              <p className="mt-2 text-xs text-muted">{strategyMeta.hint}</p>
+              <p className="mt-2 text-xs text-muted">
+                {strategyMeta?.description || "在「策略」页编辑代理组与路由规则，切换后立即生效。"}
+              </p>
             </div>
           </Card>
 
@@ -285,10 +300,10 @@ export function Dashboard() {
               <ul className="mt-2 divide-y divide-line">
                 {status.groups.map((g) => (
                   <GroupRow
-                    key={g.name}
+                    key={g.id || g.name}
                     group={g}
                     busy={busy}
-                    onSelect={(group, node) => void runtime.selectGroup(group, node)}
+                    onSelect={(groupID, nodeID) => void runtime.selectNode(groupID, nodeID)}
                   />
                 ))}
               </ul>

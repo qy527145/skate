@@ -4,12 +4,64 @@ import { bind, type Channel } from "mygo-runtime";
 
 // ---- Types ----
 
+export interface Action {
+  type: string;
+  groupId?: string;
+}
+
+export interface FieldError {
+  path: string;
+  section: string;
+  itemId?: string;
+  index: number;
+  field?: string;
+  message: string;
+}
+
+export interface Group {
+  id: string;
+  name: string;
+  source: GroupSource;
+  mode: string;
+  options: GroupOptions;
+  defaultNodeId?: string;
+}
+
+/** GroupMember maps a group member node to its kernel proxy name. */
+export interface GroupMember {
+  nodeId: string;
+  name: string;
+}
+
+export interface GroupOptions {
+  url?: string;
+  intervalSec?: number;
+  toleranceMs?: number;
+  timeoutMs?: number;
+}
+
+export interface GroupPreview {
+  groupId: string;
+  nodes: Node[];
+}
+
+export interface GroupSource {
+  includeRegex?: string[];
+  excludeRegex?: string[];
+  subscriptionIds?: string[];
+  protocols?: string[];
+  nodeIds?: string[];
+}
+
 /** GroupView describes one proxy group of the running strategy. */
 export interface GroupView {
+  id: string;
   name: string;
   type: string;
   now: string;
+  nowNodeId?: string;
   all: string[];
+  members?: GroupMember[];
 }
 
 /** Info describes the app and the machine it runs on. */
@@ -19,6 +71,15 @@ export interface Info {
   arch: string;
   goVersion: string;
   dataDir: string;
+}
+
+export interface Match {
+  type: string;
+  value?: string;
+  values?: string[];
+  op?: string;
+  rules?: Match[];
+  noResolve?: boolean;
 }
 
 export interface Node {
@@ -79,12 +140,20 @@ export interface ProxyInfo {
   hidden?: boolean;
 }
 
+export interface Rule {
+  id: string;
+  enabled: boolean;
+  match: Match;
+  action: Action;
+}
+
 /** RuntimeStatus is the kernel state shown in the UI. */
 export interface RuntimeStatus {
   running: boolean;
   /** stopped | running | probing */
   phase: string;
   strategy: string;
+  strategyName?: string;
   mixedPort: number;
   probePort?: number;
   systemProxy: boolean;
@@ -94,6 +163,53 @@ export interface RuntimeStatus {
   startedAt?: number;
   lastError?: string;
   groups?: GroupView[];
+}
+
+/**
+ * SaveResult is returned by Save so the caller always receives the
+ * validation errors even when the save was refused.
+ */
+export interface SaveResult {
+  ok: boolean;
+  detail: StrategyDetail;
+  error?: string;
+}
+
+export interface Strategy {
+  id: string;
+  name: string;
+  description?: string;
+  builtin: boolean;
+  basedOn?: string;
+  groups: Group[];
+  rules: Rule[];
+  final: Action;
+}
+
+/**
+ * StrategyDetail is a full strategy document with its live validation,
+ * resolved group previews and persisted node selections.
+ */
+export interface StrategyDetail {
+  strategy: Strategy;
+  active: boolean;
+  edited: boolean;
+  selections: Record<string, string>;
+  validation: Validation;
+}
+
+/** StrategySummary is the list card view of a strategy. */
+export interface StrategySummary {
+  id: string;
+  name: string;
+  description?: string;
+  builtin: boolean;
+  edited: boolean;
+  basedOn?: string;
+  active: boolean;
+  groupCount: number;
+  ruleCount: number;
+  updatedAt: number;
 }
 
 /** Subscription is a saved subscription source. */
@@ -166,6 +282,13 @@ export interface Transport {
   mode?: string;
 }
 
+export interface Validation {
+  valid: boolean;
+  errors: FieldError[];
+  warnings?: FieldError[];
+  groups: GroupPreview[];
+}
+
 // ---- Services ----
 
 /** AppService exposes app-level information to the frontend. */
@@ -232,13 +355,14 @@ export const RuntimeService = {
   proxies: bind<[], Record<string, ProxyInfo>>("RuntimeService.Proxies", () => []),
   /** SelectGroup switches a select group to the given kernel proxy name. */
   selectGroup: bind<[string, string], void>("RuntimeService.SelectGroup", (group: string, node: string) => [group, node]),
-  /** SetStrategy switches the built-in strategy, hot reloading when running. */
+  /** SetStrategy activates a strategy by ID, hot reloading when running. */
   setStrategy: bind<[string], RuntimeStatus>("RuntimeService.SetStrategy", (strategy: string) => [strategy]),
   /** SetSystemProxy turns the system proxy on or off while running. */
   setSystemProxy: bind<[boolean], RuntimeStatus>("RuntimeService.SetSystemProxy", (enabled: boolean) => [enabled]),
   /**
-   * Start compiles the enabled nodes into the core and starts the proxy. It
-   * optionally points the system proxy at the local mixed port.
+   * Start compiles the given strategy (default: the active strategy) with the
+   * enabled nodes and starts the proxy. It optionally points the system proxy
+   * at the local mixed port.
    */
   start: bind<[string, boolean], RuntimeStatus>("RuntimeService.Start", (strategy: string, systemProxy: boolean) => [strategy, systemProxy]),
   /** Status returns the current runtime state. */
@@ -276,4 +400,39 @@ export const ProbeService = {
    * overwriting saved results.
    */
   testTCPing: bind<[string[], Channel<TestProgress>], void>("ProbeService.TestTCPing", (ids: string[], ch: Channel<TestProgress>) => [ids, ch]),
+} as const;
+
+/** StrategiesService exposes strategy CRUD, validation and selection to the UI. */
+export const StrategiesService = {
+  /** Copy duplicates a strategy into a new editable custom strategy. */
+  copy: bind<[string], StrategyDetail>("StrategiesService.Copy", (id: string) => [id]),
+  /**
+   * Delete removes a custom strategy. Deleting the active strategy switches
+   * the active choice back to the built-in 规则 strategy first.
+   */
+  delete: bind<[string], void>("StrategiesService.Delete", (id: string) => [id]),
+  /** Get returns one strategy with validation and resolved group previews. */
+  get: bind<[string], StrategyDetail>("StrategiesService.Get", (id: string) => [id]),
+  /** List returns all strategies in display order. */
+  list: bind<[], StrategySummary[]>("StrategiesService.List", () => []),
+  /** RestoreBuiltin resets a built-in strategy to its factory document. */
+  restoreBuiltin: bind<[string], StrategyDetail>("StrategiesService.RestoreBuiltin", (id: string) => [id]),
+  /**
+   * Save normalizes, validates and stores a strategy. Invalid documents are
+   * rejected with located errors. Saving the active strategy while the proxy
+   * is running hot reloads the kernel.
+   */
+  save: bind<[Strategy], SaveResult>("StrategiesService.Save", (st: Strategy) => [st]),
+  /**
+   * SelectNode persists the selected node of a select group and, when the
+   * strategy is active and the proxy is running, switches the kernel group.
+   */
+  selectNode: bind<[string, string, string], void>("StrategiesService.SelectNode", (strategyID: string, groupID: string, nodeID: string) => [strategyID, groupID, nodeID]),
+  /** SetActive switches the active strategy, hot reloading a running kernel. */
+  setActive: bind<[string], RuntimeStatus>("StrategiesService.SetActive", (id: string) => [id]),
+  /**
+   * Validate checks an unsaved strategy draft against the current nodes and
+   * returns located errors plus group previews.
+   */
+  validate: bind<[Strategy], Validation>("StrategiesService.Validate", (st: Strategy) => [st]),
 } as const;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Channel } from "mygo-runtime";
-import { RuntimeService, type RuntimeStatus, type TrafficSample } from "../mygo";
+import { RuntimeService, StrategiesService, type RuntimeStatus, type TrafficSample } from "../mygo";
 import { errorMessage } from "../lib/format";
 
 export interface RuntimeState {
@@ -57,8 +57,12 @@ export function useRuntime() {
   const stop = useCallback(() => run(() => RuntimeService.stop()), [run]);
   const setStrategy = useCallback((strategy: string) => run(() => RuntimeService.setStrategy(strategy)), [run]);
   const setSystemProxy = useCallback((enabled: boolean) => run(() => RuntimeService.setSystemProxy(enabled)), [run]);
-  const selectGroup = useCallback(
-    (group: string, node: string) => run(() => RuntimeService.selectGroup(group, node)),
+  const selectNode = useCallback(
+    (groupID: string, nodeID: string) =>
+      run(async () => {
+        const current = await RuntimeService.status();
+        await StrategiesService.selectNode(current.strategy, groupID, nodeID);
+      }),
     [run],
   );
 
@@ -101,7 +105,7 @@ export function useRuntime() {
     stop,
     setStrategy,
     setSystemProxy,
-    selectGroup,
+    selectNode,
     setError,
   };
 }
