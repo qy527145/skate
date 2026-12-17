@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"skate/internal/core/mihomo"
 	"skate/internal/store"
 	"skate/internal/sysproxy"
 )
@@ -26,6 +27,10 @@ type Core struct {
 	sys     *sysproxy.Manager
 
 	proxyRecoveredAt int64
+
+	geoMu  sync.Mutex
+	geo    *mihomo.Geo
+	geoErr error
 }
 
 // NewCore creates the Core. The data directory is set once the app knows its

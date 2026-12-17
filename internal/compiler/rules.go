@@ -7,6 +7,12 @@ import (
 	"skate/internal/model"
 )
 
+// MatchLines renders a model condition into kernel rule lines for the given
+// target. It is exported for consistency tests against the kernel.
+func MatchLines(m model.Match, target string) ([]string, error) {
+	return compileMatchLines(m, target)
+}
+
 // compileMatchLines renders one model match into one or more kernel rule
 // lines, each ending with target. Value lists expand to one line per value
 // (OR semantics); logical matches stay a single line.

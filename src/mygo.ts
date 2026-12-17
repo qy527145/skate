@@ -9,6 +9,39 @@ export interface Action {
   groupId?: string;
 }
 
+export interface Candidate {
+  nodeId: string;
+  name: string;
+  protocol: string;
+  delayMs?: number;
+  hasDelay?: boolean;
+  alive?: boolean;
+}
+
+export interface Evaluation {
+  steps: Step[];
+  hitIndex: number;
+  hitRuleId?: string;
+  usedFinal: boolean;
+  action: Action;
+  actionText: string;
+  skippedIp?: boolean;
+  rulesTotal: number;
+  enabledTotal: number;
+}
+
+export interface Exit {
+  actionType: string;
+  groupId?: string;
+  groupName?: string;
+  mode?: string;
+  nodeId?: string;
+  nodeName?: string;
+  nodeSource?: string;
+  note?: string;
+  candidates?: Candidate[];
+}
+
 export interface FieldError {
   path: string;
   section: string;
@@ -82,6 +115,16 @@ export interface Match {
   noResolve?: boolean;
 }
 
+export interface MatchInput {
+  raw: string;
+  host?: string;
+  ip?: string;
+  ipFrom?: string;
+  port?: number;
+  network: string;
+  process?: string;
+}
+
 export interface Node {
   id: string;
   name: string;
@@ -140,11 +183,55 @@ export interface ProxyInfo {
   hidden?: boolean;
 }
 
+/** ResolvedInfo describes the DNS resolution performed for a rule test. */
+export interface ResolvedInfo {
+  attempted: boolean;
+  /** literal | dns | unresolved */
+  source?: string;
+  ips?: string[];
+  used?: string;
+  durationMs?: number;
+  error?: string;
+}
+
 export interface Rule {
   id: string;
   enabled: boolean;
   match: Match;
   action: Action;
+}
+
+/** RuleSuggestion is a prefilled condition derived from the user's input. */
+export interface RuleSuggestion {
+  input: MatchInput;
+  match: Match;
+  alternatives?: Match[];
+}
+
+/**
+ * RuleTestRequest asks the engine to test one target under a strategy.
+ * Strategy may be an unsaved draft; when nil the saved strategy identified by
+ * StrategyID (default: the active strategy) is used.
+ */
+export interface RuleTestRequest {
+  input: string;
+  network?: string;
+  resolve?: boolean;
+  strategy?: Strategy;
+  strategyId?: string;
+}
+
+/** RuleTestResult is the full rule-chain + exit result for one input. */
+export interface RuleTestResult {
+  input: MatchInput;
+  resolved: ResolvedInfo;
+  evaluation: Evaluation;
+  exit: Exit;
+  strategyId?: string;
+  strategyName: string;
+  draft: boolean;
+  running: boolean;
+  testedAt: number;
 }
 
 /** RuntimeStatus is the kernel state shown in the UI. */
@@ -173,6 +260,16 @@ export interface SaveResult {
   ok: boolean;
   detail: StrategyDetail;
   error?: string;
+}
+
+export interface Step {
+  index: number;
+  ruleId: string;
+  summary: string;
+  status: string;
+  detail?: string;
+  action: Action;
+  actionText: string;
 }
 
 export interface Strategy {
@@ -435,4 +532,23 @@ export const StrategiesService = {
    * returns located errors plus group previews.
    */
   validate: bind<[Strategy], Validation>("StrategiesService.Validate", (st: Strategy) => [st]),
+} as const;
+
+/**
+ * RuleTestService evaluates the strategy rules and exit chain for a target
+ * input, and suggests prefilled rules for the "add rule" flow.
+ */
+export const RuleTestService = {
+  /**
+   * Suggest proposes a condition prefilled from the input: an ip_cidr for IP
+   * literals, otherwise a domain_suffix for the registrable domain and an exact
+   * domain alternative.
+   */
+  suggest: bind<[RuleTestRequest], RuleSuggestion>("RuleTestService.Suggest", (req: RuleTestRequest) => [req]),
+  /**
+   * Test evaluates req against a draft or saved strategy. It never persists
+   * anything; the kernel is only queried for live group state when it is
+   * running the tested strategy.
+   */
+  test: bind<[RuleTestRequest], RuleTestResult>("RuleTestService.Test", (req: RuleTestRequest) => [req]),
 } as const;
