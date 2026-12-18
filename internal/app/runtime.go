@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"skate/internal/assets"
 	"skate/internal/compiler"
 	"skate/internal/core/mihomo"
+	"skate/internal/core/singbox"
 	"skate/internal/model"
 	"skate/internal/node"
 	"skate/internal/strategy"
@@ -32,6 +34,7 @@ const (
 	settingDNSPreset      = "dnsPreset"
 	settingDNSNameservers = "dnsNameservers"
 	settingDNSFallback    = "dnsFallback"
+	settingKernel         = "kernel"
 
 	defaultSpeedTestURL = "https://speed.cloudflare.com/__down?bytes=25000000"
 )
@@ -64,6 +67,7 @@ type RuntimeStatus struct {
 	SystemProxy          bool        `json:"systemProxy"`
 	SystemProxySupported bool        `json:"systemProxySupported"`
 	SystemProxyRecovered bool        `json:"systemProxyRecovered,omitempty"`
+	Kernel               string      `json:"kernel,omitempty"`
 	KernelVersion        string      `json:"kernelVersion,omitempty"`
 	StartedAt            int64       `json:"startedAt,omitempty"`
 	LastError            string      `json:"lastError,omitempty"`
@@ -82,12 +86,31 @@ type TrafficSample struct {
 // runtimeManager owns the embedded mihomo kernel and the system proxy for
 // the lifetime of Core. opMu serializes every operation that starts, stops
 // or reconfigures the kernel, including test sessions.
+// kernelRuntime is the behavior both embedded kernels expose. The Clash API
+// types are shared, so mihomo and sing-box runtimes satisfy it directly.
+type kernelRuntime interface {
+	Start(cfg []byte) error
+	Stop() error
+	Reload(cfg []byte) error
+	WaitReady(ctx context.Context) error
+	Version(ctx context.Context) (string, error)
+	Delay(ctx context.Context, name, testURL string, timeout time.Duration) (int, error)
+	Select(ctx context.Context, group, node string) error
+	Proxies(ctx context.Context) (map[string]mihomo.ProxyInfo, error)
+	Traffic(ctx context.Context) (<-chan mihomo.Traffic, error)
+	Logs(ctx context.Context, level string) (<-chan mihomo.LogEntry, error)
+	Connections(ctx context.Context) (mihomo.ConnectionsSnapshot, error)
+	CloseAllConnections(ctx context.Context) error
+	CloseConnection(ctx context.Context, id string) error
+}
+
 type runtimeManager struct {
 	core *Core
 	opMu sync.Mutex
 	mu   sync.Mutex
 
-	rt       *mihomo.Runtime
+	rt       kernelRuntime
+	rtKernel string
 	ctrlPort int
 	ctrlAddr string
 	secret   string
@@ -152,20 +175,74 @@ func (r *runtimeManager) speedURL() string {
 	return defaultSpeedTestURL
 }
 
-func (r *runtimeManager) runtimePtr() *mihomo.Runtime {
+func (r *runtimeManager) runtimePtr() kernelRuntime {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.rt
 }
 
-// ensureRuntimeLocked creates the Runtime object once, allocating a
-// controller port and secret. The caller must hold opMu.
-func (r *runtimeManager) ensureRuntimeLocked() (*mihomo.Runtime, error) {
-	if rt := r.runtimePtr(); rt != nil {
-		return rt, nil
+func (r *runtimeManager) kernelOfRuntime() string {
+	r.mu.Lock()
+	k := r.rtKernel
+	r.mu.Unlock()
+	if k != "" {
+		return k
 	}
+	return r.core.kernelSetting()
+}
+
+func normalizeKernelSetting(raw string) string {
+	return compiler.KernelOf(raw)
+}
+
+func (c *Core) kernelSetting() string {
+	return compiler.KernelOf(c.getSetting(settingKernel, compiler.KernelMihomo))
+}
+
+// newRuntimeLocked constructs a runtime object for the given kernel without
+// starting it. The caller must hold opMu.
+func (r *runtimeManager) newRuntimeLocked(kernel string) (kernelRuntime, error) {
+	home := filepath.Join(r.core.dataDir, kernel)
+	if kernel == compiler.KernelSingBox {
+		if err := os.MkdirAll(home, 0o700); err != nil {
+			return nil, fmt.Errorf("创建 sing-box 数据目录失败：%w", err)
+		}
+		return singbox.New(singbox.Options{
+			HomeDir:        home,
+			ControllerAddr: r.ctrlAddr,
+			Secret:         r.secret,
+		})
+	}
+	if _, err := assets.Ensure(home); err != nil {
+		return nil, fmt.Errorf("准备内置规则数据失败：%w", err)
+	}
+	return mihomo.New(mihomo.Options{
+		HomeDir:        home,
+		ControllerAddr: r.ctrlAddr,
+		Secret:         r.secret,
+	})
+}
+
+// ensureRuntimeLocked creates the Runtime object once, allocating a
+// controller port and secret. When the kernel setting changed while stopped,
+// the old runtime is replaced. The caller must hold opMu.
+func (r *runtimeManager) ensureRuntimeLocked() (kernelRuntime, error) {
 	if r.core.dataDir == "" {
 		return nil, errors.New("数据目录未初始化")
+	}
+	want := r.core.kernelSetting()
+	if rt := r.runtimePtr(); rt != nil {
+		r.mu.Lock()
+		same := r.rtKernel == want
+		r.mu.Unlock()
+		if same {
+			return rt, nil
+		}
+		_ = rt.Stop()
+		r.mu.Lock()
+		r.rt = nil
+		r.rtKernel = ""
+		r.mu.Unlock()
 	}
 	if r.ctrlAddr == "" {
 		port, err := mihomo.FreePort(0)
@@ -176,20 +253,13 @@ func (r *runtimeManager) ensureRuntimeLocked() (*mihomo.Runtime, error) {
 		r.ctrlAddr = fmt.Sprintf("127.0.0.1:%d", port)
 		r.secret = randomSecret()
 	}
-	home := filepath.Join(r.core.dataDir, "mihomo")
-	if _, err := assets.Ensure(home); err != nil {
-		return nil, fmt.Errorf("准备内置规则数据失败：%w", err)
-	}
-	rt, err := mihomo.New(mihomo.Options{
-		HomeDir:        home,
-		ControllerAddr: r.ctrlAddr,
-		Secret:         r.secret,
-	})
+	rt, err := r.newRuntimeLocked(want)
 	if err != nil {
 		return nil, err
 	}
 	r.mu.Lock()
 	r.rt = rt
+	r.rtKernel = want
 	r.mu.Unlock()
 	return rt, nil
 }
@@ -197,6 +267,10 @@ func (r *runtimeManager) ensureRuntimeLocked() (*mihomo.Runtime, error) {
 // compileStrategy loads a strategy and its persisted selections and
 // compiles it into a kernel configuration bound to the given ports.
 func (r *runtimeManager) compileStrategy(strategyID string, mixedPort, probePort int) (*compiler.Result, model.Strategy, error) {
+	return r.compileStrategyForKernel(strategyID, mixedPort, probePort, r.kernelOfRuntime())
+}
+
+func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, probePort int, kernel string) (*compiler.Result, model.Strategy, error) {
 	row, err := r.core.loadStrategyRow(strategyID)
 	if err != nil {
 		return nil, model.Strategy{}, err
@@ -209,6 +283,7 @@ func (r *runtimeManager) compileStrategy(strategyID string, mixedPort, probePort
 	if err != nil {
 		return nil, model.Strategy{}, err
 	}
+	base := r.core.dataDir
 	res, err := compiler.CompileStrategy(row.Data, nodes, compiler.Options{
 		MixedPort:  mixedPort,
 		ProbePort:  probePort,
@@ -218,6 +293,9 @@ func (r *runtimeManager) compileStrategy(strategyID string, mixedPort, probePort
 		LogLevel:   r.logLevel(),
 		DNS:        r.core.dnsConfig(),
 		Selections: sel,
+		Kernel:     kernel,
+		GeoDir:     filepath.Join(base, "singbox", "geo"),
+		RuleSetDir: filepath.Join(base, "singbox", "rulesets"),
 	})
 	if err != nil {
 		return nil, model.Strategy{}, err
@@ -246,6 +324,9 @@ func (r *runtimeManager) startKernelLocked(plan *compiler.Result) error {
 	r.kernelVersion = ver
 	r.mu.Unlock()
 	if r.core.logs != nil {
+		for _, w := range plan.Warnings {
+			r.core.logs.app("warn", "%s", w)
+		}
 		r.core.logs.attach(rt, r.logLevel())
 	}
 	return nil
@@ -433,6 +514,9 @@ func (r *runtimeManager) setStrategy(strategyID string) (RuntimeStatus, error) {
 		// strategy is still active.
 		return r.status(), fmt.Errorf("切换策略失败：%w", err)
 	}
+	if r.core.logs != nil {
+		r.core.logs.attach(rt, r.logLevel())
+	}
 	if err := r.core.setSetting(settingActiveStrategy, strategyID); err != nil {
 		return r.status(), err
 	}
@@ -480,6 +564,9 @@ func (r *runtimeManager) reloadRunningLocked() error {
 	if err := rt.Reload(newPlan.Config); err != nil {
 		return err
 	}
+	if r.core.logs != nil {
+		r.core.logs.attach(rt, r.logLevel())
+	}
 	r.mu.Lock()
 	r.plan = newPlan
 	r.lastError = ""
@@ -501,6 +588,22 @@ func (r *runtimeManager) reloadCurrent() (RuntimeStatus, error) {
 	if !running || probeOnly || rt == nil {
 		return r.status(), nil
 	}
+	r.mu.Lock()
+	oldKernel := r.rtKernel
+	plan := r.plan
+	strategyID := r.strategyID
+	r.mu.Unlock()
+	want := r.core.kernelSetting()
+	if oldKernel != "" && want != oldKernel {
+		if err := r.switchKernelLocked(strategyID, plan, oldKernel, want); err != nil {
+			r.setError(err)
+			return r.status(), err
+		}
+		if r.core.logs != nil {
+			r.core.logs.app("info", "已切换内核：%s", kernelDisplayName(want))
+		}
+		return r.status(), nil
+	}
 	if err := r.reloadRunningLocked(); err != nil {
 		r.setError(err)
 		return r.status(), err
@@ -509,6 +612,93 @@ func (r *runtimeManager) reloadCurrent() (RuntimeStatus, error) {
 		r.core.logs.app("info", "已重新加载内核配置（设置已应用）")
 	}
 	return r.status(), nil
+}
+
+func kernelDisplayName(kernel string) string {
+	if kernel == compiler.KernelSingBox {
+		return "sing-box"
+	}
+	return "mihomo"
+}
+
+// switchKernelLocked rebuilds the running kernel under another core while
+// keeping the mixed/probe ports. If the new kernel fails to start, the old
+// kernel and strategy are restored. The caller must hold opMu.
+func (r *runtimeManager) switchKernelLocked(strategyID string, oldPlan *compiler.Result, oldKernel, newKernel string) error {
+	if oldPlan == nil {
+		return errors.New("内核未运行")
+	}
+	newPlan, _, err := r.compileStrategyForKernel(strategyID, oldPlan.MixedPort, oldPlan.ProbePort, newKernel)
+	if err != nil {
+		return fmt.Errorf("切换内核失败：%w", err)
+	}
+	oldRT := r.runtimePtr()
+	newRT, err := r.newRuntimeLocked(newKernel)
+	if err != nil {
+		return fmt.Errorf("切换内核失败：%w", err)
+	}
+	if oldRT != nil {
+		_ = oldRT.Stop()
+	}
+	if r.core.logs != nil {
+		r.core.logs.detach()
+	}
+	r.mu.Lock()
+	r.rt = newRT
+	r.rtKernel = newKernel
+	r.mu.Unlock()
+	startErr := r.startPreparedLocked(newRT, newPlan)
+	if startErr == nil {
+		r.mu.Lock()
+		r.plan = newPlan
+		r.lastError = ""
+		r.mu.Unlock()
+		return nil
+	}
+	_ = newRT.Stop()
+	// Restore the previous kernel and config.
+	oldRT, restoreErr := r.newRuntimeLocked(oldKernel)
+	if restoreErr == nil {
+		r.mu.Lock()
+		r.rt = oldRT
+		r.rtKernel = oldKernel
+		r.mu.Unlock()
+		restoreErr = r.startPreparedLocked(oldRT, oldPlan)
+	}
+	if restoreErr != nil {
+		r.mu.Lock()
+		r.running = false
+		r.plan = nil
+		r.probeOnly = false
+		r.mu.Unlock()
+		return fmt.Errorf("切换内核失败：%v（恢复原内核也失败：%v）", startErr, restoreErr)
+	}
+	return fmt.Errorf("切换内核失败：%w", startErr)
+}
+
+// startPreparedLocked starts an already constructed runtime and waits for its
+// controller. Logs are re-attached on success.
+func (r *runtimeManager) startPreparedLocked(rt kernelRuntime, plan *compiler.Result) error {
+	if err := rt.Start(plan.Config); err != nil {
+		return fmt.Errorf("启动内核失败：%w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if err := rt.WaitReady(ctx); err != nil {
+		_ = rt.Stop()
+		return fmt.Errorf("内核未就绪：%w", err)
+	}
+	ver, _ := rt.Version(ctx)
+	r.mu.Lock()
+	r.kernelVersion = ver
+	r.mu.Unlock()
+	if r.core.logs != nil {
+		for _, w := range plan.Warnings {
+			r.core.logs.app("warn", "%s", w)
+		}
+		r.core.logs.attach(rt, r.logLevel())
+	}
+	return nil
 }
 
 // selectNode switches a select group of the active strategy to the given
@@ -619,6 +809,7 @@ func (r *runtimeManager) shutdown() {
 	r.stopKernelLocked()
 	r.mu.Lock()
 	r.rt = nil
+	r.rtKernel = ""
 	r.mu.Unlock()
 }
 
@@ -634,6 +825,7 @@ func (r *runtimeManager) status() RuntimeStatus {
 	lastError := r.lastError
 	sysEnabled := r.sysEnabled
 	rt := r.rt
+	rtKernel := r.rtKernel
 	r.mu.Unlock()
 
 	if strategyID == "" {
@@ -648,6 +840,10 @@ func (r *runtimeManager) status() RuntimeStatus {
 	} else if running {
 		phase = "running"
 	}
+	kernelName := r.core.kernelSetting()
+	if (running || probeOnly) && rtKernel != "" {
+		kernelName = rtKernel
+	}
 	st := RuntimeStatus{
 		Running:              running,
 		Phase:                phase,
@@ -656,6 +852,7 @@ func (r *runtimeManager) status() RuntimeStatus {
 		SystemProxy:          sysEnabled,
 		SystemProxySupported: r.core.systemProxySupported(),
 		SystemProxyRecovered: r.core.proxyRecovered(),
+		Kernel:               kernelName,
 		KernelVersion:        kernelVersion,
 		StartedAt:            startedAt,
 		LastError:            lastError,
@@ -670,7 +867,7 @@ func (r *runtimeManager) status() RuntimeStatus {
 	return st
 }
 
-func (r *runtimeManager) groupViews(rt *mihomo.Runtime, plan *compiler.Result) []GroupView {
+func (r *runtimeManager) groupViews(rt kernelRuntime, plan *compiler.Result) []GroupView {
 	if len(plan.Groups) == 0 {
 		return nil
 	}
@@ -746,6 +943,7 @@ func (r *runtimeManager) planForTestLocked(nodes []node.Node) (*compiler.Result,
 		Controller: r.ctrlAddr,
 		Secret:     r.secret,
 		TestURL:    r.testURL(),
+		Kernel:     r.kernelOfRuntime(),
 	})
 	if err != nil {
 		return nil, false, err

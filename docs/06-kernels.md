@@ -1,0 +1,85 @@
+# 内核适配与能力矩阵（M6）
+
+skate 当前内嵌两个代理内核，均以纯 Go 静态链接进应用进程：
+
+- **mihomo 1.19.x**（默认内核，沿用 M2 起的适配与规则测试）；
+- **sing-box 1.14.9**（M6 新增，通过 `option.Options` + `box.New` 内嵌）。
+
+在 **设置 → 基础 → 代理内核** 切换。运行中切换会保持混合端口与探针端口，重编译当前策略并重启内核；新内核启动失败时恢复原内核与原策略。代理停止时切换，下次启动生效。
+
+## 实现结构
+
+- `internal/core/clashapi`：两个内核共用的 Clash API 客户端（`/version`、`/proxies`、延迟测试、切换节点、流量、日志、连接管理）。
+- `internal/core/mihomo`：内嵌 mihomo 运行时，控制器类型复用 `clashapi`。
+- `internal/core/singbox`：
+  - `runtime.go`：解析配置（`singjson.UnmarshalExtendedContext[option.Options]`）、`box.New` 启停、失败回退到上一份可用配置、等待控制器就绪；明文 `http://` 延迟地址通过探针入站测速（sing-box Clash API 会忽略非 HTTPS 测试地址）。
+  - `ruleset.go`：把内置 `GeoSite.dat` 与 `geoip.metadb` 转换为 sing-box 二进制规则集（`.srs`），缓存在数据目录的 `singbox/rulesets/`；`geoip:lan` 使用固定内网/回环/组播 CIDR 列表。
+- `internal/compiler/singbox.go`：策略 → sing-box JSON 配置（日志、混合入站、探针入站、节点出站、代理组、隐藏探针 selector、路由规则、final、DNS、Clash API 控制面）。
+- 探针：配置中固定注入隐藏 selector `__skate_probe__`、独立混合入站 `skate-probe`，并放在路由规则第一条（`inbound: [skate-probe] → __skate_probe__`）。代理停止时测活/测速会启动临时的仅探针配置，结束后释放。
+
+## 构建标记
+
+sing-box 的 Clash API 服务需要 Go 构建标记 `with_clash_api`：
+
+- `bun run dev` / `bun run build` / `bun run dev:ios` / `bun run dev:android` / `bun run vet:mygo` 通过 `scripts/mygo.mjs` 自动为 Go 工具链追加 `GOFLAGS=-tags=with_clash_api`。
+- 直接跑 Go 测试时请使用：
+
+  ```bash
+  GOFLAGS="-tags=with_clash_api" CGO_ENABLED=0 go test ./...
+  ```
+
+  未带该标记运行测试时，sing-box 相关测试会跳过；应用内选择 sing-box 启动会返回明确错误。
+
+## 能力矩阵
+
+| 能力 | mihomo | sing-box | 说明 |
+| --- | --- | --- | --- |
+| 代理组 `select` | 支持 | 支持 | 手动选择、保存的选择项会放到首位并设为默认 |
+| 代理组 `url-test` | 支持 | 支持 | 间隔、容差、测试地址；测试超时仅 mihomo 生效 |
+| 代理组 `fallback` | 支持 | 降级为 `urltest` | 启动/热加载日志给出降级提示；sing-box 没有按顺序故障转移语义 |
+| 代理组 `load-balance` | 支持 | 编译期报错 | 定位到组模式的字段错误，提示改用自动测优或手动选择 |
+| `domain` | 支持 | 支持 | 精确域名 |
+| `domain_suffix` | 支持 | 支持 | 本域及子域 |
+| `domain_keyword` | 支持 | 支持 | |
+| `domain_regex` | 支持 | 支持 | 使用两边共同支持的 RE2 风格语法 |
+| `ip_cidr` | 支持 | 支持 | `no-resolve` 仅 mihomo 生效；sing-box 由内核在需要时解析目标地址 |
+| `port` / `port_range` | 支持 | 支持 | sing-box 使用 `port` / `port_range`（`start:end`） |
+| `network` | 支持 | 支持 | tcp / udp |
+| `geosite` | 支持 | 支持（生成 `.srs`） | 内置数据离线转换；domain 类型映射为 keyword/regex/suffix/domain |
+| `geoip` | 支持 | 支持（生成 `.srs`） | 国家/地区从内置 mmdb 转换；`lan` 使用内置私网 CIDR |
+| `process_name` | 支持 | 支持 | sing-box 配置开启 `route.find_process`；进程名匹配取决于系统权限 |
+| `logical` and / or / not | 支持 | 支持 | not 编译为带 `invert` 的逻辑规则 |
+| `rule_set`（自定义） | 未支持 | 未支持 | 校验阶段提示暂未支持 |
+| 动作 proxy / direct / reject | 支持 | 支持 | reject 在 sing-box 使用 `action: reject` |
+| 控制面 | Clash API | Clash API（`experimental.clash_api`） | 两端共用 `clashapi` 客户端 |
+| 流量 / 日志 / 活动连接 / 关闭连接 | 支持 | 支持 | 日志在切换策略/内核后会重新挂接流 |
+| 协议：ss / vmess / vless / trojan / hysteria2 / tuic / anytls / socks / http | 支持 | 支持 | |
+| Shadowsocks 插件 `obfs-local` / `v2ray-plugin` | 支持 | 支持 | 常见 Clash/SIP002 选项会做名称与键名适配 |
+| 传输：ws / grpc / http(h2) / httpupgrade / quic | 支持 | 支持 | |
+| 传输：xhttp | 支持 | 编译期报错 | |
+| SOCKS over TLS | 支持 | 编译期报错 | sing-box SOCKS 出站没有 TLS 容器 |
+| TLS：SNI / insecure / ALPN / uTLS / REALITY | 支持 | 支持 | |
+| 探针入站 + 隐藏 selector | 支持 | 支持 | 测速时切换到目标节点后经探针端口下载 |
+
+## DNS 差异
+
+| 预设 | mihomo | sing-box |
+| --- | --- | --- |
+| 系统 DNS | `system` | 本地 DNS 服务（`type: local`） |
+| 防污染 | fake-ip + 国内/国外 fallback 分流 | DoH 解析（ali/tencent 直连 UDP，Cloudflare/Google DoH 作为默认出口）；不启用 fake-ip |
+| 自定义 | 主服务器 + fallback 过滤 | 支持 `udp/tcp/tls/quic/https/http/dhcp` 与裸 IP/host 写法；域名上游自动引用本地解析器；**fallback 列表不生效**并在启动日志给出提示 |
+
+## 验证与测试
+
+- `internal/compiler/singbox_test.go`：内置规则策略编译、组与命名、逻辑/端口条件、负载均衡拒绝、协议字段、探针专用配置、DNS 预设；所有配置通过 sing-box 原生 `ParseOptions` 校验。
+- `internal/app/runtime_singbox_test.go`：
+  - 启动 sing-box 内核后经混合端口实测代理转发、节点切换、策略热加载；
+  - 运行中在 mihomo / sing-box 之间切换内核；
+  - 规则引擎与 sing-box 实际路由结果的一致性用例（域名、后缀、关键词、正则、CIDR、geosite、geoip、端口/端口段、逻辑组合）；
+  - 运行中与代理停止后的探测（延迟/测速）及真实 `.srs` 加载。
+- 手动验收项见 [05-release-checklist.md](05-release-checklist.md) 的 M6 部分。
+
+## 数据目录
+
+- `mihomo/`：mihomo home 与内置 `GeoSite.dat` / `geoip.metadb`。
+- `singbox/`：sing-box 运行日志 `kernel.log`、调试配置 `runtime.json`、生成的地理数据 `geo/` 与 `.srs` 缓存 `rulesets/`。

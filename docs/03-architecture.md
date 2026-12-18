@@ -149,7 +149,7 @@
 | `domain_suffix` | 后缀数组 | `DOMAIN-SUFFIX,x` | `domain_suffix` | 含本域及子域 |
 | `domain_keyword` | 关键词数组 | `DOMAIN-KEYWORD,x` | `domain_keyword` | |
 | `domain_regex` | 正则数组 | `DOMAIN-REGEX,x` | `domain_regex` | 正则语法需限制在两端共同子集（RE2 风格），校验时提示 |
-| `ip_cidr` | CIDR 数组 | `IP-CIDR,x,no-resolve` 可选 | `ip_cidr` | DOMAIN 输入需解析 IP 后才匹配 |
+| `ip_cidr` | CIDR 数组 | `IP-CIDR,x,no-resolve` 可选 | `ip_cidr` | DOMAIN 输入需解析 IP 后才匹配；sing-box 无 `no-resolve` 开关，由内核按需解析 |
 | `port` / `port_range` | 端口 | `DST-PORT,x` | `port` / `port_range` | |
 | `network` | tcp/udp | `NETWORK,x` | `network` | |
 | `geoip` | 国家代码 | `GEOIP,CN` | rule_set geoip-xx | 依赖资源 |
@@ -213,7 +213,7 @@ type Capabilities struct {
   - 专用监听器（如混合端口，仅回环），`proxy: __skate_probe__`（mihomo `listeners[].proxy`）；
   - 正常流量不经过它；测速时通过 API 选中目标节点，再经该端口发起下载；结束后恢复。
 - **单例限制**：mihomo 全局单例，同一进程只有一个运行实例；探针复用它。代理未启动时做测活/测速，则启动一个“探针运行态”（无系统代理、无用户端口对外、仅回环 + 隐藏组），测试完释放。
-- **多内核**：sing-box 适配器遵循同一接口。sing-box 无 fallback/load-balance：若策略使用这些模式，`Capabilities` 校验直接给出可读错误；`geosite`/`geoip` 条件编译为 `rule_set`，由资源管理器准备 `.srs`。sing-box 的探针用一个独立入站 + `route.rules`（`inbound: [probe] → 隐藏 selector`）实现同样效果。
+- **多内核**：sing-box 适配器遵循同一接口。sing-box 只有 `select` / `url-test` 两种组模式：`fallback` 降级为 `urltest`（启动日志给出提示），`load-balance` 在编译期给出可读错误；`geosite`/`geoip` 条件编译为 `rule_set`，由内置地理数据离线生成 `.srs`（见 [06-kernels.md](06-kernels.md)）。sing-box 的探针用一个独立入站 + `route.rules`（`inbound: [probe] → 隐藏 selector`）实现同样效果。
 
 ### 4.3 编译流程（compiler）
 

@@ -1,6 +1,6 @@
 # skate
 
-一个开箱即用的跨平台代理客户端：只做客户端层（界面、节点与订阅管理、策略模型、规则测试、内核编排），代理内核复用 mihomo 等成熟项目。当前版本内嵌 mihomo，macOS 为首发平台。
+一个开箱即用的跨平台代理客户端：只做客户端层（界面、节点与订阅管理、策略模型、规则测试、内核编排），代理内核复用 mihomo、sing-box 等成熟项目。当前版本内嵌 mihomo 与 sing-box 两个内核（可在设置中切换），macOS 为首发平台。
 
 ## 功能
 
@@ -12,7 +12,7 @@
   - 订阅定时刷新（设置中配置间隔，0 表示关闭），到期自动刷新并热加载内核。
 - **策略**：
   - 内置「规则 / 全局 / 直连」三种策略，与自定义策略结构一致，可编辑、恢复默认、复制、删除；
-  - 代理组支持手动选择、自动测优（url-test）、故障转移、负载均衡四种模式，支持固定节点与包含/排除正则；
+  - 代理组支持手动选择、自动测优（url-test）、故障转移、负载均衡四种模式，支持固定节点与包含/排除正则；使用 sing-box 内核时故障转移降级为自动测优、负载均衡会在保存/启动前提示不支持（详见 [docs/06-kernels.md](docs/06-kernels.md)）；
   - 路由规则支持域名后缀、精确域名、域名关键词、域名正则、IP 段、GeoSite、GeoIP、端口、端口段、网络协议、进程名以及 AND/OR/NOT 逻辑组合；
   - 保存前校验并定位问题，保存后热加载到运行中的内核。
 - **规则测试**：输入域名、URL、IP 或 IP:端口，查看逐条规则链、跳过原因、可选系统 DNS 解析与最终出口；支持对比应用新规则前后的结果，并可一键「添加为规则」（自动预填条件、选择动作与插入位置）。
@@ -22,7 +22,7 @@
   - 开机自启；
   - 中文 / English 界面即时切换（规则测试摘要与出口说明已做英文映射，部分后端/内核诊断文本仍为中文）；
   - 键盘焦点样式、模态框焦点循环与 Esc 关闭、`prefers-reduced-motion` 减少动效。
-- **设置**：混合端口、系统代理、日志级别、界面语言、DNS 预设（系统 / 防污染 / 自定义）、订阅默认 User-Agent 与定时刷新、配置备份导出/导入、内核日志与导出、版本与数据目录信息。
+- **设置**：混合端口、系统代理、日志级别、界面语言、代理内核（mihomo / sing-box）、DNS 预设（系统 / 防污染 / 自定义）、订阅默认 User-Agent 与定时刷新、配置备份导出/导入、内核日志与导出、版本与数据目录信息。
 - **内核日志**：实时日志流（按级别过滤）、当前会话日志与落盘日志、导出/复制；日志输出前自动脱敏（隐藏订阅令牌、URL 凭据、Bearer 令牌与密码类字段）。
 
 ## 平台范围
@@ -58,6 +58,13 @@
 - **系统 DNS**：使用系统默认解析。
 - **防污染**：fake-ip 模式 + 国内/国外分流解析（默认上游 223.5.5.5、119.29.29.29，fallback 为 Cloudflare / Google DoH）。
 - **自定义**：逐行或逗号填写上游服务器（支持 `223.5.5.5`、`https://dns.alidns.com/dns-query` 等），可另设备用服务器。保存后热加载到运行中的内核。
+- **内核差异**：sing-box 的防污染预设使用 DoH 解析（不启用 fake-ip）；自定义 DNS 的备用服务器列表在 sing-box 下不生效，会在内核日志中提示。
+
+### 内核选择
+
+- 默认使用 mihomo 内核；在 **设置 → 基础 → 代理内核** 可切换到 sing-box。
+- 运行中切换会保留混合端口与当前策略并重启内核；若新内核启动失败会自动恢复原内核。代理停止时修改则在下次启动生效。
+- sing-box 不支持负载均衡代理组（启动/热加载时返回可读错误），故障转移组按自动测优运行并在日志提示；`geosite`/`geoip` 规则会由内置地理数据生成 `.srs` 缓存，无需联网下载。完整能力矩阵与差异见 [docs/06-kernels.md](docs/06-kernels.md)。
 
 ### 备份与恢复
 
@@ -96,12 +103,14 @@ bun x mygo generate  # Go 绑定方法变更后重新生成 src/mygo.ts
 质量检查：
 
 ```bash
-CGO_ENABLED=0 go test ./...
+GOFLAGS="-tags=with_clash_api" CGO_ENABLED=0 go test ./...
 go vet ./...
-bun x mygo vet .
+bun run vet:mygo
 bun run typecheck
 bun run build:web
 ```
+
+说明：sing-box 的 Clash API 控制面需要 Go 构建标记 `with_clash_api`。`bun run dev` / `bun run build` 等命令通过 `scripts/mygo.mjs` 自动加上该标记；直接运行 Go 测试时不带该标记会跳过 sing-box 相关用例。
 
 版本号位于 `internal/app/app.go` 与 `mygo.config.ts`，两处需保持一致；应用标识符见 `mygo.config.ts`。
 
@@ -112,10 +121,12 @@ bun run build:web
 - `internal/node` / `internal/subscription`：节点模型与分享链接/订阅解析。
 - `internal/strategy` / `internal/compiler`：策略模型、校验与内核配置编译（含 DNS）。
 - `internal/ruleengine`：规则求值、规则链、出口解析。
-- `internal/core/mihomo`：mihomo 内嵌适配（生命周期、控制器 API、连接与日志）。
+- `internal/core/clashapi`：mihomo 与 sing-box 共用的 Clash API 客户端。
+- `internal/core/mihomo` / `internal/core/singbox`：mihomo 与 sing-box 内嵌适配（生命周期、控制器 API、连接与日志、sing-box `.srs` 规则集生成）。
+- `scripts/mygo.mjs`：为 mygo 命令注入 sing-box 所需的 `with_clash_api` 构建标记。
 - `internal/probe` / `internal/sysproxy` / `internal/store`：测活测速、系统代理、SQLite 存储。
 - `src/`：React + TypeScript 前端（页面、组件、i18n、绑定封装）。
-- `docs/`：需求、架构、路线图与发布验收清单。
+- `docs/`：需求、架构、路线图、发布验收清单与双内核能力矩阵。
 
 ## 许可
 

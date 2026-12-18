@@ -131,6 +131,12 @@ const EN: Record<string, string> = {
   "登录系统后自动启动 skate。": "Launch skate automatically after login.",
   "界面语言": "Language",
   "保存基础设置": "Save general settings",
+  "代理内核": "Proxy core",
+  "mihomo（默认）": "mihomo (default)",
+  "sing-box 不支持负载均衡代理组，故障转移将按自动测优运行；切换内核会重启运行中的代理。":
+    "sing-box does not support load-balance groups and approximates fallback with URL testing; switching cores restarts a running proxy.",
+  "基础设置已保存，已切换到 {kernel} 内核": "General settings saved; switched to the {kernel} core",
+  "内嵌代理内核运行态。": "Embedded proxy core runtime.",
   "基础设置已保存": "General settings saved",
   "基础设置已保存，内核日志级别已热更新": "General settings saved; kernel log level reloaded",
   "DNS": "DNS",

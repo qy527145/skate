@@ -1,0 +1,376 @@
+package compiler
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"skate/internal/core/singbox"
+	"skate/internal/model"
+	"skate/internal/node"
+	"skate/internal/strategy"
+)
+
+func singBoxOpts(t *testing.T) Options {
+	t.Helper()
+	opts := baseOpts()
+	opts.Kernel = KernelSingBox
+	opts.RuleSetDir = filepath.Join(t.TempDir(), "rulesets")
+	opts.GeoDir = filepath.Join(t.TempDir(), "geo")
+	return opts
+}
+
+func parseSingBoxJSON(t *testing.T, cfg []byte) map[string]any {
+	t.Helper()
+	if !singbox.ClashAPIEnabled {
+		t.Skip("sing-box Clash API requires -tags with_clash_api")
+	}
+	var root map[string]any
+	if err := json.Unmarshal(cfg, &root); err != nil {
+		t.Fatalf("sing-box config is not valid JSON: %v\n%s", err, cfg)
+	}
+	if _, err := singbox.ParseOptions(cfg); err != nil {
+		t.Fatalf("sing-box rejected compiled config: %v\n%s", err, cfg)
+	}
+	return root
+}
+
+func TestCompileSingBoxBuiltinRule(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
+	opts := singBoxOpts(t)
+	res, err := CompileStrategy(st, testNodes(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := parseSingBoxJSON(t, res.Config)
+	if res.Kernel != KernelSingBox {
+		t.Fatalf("kernel = %q", res.Kernel)
+	}
+	if len(res.Warnings) == 0 {
+		t.Fatalf("expected a warning for fallback downgrade")
+	}
+
+	inbounds, _ := root["inbounds"].([]any)
+	if len(inbounds) != 2 {
+		t.Fatalf("inbounds = %#v", root["inbounds"])
+	}
+	first := inbounds[0].(map[string]any)
+	if first["type"] != "mixed" || first["tag"] != singbox.MixedInboundTag || int(first["listen_port"].(float64)) != 17890 {
+		t.Fatalf("mixed inbound = %#v", first)
+	}
+	probe := inbounds[1].(map[string]any)
+	if probe["tag"] != singbox.ProbeInboundTag || int(probe["listen_port"].(float64)) != 17891 {
+		t.Fatalf("probe inbound = %#v", probe)
+	}
+
+	outbounds := root["outbounds"].([]any)
+	var groupTypes = map[string]string{}
+	var probeOutbound map[string]any
+	for _, raw := range outbounds {
+		ob := raw.(map[string]any)
+		tag, _ := ob["tag"].(string)
+		if tag == singbox.ProbeGroupName {
+			probeOutbound = ob
+		}
+		if typ, _ := ob["type"].(string); typ == "selector" || typ == "urltest" {
+			groupTypes[tag] = typ
+		}
+	}
+	if probeOutbound == nil || probeOutbound["type"] != "selector" {
+		t.Fatalf("probe outbound = %#v", probeOutbound)
+	}
+	// Built-in rule has three groups; fallback is approximated with urltest.
+	if groupTypes["代理"] != "selector" || groupTypes["自动选择"] != "urltest" || groupTypes["故障转移"] != "urltest" {
+		t.Fatalf("group types = %#v", groupTypes)
+	}
+
+	route := root["route"].(map[string]any)
+	rules := route["rules"].([]any)
+	if len(rules) != 1+1+1+1 {
+		t.Fatalf("route rules = %d: %#v", len(rules), rules)
+	}
+	probeRule := rules[0].(map[string]any)
+	if probeRule["outbound"] != singbox.ProbeGroupName {
+		t.Fatalf("first route rule = %#v", probeRule)
+	}
+	lanRule := rules[1].(map[string]any)
+	if _, ok := lanRule["ip_cidr"]; !ok || lanRule["outbound"] != "direct" {
+		t.Fatalf("lan rule = %#v", lanRule)
+	}
+	geoSiteRule := rules[2].(map[string]any)
+	if _, ok := geoSiteRule["rule_set"]; !ok || geoSiteRule["outbound"] != "direct" {
+		t.Fatalf("geosite rule = %#v", geoSiteRule)
+	}
+	if route["final"] != res.Final || res.Final == "" {
+		t.Fatalf("final = %#v / %q", route["final"], res.Final)
+	}
+
+	ruleSets := route["rule_set"].([]any)
+	if len(ruleSets) != 2 {
+		t.Fatalf("rule_set = %#v", ruleSets)
+	}
+	for _, raw := range ruleSets {
+		rs := raw.(map[string]any)
+		path := rs["path"].(string)
+		if rs["type"] != "local" || rs["format"] != "binary" {
+			t.Fatalf("rule set = %#v", rs)
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatalf("rule set file missing: %v", err)
+		}
+		_ = f.Close()
+		parsed, err := singbox.ParseRuleSetFile(path)
+		if err != nil {
+			t.Fatalf("parse rule set %s: %v", path, err)
+		}
+		upgraded, err := parsed.Upgrade()
+		if err != nil || len(upgraded.Rules) == 0 {
+			t.Fatalf("rule set %s empty: %v", path, err)
+		}
+	}
+
+	exp, _ := json.Marshal(root["experimental"])
+	if !strings.Contains(string(exp), `"external_controller":"127.0.0.1:19090"`) || !strings.Contains(string(exp), `"secret":"s3cret"`) {
+		t.Fatalf("experimental = %s", exp)
+	}
+}
+
+func TestCompileSingBoxGroupsAndNames(t *testing.T) {
+	nodes := []node.Node{
+		{ID: "n1", Name: "DIRECT", Protocol: node.ProtoHTTP, Server: "a.test", Port: 80, Enabled: true},
+		{ID: "n2", Name: "代理", Protocol: node.ProtoHTTP, Server: "a.test", Port: 81, Enabled: true},
+	}
+	st := model.Strategy{
+		ID: "s", Name: "自定义",
+		Groups: []model.Group{
+			{ID: "g1", Name: "代理", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
+			{ID: "g2", Name: "自动", Mode: model.GroupModeURLTest, Source: model.GroupSource{IncludeRegex: []string{".*"}},
+				Options: model.GroupOptions{URL: "http://probe.local/204", IntervalSec: 60, ToleranceMs: 10}},
+		},
+		Rules: []model.Rule{{
+			ID: "r1", Enabled: true,
+			Match:  model.Match{Type: model.MatchDomainSuffix, Values: []string{"example.com"}},
+			Action: model.Action{Type: model.ActionProxy, GroupID: "g1"},
+		}},
+		Final: model.Action{Type: model.ActionProxy, GroupID: "g1"},
+	}
+	opts := singBoxOpts(t)
+	opts.Selections = map[string]string{"g1": "n2"}
+	res, err := CompileStrategy(st, nodes, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := parseSingBoxJSON(t, res.Config)
+	outbounds := root["outbounds"].([]any)
+	var selector map[string]any
+	for _, raw := range outbounds {
+		ob := raw.(map[string]any)
+		if ob["tag"] == "代理" && ob["type"] == "selector" {
+			selector = ob
+		}
+	}
+	if selector == nil {
+		t.Fatalf("selector not found in %#v", outbounds)
+	}
+	members := selector["outbounds"].([]any)
+	if len(members) != 2 || members[0] != "代理 (2)" {
+		t.Fatalf("selection did not move selected node first: %#v", members)
+	}
+	if selector["default"] != "代理 (2)" {
+		t.Fatalf("selector default = %#v", selector["default"])
+	}
+	var urltest map[string]any
+	for _, raw := range outbounds {
+		ob := raw.(map[string]any)
+		if ob["tag"] == "自动" && ob["type"] == "urltest" {
+			urltest = ob
+		}
+	}
+	if urltest == nil || urltest["url"] != "http://probe.local/204" || urltest["interval"] != "60s" || int(urltest["tolerance"].(float64)) != 10 {
+		t.Fatalf("urltest = %#v", urltest)
+	}
+	route := root["route"].(map[string]any)
+	rule := route["rules"].([]any)[1].(map[string]any)
+	if rule["outbound"] != "代理" {
+		t.Fatalf("rule = %#v", rule)
+	}
+	if vals, ok := rule["domain_suffix"].([]any); !ok || len(vals) != 1 || vals[0] != "example.com" {
+		t.Fatalf("domain rule = %#v", rule)
+	}
+}
+
+func TestCompileSingBoxLogicalAndPorts(t *testing.T) {
+	st := model.Strategy{
+		ID: "s", Name: "逻辑",
+		Groups: []model.Group{
+			{ID: "g1", Name: "代理", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
+		},
+		Rules: []model.Rule{
+			{
+				ID: "r1", Enabled: true,
+				Match: model.Match{
+					Type: model.MatchLogical, Op: "and",
+					Rules: []model.Match{
+						{Type: model.MatchDomainSuffix, Values: []string{"example.com", "example.net"}},
+						{Type: model.MatchPort, Values: []string{"80", "8000-9000"}},
+					},
+				},
+				Action: model.Action{Type: model.ActionDirect},
+			},
+			{
+				ID: "r2", Enabled: true,
+				Match:  model.Match{Type: model.MatchLogical, Op: "not", Rules: []model.Match{{Type: model.MatchDomain, Values: []string{"skip.test"}}}},
+				Action: model.Action{Type: model.ActionReject},
+			},
+		},
+		Final: model.Action{Type: model.ActionProxy, GroupID: "g1"},
+	}
+	res, err := CompileStrategy(st, testNodes(), singBoxOpts(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := parseSingBoxJSON(t, res.Config)
+	rules := root["route"].(map[string]any)["rules"].([]any)
+	if len(rules) != 3 {
+		t.Fatalf("rules = %#v", rules)
+	}
+	andRule := rules[1].(map[string]any)
+	if andRule["type"] != "logical" || andRule["mode"] != "and" || andRule["outbound"] != "direct" {
+		t.Fatalf("and rule = %#v", andRule)
+	}
+	// For top-level rules multi-value conditions stay a single rule with
+	// list values; the mixed port condition is represented as a nested
+	// logical OR inside the AND.
+	subs := andRule["rules"].([]any)
+	if len(subs) != 2 {
+		t.Fatalf("and subrules = %#v", subs)
+	}
+	notRule := rules[2].(map[string]any)
+	if notRule["type"] != "logical" || notRule["invert"] != true || notRule["action"] != "reject" {
+		t.Fatalf("not rule = %#v", notRule)
+	}
+}
+
+func TestCompileSingBoxRejectsLoadBalance(t *testing.T) {
+	st := model.Strategy{
+		ID: "s", Name: "均衡",
+		Groups: []model.Group{
+			{ID: "g1", Name: "均衡组", Mode: model.GroupModeLoadBalance, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
+		},
+		Final: model.Action{Type: model.ActionProxy, GroupID: "g1"},
+	}
+	_, err := CompileStrategy(st, testNodes(), singBoxOpts(t))
+	ve, ok := AsValidationError(err)
+	if !ok || len(ve.Errors) == 0 || ve.Errors[0].Field != "mode" || velMessages(ve) == "" {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(ve.Errors[0].Message, "负载均衡") {
+		t.Fatalf("message = %q", ve.Errors[0].Message)
+	}
+}
+
+func velMessages(ve *ValidationError) string { return ve.Error() }
+
+func TestCompileSingBoxProtocols(t *testing.T) {
+	nodes := []node.Node{
+		{
+			ID: "n1", Name: "vless-reality", Protocol: node.ProtoVLESS, Server: "v.test", Port: 443, Enabled: true,
+			UUID: "11111111-2222-3333-4444-555555555555", Flow: "xtls-rprx-vision",
+			TLS:       node.TLS{Enabled: true, SNI: "www.example.com", Insecure: true, ALPN: []string{"h2", "http/1.1"}},
+			Transport: node.Transport{Type: "ws", Host: "cdn.example.com", Path: "/ws"},
+		},
+		{
+			ID: "n2", Name: "ss", Protocol: node.ProtoSS, Server: "s.test", Port: 8388, Enabled: true,
+			Method: "aes-256-gcm", Password: "pw", Plugin: "obfs-local", PluginOpt: "obfs=http;obfs-host=cdn.test",
+		},
+		{
+			ID: "n3", Name: "hy2", Protocol: node.ProtoHysteria2, Server: "h.test", Port: 443, Enabled: true,
+			Password: "pw", TLS: node.TLS{Enabled: true, SNI: "h.test"},
+			Extra: map[string]any{"obfs": "salamander", "obfsPassword": "x", "upMbps": 10, "downMbps": 20, "ports": "20000-30000"},
+		},
+	}
+	st := model.Strategy{
+		ID: "s", Name: "全协议",
+		Groups: []model.Group{
+			{ID: "g1", Name: "代理", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
+		},
+		Final: model.Action{Type: model.ActionProxy, GroupID: "g1"},
+	}
+	opts := singBoxOpts(t)
+	opts.Selections = map[string]string{"g1": "n1"}
+	res, err := CompileStrategy(st, nodes, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := parseSingBoxJSON(t, res.Config)
+	outbounds := root["outbounds"].([]any)
+	first := outbounds[0].(map[string]any)
+	if first["type"] != "vless" || first["uuid"] != "11111111-2222-3333-4444-555555555555" || first["flow"] != "xtls-rprx-vision" {
+		t.Fatalf("vless outbound = %#v", first)
+	}
+	tls := first["tls"].(map[string]any)
+	if tls["server_name"] != "www.example.com" || tls["insecure"] != true {
+		t.Fatalf("vless tls = %#v", tls)
+	}
+	transport := first["transport"].(map[string]any)
+	if transport["type"] != "ws" || transport["path"] != "/ws" {
+		t.Fatalf("vless transport = %#v", transport)
+	}
+	ss := outbounds[1].(map[string]any)
+	if ss["type"] != "shadowsocks" || ss["plugin"] != "obfs-local" || ss["plugin_opts"] != "obfs=http;obfs-host=cdn.test" {
+		t.Fatalf("ss outbound = %#v", ss)
+	}
+	hy := outbounds[2].(map[string]any)
+	if hy["type"] != "hysteria2" || hy["up_mbps"] != float64(10) || hy["down_mbps"] != float64(20) {
+		t.Fatalf("hy2 outbound = %#v", hy)
+	}
+	if obfs := hy["obfs"].(map[string]any); obfs["type"] != "salamander" || obfs["password"] != "x" {
+		t.Fatalf("hy2 obfs = %#v", obfs)
+	}
+	if ports := hy["server_ports"].([]any); len(ports) != 1 || ports[0] != "20000:30000" {
+		t.Fatalf("hy2 ports = %#v", hy["server_ports"])
+	}
+}
+
+func TestCompileSingBoxProbeOnly(t *testing.T) {
+	opts := singBoxOpts(t)
+	opts.MixedPort = 0
+	res, err := CompileProbeOnly(testNodes()[:2], opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := parseSingBoxJSON(t, res.Config)
+	if len(root["inbounds"].([]any)) != 1 {
+		t.Fatalf("inbounds = %#v", root["inbounds"])
+	}
+	route := root["route"].(map[string]any)
+	if route["final"] != "direct" {
+		t.Fatalf("final = %#v", route["final"])
+	}
+	if res.ProbePort != 17891 || len(res.KernelNames) != 2 {
+		t.Fatalf("result = %#v", res)
+	}
+}
+
+func TestCompileSingBoxDNS(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinGlobalID)
+	for _, cfg := range []*DNSConfig{
+		{Preset: "system"},
+		{Preset: "anti-poison"},
+		{Preset: "custom", Nameservers: []string{"223.5.5.5", "https://dns.google/dns-query", "tls://1.1.1.1"}, Fallback: []string{"8.8.8.8"}},
+	} {
+		opts := singBoxOpts(t)
+		opts.DNS = cfg
+		res, err := CompileStrategy(st, testNodes(), opts)
+		if err != nil {
+			t.Fatalf("%s: %v", cfg.Preset, err)
+		}
+		root := parseSingBoxJSON(t, res.Config)
+		if _, ok := root["dns"]; !ok {
+			t.Fatalf("%s: missing dns block", cfg.Preset)
+		}
+	}
+}

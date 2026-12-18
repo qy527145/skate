@@ -29,6 +29,12 @@ type Options struct {
 	// Selections maps group ID to the selected node ID for select groups.
 	// The selected node is placed first so the kernel selects it by default.
 	Selections map[string]string
+	// Kernel selects the target kernel: "mihomo" (default) or "sing-box".
+	Kernel string
+	// GeoDir holds the bundled geodata files used to generate .srs rule sets
+	// for sing-box. RuleSetDir is where generated .srs files are cached.
+	GeoDir     string
+	RuleSetDir string
 }
 
 // GroupInfo describes a compiled proxy group.
@@ -62,6 +68,8 @@ type Result struct {
 	ProbePort    int
 	Controller   string
 	TestURL      string
+	Kernel       string
+	Warnings     []string
 }
 
 // ValidationError wraps strategy field errors produced before compiling.
@@ -110,6 +118,9 @@ type yamlConfig struct {
 // CompileStrategy validates the strategy, resolves groups against the
 // enabled nodes and renders a mihomo configuration.
 func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result, error) {
+	if KernelOf(opts.Kernel) == KernelSingBox {
+		return compileSingBoxStrategy(s, nodes, opts)
+	}
 	st := s.Clone()
 	strategy.Normalize(&st)
 	if opts.TestURL == "" {
@@ -309,6 +320,9 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 // nodes while the user proxy is stopped: proxies, the hidden probe group,
 // the probe listener and the controller, with no user-facing port.
 func CompileProbeOnly(nodes []node.Node, opts Options) (*Result, error) {
+	if KernelOf(opts.Kernel) == KernelSingBox {
+		return compileSingBoxProbeOnly(nodes, opts)
+	}
 	if opts.Controller == "" {
 		return nil, errors.New("缺少控制器地址")
 	}

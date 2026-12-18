@@ -289,6 +289,7 @@ export interface RuntimeStatus {
   systemProxy: boolean;
   systemProxySupported: boolean;
   systemProxyRecovered?: boolean;
+  kernel?: string;
   kernelVersion?: string;
   startedAt?: number;
   lastError?: string;

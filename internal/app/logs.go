@@ -186,7 +186,7 @@ func (l *logStore) subscribe() (int, chan LogLine, func()) {
 
 // attach starts streaming kernel logs into the store, replacing any
 // previous stream.
-func (l *logStore) attach(rt *mihomo.Runtime, level string) {
+func (l *logStore) attach(rt kernelRuntime, level string) {
 	if l == nil || rt == nil {
 		return
 	}

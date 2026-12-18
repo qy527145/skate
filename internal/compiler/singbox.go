@@ -1,0 +1,1116 @@
+package compiler
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"skate/internal/core/singbox"
+	"skate/internal/model"
+	"skate/internal/node"
+	"skate/internal/strategy"
+)
+
+// Supported kernel identifiers.
+const (
+	KernelMihomo  = "mihomo"
+	KernelSingBox = "sing-box"
+)
+
+// KernelOf normalizes a kernel setting; unknown/empty means mihomo.
+func KernelOf(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case KernelSingBox, "singbox", "sing_box":
+		return KernelSingBox
+	default:
+		return KernelMihomo
+	}
+}
+
+type sbCompileCtx struct {
+	opts       Options
+	groupNames map[string]string
+	ruleSets   map[string]singbox.RuleSet
+	ruleOrder  []string
+	findProc   bool
+}
+
+func (c *sbCompileCtx) ensureRuleSet(kind, code string) (string, error) {
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	code = strings.ToLower(strings.TrimSpace(code))
+	if code == "" {
+		return "", fmt.Errorf("%s 条件缺少分类名", kind)
+	}
+	if c.opts.RuleSetDir == "" {
+		return "", errors.New("sing-box 需要规则集缓存目录才能使用 geosite/geoip 条件")
+	}
+	tag := singbox.RuleSetTag(kind, code)
+	if _, ok := c.ruleSets[tag]; ok {
+		return tag, nil
+	}
+	rs, err := singbox.EnsureRuleSet(c.opts.GeoDir, c.opts.RuleSetDir, kind, code)
+	if err != nil {
+		return "", err
+	}
+	c.ruleSets[tag] = rs
+	c.ruleOrder = append(c.ruleOrder, tag)
+	return tag, nil
+}
+
+func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result, error) {
+	st := s.Clone()
+	strategy.Normalize(&st)
+	if opts.TestURL == "" {
+		opts.TestURL = singbox.DefaultTestURL
+	}
+	if opts.Controller == "" {
+		return nil, errors.New("缺少控制器地址")
+	}
+	if opts.ProbePort <= 0 || opts.ProbePort > 65535 {
+		return nil, fmt.Errorf("探针端口无效：%d", opts.ProbePort)
+	}
+	if opts.MixedPort <= 0 || opts.MixedPort > 65535 {
+		return nil, fmt.Errorf("混合端口无效：%d", opts.MixedPort)
+	}
+	if opts.MixedPort == opts.ProbePort {
+		return nil, errors.New("混合端口与探针端口不能相同")
+	}
+	if opts.LogLevel == "" {
+		opts.LogLevel = "warning"
+	}
+
+	val := strategy.Validate(st, nodes)
+	if !val.Valid {
+		return nil, &ValidationError{Errors: val.Errors}
+	}
+	previews := make(map[string][]node.Node, len(val.Groups))
+	for _, p := range val.Groups {
+		previews[p.GroupID] = p.Nodes
+	}
+	enabled := make([]node.Node, 0, len(nodes))
+	for _, n := range nodes {
+		if n.Enabled {
+			enabled = append(enabled, n)
+		}
+	}
+	if len(enabled) == 0 {
+		return nil, &ValidationError{Errors: []strategy.FieldError{{
+			Path: "groups", Section: "general", Index: -1, Message: "没有启用的节点，请先在「节点」页启用节点",
+		}}}
+	}
+
+	// Reject group modes sing-box cannot represent before doing any work.
+	for i, g := range st.Groups {
+		if strings.ToLower(g.Mode) == model.GroupModeLoadBalance {
+			return nil, &ValidationError{Errors: []strategy.FieldError{{
+				Path:    fmt.Sprintf("groups[%d].mode", i),
+				Section: "group",
+				ItemID:  g.ID,
+				Index:   i,
+				Field:   "mode",
+				Message: "sing-box 内核不支持「负载均衡」代理组，请改用自动测优或手动选择",
+			}}}
+		}
+	}
+
+	used := sbReservedNames()
+	groupNames := make(map[string]string, len(st.Groups))
+	for _, g := range st.Groups {
+		groupNames[g.ID] = AllocateName(g.Name, used)
+	}
+	nodeNames := make(map[string]string, len(enabled))
+	for _, n := range enabled {
+		if err := n.Validate(); err != nil {
+			return nil, &ValidationError{Errors: []strategy.FieldError{{
+				Path: "nodes", Section: "general", Index: -1, Message: fmt.Sprintf("节点「%s」无效：%v", n.Name, err),
+			}}}
+		}
+		nodeNames[n.ID] = AllocateName(n.Name, used)
+	}
+
+	outbounds := make([]map[string]any, 0, len(enabled)+len(st.Groups)+1)
+	allKernelNames := make([]string, 0, len(enabled))
+	for _, n := range enabled {
+		kname := nodeNames[n.ID]
+		ob, err := singBoxProxyConfig(n, kname)
+		if err != nil {
+			return nil, &ValidationError{Errors: []strategy.FieldError{{
+				Path: "nodes", Section: "general", Index: -1, Message: fmt.Sprintf("节点「%s」无法转换为 sing-box 配置：%v", n.Name, err),
+			}}}
+		}
+		outbounds = append(outbounds, ob)
+		allKernelNames = append(allKernelNames, kname)
+	}
+
+	res := &Result{
+		StrategyID:   st.ID,
+		StrategyName: st.Name,
+		KernelNames:  nodeNames,
+		GroupNames:   groupNames,
+		FinalGroupID: st.Final.GroupID,
+		MixedPort:    opts.MixedPort,
+		ProbePort:    opts.ProbePort,
+		Controller:   opts.Controller,
+		TestURL:      opts.TestURL,
+		Kernel:       KernelSingBox,
+	}
+
+	for _, g := range st.Groups {
+		members := strategy.ApplySelections(g, previews[g.ID], opts.Selections)
+		info := GroupInfo{
+			ID:         g.ID,
+			Name:       g.Name,
+			KernelName: groupNames[g.ID],
+			Type:       g.Mode,
+		}
+		memberKernel := make([]string, 0, len(members))
+		for _, n := range members {
+			kn, ok := nodeNames[n.ID]
+			if !ok {
+				continue
+			}
+			info.MemberIDs = append(info.MemberIDs, n.ID)
+			info.MemberNames = append(info.MemberNames, kn)
+			memberKernel = append(memberKernel, kn)
+		}
+		if len(memberKernel) == 0 {
+			return nil, &ValidationError{Errors: []strategy.FieldError{{
+				Path: "groups", Section: "group", ItemID: g.ID, Index: -1, Field: "source",
+				Message: fmt.Sprintf("代理组「%s」没有匹配到任何启用的节点", g.Name),
+			}}}
+		}
+		res.Groups = append(res.Groups, info)
+		ob, warn, err := singBoxGroup(g, groupNames[g.ID], memberKernel, opts.TestURL)
+		if err != nil {
+			return nil, &ValidationError{Errors: []strategy.FieldError{{
+				Path: "groups", Section: "group", ItemID: g.ID, Index: -1, Field: "mode", Message: err.Error(),
+			}}}
+		}
+		if warn != "" {
+			res.Warnings = append(res.Warnings, warn)
+		}
+		outbounds = append(outbounds, ob)
+	}
+	outbounds = append(outbounds, map[string]any{"type": "direct", "tag": "direct"})
+	// Hidden probe selector: the probe listener routes here and tests switch it.
+	probeGroup := map[string]any{
+		"type":      "selector",
+		"tag":       singbox.ProbeGroupName,
+		"outbounds": allKernelNames,
+		"default":   allKernelNames[0],
+	}
+	outbounds = append(outbounds, probeGroup)
+
+	actionFor := func(a model.Action) (map[string]any, error) {
+		switch strings.ToLower(a.Type) {
+		case model.ActionProxy:
+			kn, ok := groupNames[a.GroupID]
+			if !ok {
+				return nil, fmt.Errorf("代理组 %q 不存在", a.GroupID)
+			}
+			return map[string]any{"outbound": kn}, nil
+		case model.ActionDirect:
+			return map[string]any{"outbound": "direct"}, nil
+		case model.ActionReject:
+			return map[string]any{"action": "reject"}, nil
+		}
+		return nil, fmt.Errorf("不支持的动作类型 %q", a.Type)
+	}
+
+	ctx := &sbCompileCtx{
+		opts:       opts,
+		groupNames: groupNames,
+		ruleSets:   map[string]singbox.RuleSet{},
+	}
+	routeRules := make([]any, 0, len(st.Rules)+2)
+	// Probe traffic always goes through the hidden selector so tests can
+	// measure a single node regardless of user rules.
+	routeRules = append(routeRules, map[string]any{
+		"inbound":  []string{singbox.ProbeInboundTag},
+		"outbound": singbox.ProbeGroupName,
+	})
+	for _, r := range st.Rules {
+		if !r.Enabled {
+			continue
+		}
+		action, err := actionFor(r.Action)
+		if err != nil {
+			return nil, &ValidationError{Errors: []strategy.FieldError{{
+				Path: "rules", Section: "rule", ItemID: r.ID, Index: -1, Message: err.Error(),
+			}}}
+		}
+		conds, err := ctx.topRules(r.Match)
+		if err != nil {
+			return nil, &ValidationError{Errors: []strategy.FieldError{{
+				Path: "rules", Section: "rule", ItemID: r.ID, Index: -1, Message: err.Error(),
+			}}}
+		}
+		for _, cond := range conds {
+			rule := make(map[string]any, len(cond)+len(action))
+			for k, v := range cond {
+				rule[k] = v
+			}
+			for k, v := range action {
+				rule[k] = v
+			}
+			routeRules = append(routeRules, rule)
+			text, _ := json.Marshal(rule)
+			res.Rules = append(res.Rules, CompiledRule{RuleID: r.ID, Text: string(text)})
+		}
+	}
+	finalAct, err := actionFor(st.Final)
+	if err != nil {
+		return nil, &ValidationError{Errors: []strategy.FieldError{{
+			Path: "final", Section: "final", Index: -1, Message: err.Error(),
+		}}}
+	}
+	finalTarget, _ := finalAct["outbound"].(string)
+	if finalTarget == "" {
+		return nil, &ValidationError{Errors: []strategy.FieldError{{
+			Path: "final", Section: "final", Index: -1, Message: "sing-box 的默认出口只能是代理组或直连",
+		}}}
+	}
+	res.Final = finalTarget
+
+	inbounds := []map[string]any{
+		{"type": "mixed", "tag": singbox.MixedInboundTag, "listen": "127.0.0.1", "listen_port": opts.MixedPort},
+		{"type": "mixed", "tag": singbox.ProbeInboundTag, "listen": "127.0.0.1", "listen_port": opts.ProbePort},
+	}
+
+	route := map[string]any{
+		"rules": routeRules,
+		"final": finalTarget,
+	}
+	if len(ctx.ruleOrder) > 0 {
+		list := make([]map[string]any, 0, len(ctx.ruleOrder))
+		for _, tag := range ctx.ruleOrder {
+			rs := ctx.ruleSets[tag]
+			list = append(list, map[string]any{
+				"tag":    rs.Tag,
+				"type":   "local",
+				"format": "binary",
+				"path":   rs.Path,
+			})
+		}
+		route["rule_set"] = list
+	}
+	if ctx.findProc {
+		route["find_process"] = true
+	}
+
+	dnsBlock, dnsWarn, err := singBoxDNS(opts.DNS)
+	if err != nil {
+		return nil, err
+	}
+	if dnsWarn != "" {
+		res.Warnings = append(res.Warnings, dnsWarn)
+	}
+
+	cfg := map[string]any{
+		"log":          map[string]any{"level": singBoxLogLevel(opts.LogLevel), "timestamp": true},
+		"inbounds":     inbounds,
+		"outbounds":    outbounds,
+		"route":        route,
+		"experimental": singBoxExperimental(opts),
+	}
+	if dnsBlock != nil {
+		cfg["dns"] = dnsBlock
+	}
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("序列化 sing-box 配置：%w", err)
+	}
+	res.Config = append(out, '\n')
+	return res, nil
+}
+
+func compileSingBoxProbeOnly(nodes []node.Node, opts Options) (*Result, error) {
+	if opts.Controller == "" {
+		return nil, errors.New("缺少控制器地址")
+	}
+	if opts.ProbePort <= 0 || opts.ProbePort > 65535 {
+		return nil, fmt.Errorf("探针端口无效：%d", opts.ProbePort)
+	}
+	if len(nodes) == 0 {
+		return nil, errors.New("没有可测试的节点")
+	}
+	used := sbReservedNames()
+	nodeNames := make(map[string]string, len(nodes))
+	outbounds := make([]map[string]any, 0, len(nodes)+1)
+	allKernelNames := make([]string, 0, len(nodes))
+	for i := range nodes {
+		n := nodes[i]
+		if err := n.Validate(); err != nil {
+			return nil, fmt.Errorf("节点「%s」无效：%w", n.Name, err)
+		}
+		id := n.ID
+		if id == "" {
+			id = fmt.Sprintf("#%d", i)
+		}
+		kname := AllocateName(n.Name, used)
+		ob, err := singBoxProxyConfig(n, kname)
+		if err != nil {
+			return nil, fmt.Errorf("节点「%s」无法转换为 sing-box 配置：%w", n.Name, err)
+		}
+		nodeNames[id] = kname
+		outbounds = append(outbounds, ob)
+		allKernelNames = append(allKernelNames, kname)
+	}
+	outbounds = append(outbounds, map[string]any{
+		"type":      "selector",
+		"tag":       singbox.ProbeGroupName,
+		"outbounds": allKernelNames,
+		"default":   allKernelNames[0],
+	})
+	outbounds = append(outbounds, map[string]any{"type": "direct", "tag": "direct"})
+	cfg := map[string]any{
+		"log": map[string]any{"level": singBoxLogLevel(opts.LogLevel), "timestamp": true},
+		"inbounds": []map[string]any{{
+			"type": "mixed", "tag": singbox.ProbeInboundTag, "listen": "127.0.0.1", "listen_port": opts.ProbePort,
+		}},
+		"outbounds": outbounds,
+		"route": map[string]any{
+			"rules": []any{map[string]any{
+				"inbound":  []string{singbox.ProbeInboundTag},
+				"outbound": singbox.ProbeGroupName,
+			}},
+			"final": "direct",
+		},
+		"experimental": singBoxExperimental(opts),
+	}
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("序列化 sing-box 配置：%w", err)
+	}
+	return &Result{
+		KernelNames: nodeNames,
+		ProbePort:   opts.ProbePort,
+		Controller:  opts.Controller,
+		Config:      append(out, '\n'),
+		Kernel:      KernelSingBox,
+	}, nil
+}
+
+func sbReservedNames() map[string]bool {
+	used := map[string]bool{
+		strings.ToLower(singbox.ProbeGroupName): true,
+	}
+	for _, reserved := range []string{
+		"DIRECT", "REJECT", "REJECT-DROP", "REJECT-TINYGIF", "PASS", "PASS-RULE", "COMPATIBLE", "GLOBAL", "PROBE",
+		"direct", "block", "dns", "proxy", "outbound", "inbound",
+	} {
+		used[strings.ToLower(reserved)] = true
+	}
+	return used
+}
+
+func singBoxExperimental(opts Options) map[string]any {
+	api := map[string]any{
+		"external_controller": opts.Controller,
+	}
+	if opts.Secret != "" {
+		api["secret"] = opts.Secret
+	}
+	return map[string]any{"clash_api": api}
+}
+
+func singBoxLogLevel(level string) string {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "", "warning", "warn":
+		return "warn"
+	case "debug":
+		return "debug"
+	case "info":
+		return "info"
+	case "error":
+		return "error"
+	case "trace":
+		return "trace"
+	case "fatal":
+		return "fatal"
+	case "panic":
+		return "panic"
+	default:
+		return "info"
+	}
+}
+
+func singBoxGroup(g model.Group, tag string, members []string, defaultURL string) (map[string]any, string, error) {
+	mode := strings.ToLower(g.Mode)
+	url := strings.TrimSpace(g.Options.URL)
+	if url == "" {
+		url = defaultURL
+	}
+	switch mode {
+	case model.GroupModeSelect:
+		return map[string]any{
+			"type":      "selector",
+			"tag":       tag,
+			"outbounds": members,
+			"default":   members[0],
+		}, "", nil
+	case model.GroupModeURLTest, model.GroupModeFallback:
+		interval := positiveOr(g.Options.IntervalSec, strategy.DefaultIntervalSec)
+		tolerance := positiveOr(g.Options.ToleranceMs, strategy.DefaultToleranceMs)
+		if tolerance > 65535 {
+			tolerance = 65535
+		}
+		warn := ""
+		if mode == model.GroupModeFallback {
+			// sing-box only ships selector and urltest groups; an ordered
+			// failover group is approximated by latency-based selection.
+			warn = fmt.Sprintf("sing-box 内核没有故障转移组，代理组「%s」已按延迟自动选择（urltest）运行", g.Name)
+		}
+		return map[string]any{
+			"type":      "urltest",
+			"tag":       tag,
+			"outbounds": members,
+			"url":       url,
+			"interval":  fmt.Sprintf("%ds", interval),
+			"tolerance": tolerance,
+		}, warn, nil
+	case model.GroupModeLoadBalance:
+		return nil, "", errors.New("sing-box 内核不支持「负载均衡」代理组")
+	default:
+		return nil, "", fmt.Errorf("sing-box 不支持代理组模式 %q", g.Mode)
+	}
+}
+
+func (c *sbCompileCtx) topRules(m model.Match) ([]map[string]any, error) {
+	if strings.ToLower(strings.TrimSpace(m.Type)) == model.MatchLogical {
+		r, err := c.nestedRule(m)
+		if err != nil {
+			return nil, err
+		}
+		return []map[string]any{r}, nil
+	}
+	return c.simpleRules(m)
+}
+
+func (c *sbCompileCtx) nestedRule(m model.Match) (map[string]any, error) {
+	typ := strings.ToLower(strings.TrimSpace(m.Type))
+	if typ == model.MatchLogical {
+		op := strings.ToLower(strings.TrimSpace(m.Op))
+		if len(m.Rules) == 0 {
+			return nil, errors.New("逻辑条件缺少子条件")
+		}
+		subs := make([]any, 0, len(m.Rules))
+		for _, sub := range m.Rules {
+			r, err := c.nestedRule(sub)
+			if err != nil {
+				return nil, err
+			}
+			subs = append(subs, r)
+		}
+		switch op {
+		case "and":
+			return map[string]any{"type": "logical", "mode": "and", "rules": subs}, nil
+		case "or":
+			return map[string]any{"type": "logical", "mode": "or", "rules": subs}, nil
+		case "not":
+			return map[string]any{"type": "logical", "mode": "or", "rules": subs, "invert": true}, nil
+		default:
+			return nil, fmt.Errorf("不支持的逻辑关系 %q", m.Op)
+		}
+	}
+	rules, err := c.simpleRules(m)
+	if err != nil {
+		return nil, err
+	}
+	switch len(rules) {
+	case 1:
+		return rules[0], nil
+	default:
+		subs := make([]any, 0, len(rules))
+		for _, r := range rules {
+			subs = append(subs, r)
+		}
+		return map[string]any{"type": "logical", "mode": "or", "rules": subs}, nil
+	}
+}
+
+func (c *sbCompileCtx) simpleRules(m model.Match) ([]map[string]any, error) {
+	typ := strings.ToLower(strings.TrimSpace(m.Type))
+	values := cleanValues(m.Values)
+	value := strings.TrimSpace(m.Value)
+	need := func() error {
+		if len(values) == 0 {
+			return errors.New("条件缺少值")
+		}
+		return nil
+	}
+	switch typ {
+	case model.MatchDomain:
+		if err := need(); err != nil {
+			return nil, err
+		}
+		return []map[string]any{{"domain": values}}, nil
+	case model.MatchDomainSuffix:
+		if err := need(); err != nil {
+			return nil, err
+		}
+		return []map[string]any{{"domain_suffix": values}}, nil
+	case model.MatchDomainKeyword:
+		if err := need(); err != nil {
+			return nil, err
+		}
+		return []map[string]any{{"domain_keyword": values}}, nil
+	case model.MatchDomainRegex:
+		if err := need(); err != nil {
+			return nil, err
+		}
+		return []map[string]any{{"domain_regex": values}}, nil
+	case model.MatchIPCIDR:
+		if err := need(); err != nil {
+			return nil, err
+		}
+		for _, v := range values {
+			if _, _, err := net.ParseCIDR(v); err != nil {
+				return nil, fmt.Errorf("IP 段「%s」无效", v)
+			}
+		}
+		return []map[string]any{{"ip_cidr": values}}, nil
+	case model.MatchGeoSite:
+		if value == "" {
+			return nil, errors.New("geosite 条件缺少分类名")
+		}
+		tag, err := c.ensureRuleSet("geosite", value)
+		if err != nil {
+			return nil, err
+		}
+		return []map[string]any{{"rule_set": []string{tag}}}, nil
+	case model.MatchGeoIP:
+		if value == "" {
+			return nil, errors.New("geoip 条件缺少国家/地区代码")
+		}
+		tag, err := c.ensureRuleSet("geoip", value)
+		if err != nil {
+			return nil, err
+		}
+		return []map[string]any{{"rule_set": []string{tag}}}, nil
+	case model.MatchPort, model.MatchPortRange:
+		if len(values) == 0 {
+			return nil, errors.New("端口条件缺少端口值")
+		}
+		var ports []uint16
+		var ranges []string
+		for _, v := range values {
+			if start, end, ok := strings.Cut(v, "-"); ok {
+				a, err1 := strconv.Atoi(strings.TrimSpace(start))
+				b, err2 := strconv.Atoi(strings.TrimSpace(end))
+				if err1 != nil || err2 != nil || a < 1 || b > 65535 || a > b {
+					return nil, fmt.Errorf("端口段「%s」无效", v)
+				}
+				ranges = append(ranges, fmt.Sprintf("%d:%d", a, b))
+				continue
+			}
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 || n > 65535 {
+				return nil, fmt.Errorf("端口「%s」无效", v)
+			}
+			ports = append(ports, uint16(n))
+		}
+		var out []map[string]any
+		if len(ports) > 0 {
+			out = append(out, map[string]any{"port": ports})
+		}
+		if len(ranges) > 0 {
+			out = append(out, map[string]any{"port_range": ranges})
+		}
+		return out, nil
+	case model.MatchNetwork:
+		if err := need(); err != nil {
+			return nil, err
+		}
+		networks := make([]string, 0, len(values))
+		for _, v := range values {
+			lv := strings.ToLower(v)
+			if lv != "tcp" && lv != "udp" {
+				return nil, fmt.Errorf("网络类型只能是 tcp 或 udp，得到 %q", v)
+			}
+			networks = append(networks, lv)
+		}
+		return []map[string]any{{"network": networks}}, nil
+	case model.MatchProcessName:
+		if err := need(); err != nil {
+			return nil, err
+		}
+		c.findProc = true
+		return []map[string]any{{"process_name": values}}, nil
+	case model.MatchRuleSet:
+		return nil, errors.New("自定义规则集暂未支持")
+	case "":
+		return nil, errors.New("条件缺少类型")
+	default:
+		return nil, fmt.Errorf("不支持的条件类型 %q", m.Type)
+	}
+}
+
+func singBoxProxyConfig(n node.Node, tag string) (map[string]any, error) {
+	m := map[string]any{
+		"tag":         tag,
+		"server":      n.Server,
+		"server_port": n.Port,
+	}
+	applyTLS := func(force bool) {
+		if tls := singBoxTLS(n.TLS, force); tls != nil {
+			m["tls"] = tls
+		}
+	}
+	applyTransport := func() error {
+		tr, err := singBoxTransport(n.Transport)
+		if err != nil {
+			return err
+		}
+		if tr != nil {
+			m["transport"] = tr
+		}
+		return nil
+	}
+	switch n.Protocol {
+	case node.ProtoVLESS:
+		m["type"] = "vless"
+		m["uuid"] = n.UUID
+		if n.Flow != "" {
+			m["flow"] = n.Flow
+		}
+		applyTLS(false)
+		if err := applyTransport(); err != nil {
+			return nil, err
+		}
+	case node.ProtoVMess:
+		m["type"] = "vmess"
+		m["uuid"] = n.UUID
+		if n.AlterID != 0 {
+			m["alter_id"] = n.AlterID
+		}
+		security := strings.TrimSpace(n.Security)
+		if security == "" {
+			security = "auto"
+		}
+		m["security"] = security
+		applyTLS(false)
+		if err := applyTransport(); err != nil {
+			return nil, err
+		}
+	case node.ProtoTrojan:
+		m["type"] = "trojan"
+		m["password"] = n.Password
+		applyTLS(true)
+		if err := applyTransport(); err != nil {
+			return nil, err
+		}
+	case node.ProtoSS:
+		m["type"] = "shadowsocks"
+		m["method"] = n.Method
+		m["password"] = n.Password
+		if n.Plugin != "" {
+			plugin, opts := singBoxSSPlugin(n.Plugin, n.PluginOpt)
+			m["plugin"] = plugin
+			if opts != "" {
+				m["plugin_opts"] = opts
+			}
+		}
+	case node.ProtoHysteria2:
+		m["type"] = "hysteria2"
+		m["password"] = n.Password
+		applyTLS(true)
+		if obfs := extraString(n.Extra, "obfs"); obfs != "" {
+			o := map[string]any{"type": obfs}
+			if pw := extraString(n.Extra, "obfsPassword"); pw != "" {
+				o["password"] = pw
+			}
+			m["obfs"] = o
+		}
+		if up := extraInt(n.Extra, "upMbps"); up > 0 {
+			m["up_mbps"] = up
+		}
+		if down := extraInt(n.Extra, "downMbps"); down > 0 {
+			m["down_mbps"] = down
+		}
+		if ports := singBoxPortRanges(extraString(n.Extra, "ports")); len(ports) > 0 {
+			m["server_ports"] = ports
+		}
+	case node.ProtoTUIC:
+		m["type"] = "tuic"
+		if n.UUID != "" {
+			m["uuid"] = n.UUID
+		}
+		if n.Password != "" {
+			m["password"] = n.Password
+		}
+		applyTLS(true)
+		if cc := extraString(n.Extra, "congestionControl"); cc != "" {
+			m["congestion_control"] = cc
+		}
+		if mode := extraString(n.Extra, "udpRelayMode"); mode != "" {
+			m["udp_relay_mode"] = mode
+		}
+	case node.ProtoAnyTLS:
+		m["type"] = "anytls"
+		m["password"] = n.Password
+		applyTLS(true)
+	case node.ProtoSocks:
+		if n.TLS.Enabled {
+			return nil, errors.New("sing-box 的 SOCKS 出站不支持 TLS")
+		}
+		m["type"] = "socks"
+		m["version"] = "5"
+		if u := extraString(n.Extra, "username"); u != "" {
+			m["username"] = u
+		}
+		if n.Password != "" {
+			m["password"] = n.Password
+		}
+	case node.ProtoHTTP:
+		m["type"] = "http"
+		if u := extraString(n.Extra, "username"); u != "" {
+			m["username"] = u
+		}
+		if n.Password != "" {
+			m["password"] = n.Password
+		}
+		applyTLS(n.TLS.Enabled || n.TLS.SNI != "" || n.TLS.Insecure || len(n.TLS.ALPN) > 0)
+	default:
+		return nil, fmt.Errorf("不支持的协议 %q", n.Protocol)
+	}
+	return m, nil
+}
+
+func singBoxTLS(t node.TLS, force bool) map[string]any {
+	enabled := force || t.Enabled || t.SNI != "" || t.Insecure || len(t.ALPN) > 0 ||
+		t.Fingerprint != "" || t.PublicKey != ""
+	if !enabled {
+		return nil
+	}
+	m := map[string]any{"enabled": true}
+	if t.SNI != "" {
+		m["server_name"] = t.SNI
+	}
+	if t.Insecure {
+		m["insecure"] = true
+	}
+	if len(t.ALPN) > 0 {
+		m["alpn"] = append([]string(nil), t.ALPN...)
+	}
+	if t.Fingerprint != "" {
+		m["utls"] = map[string]any{"enabled": true, "fingerprint": t.Fingerprint}
+	}
+	if t.PublicKey != "" {
+		reality := map[string]any{"enabled": true, "public_key": t.PublicKey}
+		if t.ShortID != "" {
+			reality["short_id"] = t.ShortID
+		}
+		m["reality"] = reality
+	}
+	return m
+}
+
+func singBoxTransport(t node.Transport) (map[string]any, error) {
+	switch strings.ToLower(t.Type) {
+	case "", "tcp":
+		if t.HeaderType != "" {
+			return map[string]any{"type": "http", "path": sbDefaultPath(t.Path)}, nil
+		}
+		return nil, nil
+	case "ws":
+		tr := map[string]any{"type": "ws", "path": sbDefaultPath(t.Path)}
+		if t.Host != "" {
+			tr["headers"] = map[string]string{"Host": t.Host}
+		}
+		return tr, nil
+	case "httpupgrade":
+		tr := map[string]any{"type": "httpupgrade", "path": sbDefaultPath(t.Path)}
+		if t.Host != "" {
+			tr["host"] = t.Host
+		}
+		return tr, nil
+	case "grpc":
+		tr := map[string]any{"type": "grpc"}
+		if t.ServiceName != "" {
+			tr["service_name"] = t.ServiceName
+		}
+		return tr, nil
+	case "h2", "http":
+		tr := map[string]any{"type": "http", "path": sbDefaultPath(t.Path)}
+		if t.Host != "" {
+			tr["host"] = []string{t.Host}
+		}
+		return tr, nil
+	case "quic":
+		return map[string]any{"type": "quic"}, nil
+	case "xhttp":
+		return nil, errors.New("sing-box 不支持 xhttp 传输")
+	default:
+		return nil, fmt.Errorf("sing-box 不支持的传输类型 %q", t.Type)
+	}
+}
+
+func sbDefaultPath(p string) string {
+	if p == "" {
+		return "/"
+	}
+	return p
+}
+
+func singBoxSSPlugin(plugin, rawOpts string) (string, string) {
+	name := strings.ToLower(strings.TrimSpace(plugin))
+	switch name {
+	case "obfs", "simple-obfs", "obfs-local":
+		name = "obfs-local"
+	case "v2ray-plugin":
+	default:
+		return plugin, rawOpts
+	}
+	if name != "obfs-local" {
+		return name, rawOpts
+	}
+	parts := make([]string, 0)
+	for _, part := range strings.Split(rawOpts, ";") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(part, "=")
+		if !ok {
+			parts = append(parts, part)
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "mode":
+			k = "obfs"
+		case "host":
+			k = "obfs-host"
+		}
+		parts = append(parts, k+"="+v)
+	}
+	return name, strings.Join(parts, ";")
+}
+
+func extraString(extra map[string]any, key string) string {
+	if extra == nil {
+		return ""
+	}
+	v, ok := extra[key]
+	if !ok || v == nil {
+		return ""
+	}
+	switch x := v.(type) {
+	case string:
+		return strings.TrimSpace(x)
+	case int:
+		return strconv.Itoa(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case float64:
+		if x == float64(int64(x)) {
+			return strconv.FormatInt(int64(x), 10)
+		}
+	}
+	return strings.TrimSpace(fmt.Sprint(v))
+}
+
+func extraInt(extra map[string]any, key string) int {
+	s := extraString(extra, key)
+	if s == "" {
+		return 0
+	}
+	n, _ := strconv.Atoi(s)
+	return n
+}
+
+func singBoxPortRanges(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' })
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if start, end, ok := strings.Cut(p, "-"); ok {
+			out = append(out, strings.TrimSpace(start)+":"+strings.TrimSpace(end))
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// singBoxDNS converts the shared DNS preset into the sing-box 1.12+ DNS
+// server format.
+func singBoxDNS(cfg *DNSConfig) (map[string]any, string, error) {
+	if cfg == nil {
+		return nil, "", nil
+	}
+	preset := strings.ToLower(strings.TrimSpace(cfg.Preset))
+	if preset == "" {
+		preset = "system"
+	}
+	switch preset {
+	case "system":
+		return map[string]any{
+			"servers": []map[string]any{{"type": "local", "tag": "local"}},
+			"final":   "local",
+		}, "", nil
+	case "anti-poison":
+		servers := []map[string]any{
+			{"type": "udp", "tag": "ali", "server": "223.5.5.5"},
+			{"type": "udp", "tag": "tencent", "server": "119.29.29.29"},
+			{"type": "https", "tag": "cf", "server": "1.1.1.1", "tls": map[string]any{"enabled": true, "server_name": "cloudflare-dns.com"}},
+			{"type": "https", "tag": "google", "server": "8.8.8.8", "tls": map[string]any{"enabled": true, "server_name": "dns.google"}},
+		}
+		return map[string]any{
+			"servers": servers,
+			"final":   "cf",
+		}, "sing-box 的防污染 DNS 使用 DoH 解析，不启用 fake-ip 地址池", nil
+	case "custom":
+		servers, err := normalizeServers(cfg.Nameservers)
+		if err != nil {
+			return nil, "", fmt.Errorf("DNS 设置无效：%w", err)
+		}
+		if len(servers) == 0 {
+			return nil, "", errors.New("自定义 DNS 至少需要填写一个服务器")
+		}
+		out := make([]map[string]any, 0, len(servers)+1)
+		needLocal := false
+		var parsed []map[string]any
+		for i, raw := range servers {
+			s, err := parseSingBoxDNSServer(raw, i)
+			if err != nil {
+				return nil, "", fmt.Errorf("DNS 设置无效：%w", err)
+			}
+			if s.needsLocal {
+				needLocal = true
+			}
+			parsed = append(parsed, s.server)
+		}
+		if needLocal {
+			localTag := ""
+			for _, s := range parsed {
+				if t, _ := s["type"].(string); t == "local" {
+					localTag, _ = s["tag"].(string)
+					break
+				}
+			}
+			if localTag == "" {
+				localTag = "local"
+				out = append(out, map[string]any{"type": "local", "tag": localTag})
+			}
+			for _, s := range parsed {
+				if host, _ := s["server"].(string); host != "" && net.ParseIP(strings.Trim(host, "[]")) == nil {
+					s["domain_resolver"] = localTag
+				}
+			}
+		}
+		out = append(out, parsed...)
+		first, _ := parsed[0]["tag"].(string)
+		warn := ""
+		if len(cfg.Fallback) > 0 {
+			fb, err := normalizeServers(cfg.Fallback)
+			if err != nil {
+				return nil, "", fmt.Errorf("DNS 回退设置无效：%w", err)
+			}
+			if len(fb) > 0 {
+				warn = "sing-box 自定义 DNS 不使用回退服务器列表，仅按主服务器顺序解析"
+			}
+		}
+		return map[string]any{"servers": out, "final": first}, warn, nil
+	default:
+		return nil, "", fmt.Errorf("不支持的 DNS 预设：%s", cfg.Preset)
+	}
+}
+
+type parsedDNSServer struct {
+	server     map[string]any
+	needsLocal bool
+}
+
+func parseSingBoxDNSServer(raw string, index int) (parsedDNSServer, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return parsedDNSServer{}, errors.New("DNS 服务器不能为空")
+	}
+	tag := fmt.Sprintf("dns-%d", index+1)
+	if strings.EqualFold(raw, "system") {
+		return parsedDNSServer{server: map[string]any{"type": "local", "tag": "local"}}, nil
+	}
+	scheme := "udp"
+	rest := raw
+	if strings.Contains(raw, "://") {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return parsedDNSServer{}, fmt.Errorf("DNS 服务器「%s」无效：%w", raw, err)
+		}
+		scheme = strings.ToLower(u.Scheme)
+		rest = strings.TrimPrefix(raw, u.Scheme+"://")
+	}
+	if scheme == "dhcp" {
+		return parsedDNSServer{server: map[string]any{"type": "dhcp", "tag": tag}}, nil
+	}
+	var host, port, path string
+	if strings.Contains(raw, "://") {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return parsedDNSServer{}, fmt.Errorf("DNS 服务器「%s」无效：%w", raw, err)
+		}
+		host, port = u.Hostname(), u.Port()
+		path = u.Path
+	} else {
+		if h, p, err := net.SplitHostPort(raw); err == nil {
+			host, port = h, p
+		} else {
+			host = rest
+		}
+	}
+	host = strings.Trim(host, "[]")
+	if host == "" {
+		return parsedDNSServer{}, fmt.Errorf("DNS 服务器「%s」缺少地址", raw)
+	}
+	var serverType string
+	defaultPort := 53
+	withTLS := false
+	switch scheme {
+	case "udp":
+		serverType, defaultPort = "udp", 53
+	case "tcp":
+		serverType, defaultPort = "tcp", 53
+	case "tls":
+		serverType, defaultPort, withTLS = "tls", 853, true
+	case "quic":
+		serverType, defaultPort, withTLS = "quic", 853, true
+	case "https":
+		serverType, defaultPort, withTLS = "https", 443, true
+	case "http":
+		serverType, defaultPort = "http", 80
+	default:
+		return parsedDNSServer{}, fmt.Errorf("DNS 服务器「%s」使用了不支持的协议", raw)
+	}
+	server := map[string]any{"type": serverType, "tag": tag, "server": host}
+	if port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return parsedDNSServer{}, fmt.Errorf("DNS 服务器「%s」端口无效", raw)
+		}
+		server["server_port"] = n
+	} else {
+		server["server_port"] = defaultPort
+	}
+	if withTLS {
+		tls := map[string]any{"enabled": true}
+		if net.ParseIP(host) == nil {
+			tls["server_name"] = host
+		}
+		server["tls"] = tls
+	}
+	if path != "" && path != "/" {
+		server["path"] = path
+	}
+	return parsedDNSServer{server: server, needsLocal: net.ParseIP(host) == nil}, nil
+}

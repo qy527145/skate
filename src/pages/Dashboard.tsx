@@ -379,10 +379,12 @@ export function Dashboard() {
             )}
           </Card>
 
-          <Card title={t("内核")} subtitle={t("内嵌 mihomo 运行态。")}>
+          <Card title={t("内核")} subtitle={t("内嵌代理内核运行态。")}>
             <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13px]">
               <dt className="text-muted">{t("状态")}</dt>
               <dd>{phaseLabel}</dd>
+              <dt className="text-muted">{t("内核")}</dt>
+              <dd className="font-mono">{status.kernel || "mihomo"}</dd>
               <dt className="text-muted">{t("版本")}</dt>
               <dd className="font-mono">{status.kernelVersion || "—"}</dd>
               <dt className="text-muted">{t("混合端口")}</dt>

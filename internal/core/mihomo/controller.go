@@ -8,18 +8,12 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"skate/internal/core/clashapi"
 )
 
 // ProxyInfo is one entry of the controller's /proxies response.
-type ProxyInfo struct {
-	Name   string   `json:"name"`
-	Type   string   `json:"type"`
-	Now    string   `json:"now,omitempty"`
-	All    []string `json:"all,omitempty"`
-	Alive  bool     `json:"alive"`
-	Delay  int      `json:"delay,omitempty"`
-	Hidden bool     `json:"hidden,omitempty"`
-}
+type ProxyInfo = clashapi.ProxyInfo
 
 // Proxies returns the proxies and groups known to the running kernel.
 func (r *Runtime) Proxies(ctx context.Context) (map[string]ProxyInfo, error) {
@@ -74,12 +68,7 @@ func (r *Runtime) GroupNow(ctx context.Context, group string) (string, error) {
 }
 
 // Traffic is one sample of the kernel's live traffic counters.
-type Traffic struct {
-	Up        int64 `json:"up"`
-	Down      int64 `json:"down"`
-	UpTotal   int64 `json:"upTotal"`
-	DownTotal int64 `json:"downTotal"`
-}
+type Traffic = clashapi.Traffic
 
 // Traffic streams live traffic samples (roughly one per second) until ctx
 // is canceled or the kernel stops.
@@ -121,10 +110,7 @@ func (r *Runtime) Traffic(ctx context.Context) (<-chan Traffic, error) {
 }
 
 // LogEntry is one kernel log line.
-type LogEntry struct {
-	Type    string `json:"type"`
-	Payload string `json:"payload"`
-}
+type LogEntry = clashapi.LogEntry
 
 // Logs streams kernel logs at the given level until ctx is canceled.
 func (r *Runtime) Logs(ctx context.Context, level string) (<-chan LogEntry, error) {
@@ -177,30 +163,10 @@ func (r *Runtime) Logs(ctx context.Context, level string) (<-chan LogEntry, erro
 func (r *Runtime) ControllerAddr() string { return r.controller }
 
 // Connection is one active connection reported by the kernel controller.
-type Connection struct {
-	ID              string   `json:"id"`
-	Host            string   `json:"host"`
-	Network         string   `json:"network"`
-	Type            string   `json:"type"`
-	SourceIP        string   `json:"sourceIp,omitempty"`
-	SourcePort      string   `json:"sourcePort,omitempty"`
-	DestinationIP   string   `json:"destIp,omitempty"`
-	DestinationPort string   `json:"destPort,omitempty"`
-	ProcessPath     string   `json:"processPath,omitempty"`
-	Upload          int64    `json:"upload"`
-	Download        int64    `json:"download"`
-	Start           string   `json:"start,omitempty"`
-	Chains          []string `json:"chains,omitempty"`
-	Rule            string   `json:"rule,omitempty"`
-	RulePayload     string   `json:"rulePayload,omitempty"`
-}
+type Connection = clashapi.Connection
 
 // ConnectionsSnapshot is the controller's /connections response.
-type ConnectionsSnapshot struct {
-	UploadTotal   int64        `json:"uploadTotal"`
-	DownloadTotal int64        `json:"downloadTotal"`
-	Connections   []Connection `json:"connections"`
-}
+type ConnectionsSnapshot = clashapi.ConnectionsSnapshot
 
 // Connections returns a snapshot of active connections.
 func (r *Runtime) Connections(ctx context.Context) (ConnectionsSnapshot, error) {

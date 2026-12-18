@@ -28,6 +28,7 @@ interface SettingsForm {
   dnsFallback: string;
   subscriptionUserAgent: string;
   subscriptionRefreshMinutes: string;
+  kernel: string;
 }
 
 function formFromSettings(all: Record<string, string>): SettingsForm {
@@ -42,6 +43,7 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
     dnsFallback: all.dnsFallback || "",
     subscriptionUserAgent: all.subscriptionUserAgent || "clash.meta",
     subscriptionRefreshMinutes: all.subscriptionRefreshMinutes || "0",
+    kernel: all.kernel === "sing-box" ? "sing-box" : "mihomo",
   };
 }
 
@@ -157,19 +159,25 @@ export function Settings() {
       return;
     }
     const running = !!status?.running;
+    const switchedKernel = running && !!status?.kernel && status.kernel !== form.kernel;
     const entries: Record<string, string> = {
       mixedPort: String(port),
       systemProxy: form.systemProxy ? "1" : "0",
       closeToTray: form.closeToTray ? "1" : "0",
       language: form.language,
       logLevel: form.logLevel,
+      kernel: form.kernel,
     };
     setLang(form.language);
     await persist(
       "base",
       entries,
       running,
-      running ? t("基础设置已保存，内核日志级别已热更新") : t("基础设置已保存"),
+      switchedKernel
+        ? t("基础设置已保存，已切换到 {kernel} 内核", { kernel: form.kernel })
+        : running
+          ? t("基础设置已保存，内核日志级别已热更新")
+          : t("基础设置已保存"),
     );
   };
 
@@ -343,6 +351,20 @@ export function Settings() {
                     </option>
                   ))}
                 </select>
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[12px] text-muted">{t("代理内核")}</span>
+                <select
+                  value={form.kernel}
+                  onChange={(e) => setForm((f) => ({ ...f, kernel: e.target.value }))}
+                  className="w-full rounded-lg border border-line bg-panel-2 px-2.5 py-1.5 text-[13px] outline-none focus:border-accent"
+                >
+                  <option value="mihomo">{t("mihomo（默认）")}</option>
+                  <option value="sing-box">sing-box</option>
+                </select>
+                <span className="mt-1 block text-[11px] text-muted">
+                  {t("sing-box 不支持负载均衡代理组，故障转移将按自动测优运行；切换内核会重启运行中的代理。")}
+                </span>
               </label>
               <label className="block">
                 <span className="mb-1 block text-[12px] text-muted">{t("界面语言")}</span>
@@ -594,7 +616,10 @@ export function Settings() {
                 skate {info?.version ?? "—"} · {info ? `${info.os}/${info.arch}` : "—"}
               </dd>
               <dt className="text-muted">{t("内核")}</dt>
-              <dd className="font-mono">{status?.kernelVersion || "mihomo (embedded)"}</dd>
+              <dd className="font-mono">
+                {status?.kernel || "mihomo"}
+                {status?.kernelVersion ? ` · ${status.kernelVersion}` : ""}
+              </dd>
               <dt className="text-muted">{t("数据目录")}</dt>
               <dd className="break-all font-mono text-[12px]">{info?.dataDir || "—"}</dd>
             </dl>
