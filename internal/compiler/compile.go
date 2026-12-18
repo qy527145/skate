@@ -31,6 +31,8 @@ type Options struct {
 	Selections map[string]string
 	// Kernel selects the target kernel: "mihomo" (default) or "sing-box".
 	Kernel string
+	// TUN enables a TUN inbound that captures all system traffic.
+	TUN bool
 	// GeoDir holds the bundled geodata files used to generate .srs rule sets
 	// for sing-box. RuleSetDir is where generated .srs files are cached.
 	GeoDir     string
@@ -69,6 +71,7 @@ type Result struct {
 	Controller   string
 	TestURL      string
 	Kernel       string
+	TUN          bool
 	Warnings     []string
 }
 
@@ -113,6 +116,7 @@ type yamlConfig struct {
 	ProxyGroups        []map[string]any `yaml:"proxy-groups"`
 	Rules              []string         `yaml:"rules"`
 	Listeners          []map[string]any `yaml:"listeners"`
+	Tun                map[string]any   `yaml:"tun,omitempty"`
 }
 
 // CompileStrategy validates the strategy, resolves groups against the
@@ -289,10 +293,25 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 	res.Final = finalTarget
 	rules = append(rules, "MATCH,"+finalTarget)
 
-	dnsBlock, err := dnsYAML(opts.DNS)
+	dnsCfg := opts.DNS
+	if opts.TUN && dnsCfg == nil {
+		dnsCfg = &DNSConfig{Preset: "system"}
+	}
+	dnsBlock, err := dnsYAML(dnsCfg)
 	if err != nil {
 		return nil, err
 	}
+	var tunBlock map[string]any
+	if opts.TUN {
+		tunBlock = map[string]any{
+			"enable":                true,
+			"stack":                 "system",
+			"auto-route":            true,
+			"auto-detect-interface": true,
+			"dns-hijack":            []string{"any:53", "tcp://any:53"},
+		}
+	}
+	res.TUN = opts.TUN
 	cfg := yamlConfig{
 		MixedPort:          opts.MixedPort,
 		AllowLan:           false,
@@ -307,6 +326,7 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 		ProxyGroups:        groupConfigs,
 		Rules:              rules,
 		Listeners:          []map[string]any{probeListener(opts.ProbePort)},
+		Tun:                tunBlock,
 	}
 	out, err := yaml.Marshal(&cfg)
 	if err != nil {

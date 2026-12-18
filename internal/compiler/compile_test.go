@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	mihomoconfig "github.com/metacubex/mihomo/config"
 	"gopkg.in/yaml.v3"
 
 	"skate/internal/assets"
@@ -52,6 +53,7 @@ type parsedConfig struct {
 	Groups      []map[string]any `yaml:"proxy-groups"`
 	Rules       []string         `yaml:"rules"`
 	Listeners   []map[string]any `yaml:"listeners"`
+	Tun         map[string]any   `yaml:"tun"`
 }
 
 func parseYAML(t *testing.T, cfg []byte) parsedConfig {
@@ -655,5 +657,37 @@ func TestRuntimeProbeOnlyCompiledConfig(t *testing.T) {
 	}
 	if body, err := requestThroughProxy(t, probe, "http://any.test/"); err != nil || body != "via B" {
 		t.Fatalf("probe after select -> %q, %v", body, err)
+	}
+}
+
+func TestCompileTunInbound(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
+	opts := baseOpts()
+	opts.TUN = true
+	res, err := CompileStrategy(st, testNodes(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.TUN {
+		t.Fatalf("result TUN = false")
+	}
+	pc := parseYAML(t, res.Config)
+	if pc.Tun["enable"] != true || pc.Tun["auto-route"] != true || pc.Tun["auto-detect-interface"] != true {
+		t.Fatalf("tun block = %#v", pc.Tun)
+	}
+	hijack, _ := pc.Tun["dns-hijack"].([]any)
+	if len(hijack) != 2 {
+		t.Fatalf("dns-hijack = %#v", pc.Tun["dns-hijack"])
+	}
+	// The default DNS block is filled when TUN is requested without one.
+	plain := baseOpts()
+	plain.TUN = true
+	global, _ := strategy.Builtin(strategy.BuiltinGlobalID)
+	plainRes, err := CompileStrategy(global, testNodes(), plain)
+	if err != nil {
+		t.Fatalf("compile without DNS: %v", err)
+	}
+	if _, err := mihomoconfig.Parse(plainRes.Config); err != nil {
+		t.Fatalf("mihomo rejected TUN config: %v", err)
 	}
 }

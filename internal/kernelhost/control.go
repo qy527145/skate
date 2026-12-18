@@ -1,0 +1,62 @@
+package kernelhost
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"time"
+)
+
+type controlRequest struct {
+	Secret     string `json:"secret"`
+	Cmd        string `json:"cmd"`
+	ConfigPath string `json:"configPath,omitempty"`
+}
+
+type controlResponse struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+// SendControl sends one command to a running kernel helper.
+func SendControl(addr, secret, cmd, configPath string, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	conn, err := net.DialTimeout("tcp", addr, timeout)
+	if err != nil {
+		return fmt.Errorf("连接内核辅助进程失败：%w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+	if err := json.NewEncoder(conn).Encode(controlRequest{Secret: secret, Cmd: cmd, ConfigPath: configPath}); err != nil {
+		return fmt.Errorf("发送内核辅助进程命令失败：%w", err)
+	}
+	var resp controlResponse
+	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
+		return fmt.Errorf("读取内核辅助进程响应失败：%w", err)
+	}
+	if !resp.OK {
+		if resp.Error != "" {
+			return errors.New(resp.Error)
+		}
+		return errors.New("内核辅助进程拒绝了请求")
+	}
+	return nil
+}
+
+// Ping checks that a kernel helper is accepting control commands.
+func Ping(addr, secret string, timeout time.Duration) error {
+	return SendControl(addr, secret, "ping", "", timeout)
+}
+
+// Reload asks the kernel helper to apply a config file.
+func Reload(addr, secret, configPath string) error {
+	return SendControl(addr, secret, "reload", configPath, 60*time.Second)
+}
+
+// Stop asks the kernel helper to stop and exit.
+func Stop(addr, secret string) error {
+	return SendControl(addr, secret, "stop", "", 30*time.Second)
+}

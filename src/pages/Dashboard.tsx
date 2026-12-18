@@ -168,6 +168,7 @@ export function Dashboard() {
   const runtime = useRuntime();
   const { status, error, busy, traffic, samples } = runtime;
   const [prefSystemProxy, setPrefSystemProxy] = useState(false);
+  const [prefTun, setPrefTun] = useState(false);
   const [prefLoaded, setPrefLoaded] = useState(false);
   const [strategies, setStrategies] = useState<StrategySummary[]>([]);
   const [connections, setConnections] = useState<ConnectionsSnapshot | null>(null);
@@ -177,6 +178,7 @@ export function Dashboard() {
     SettingsService.all()
       .then((all) => {
         setPrefSystemProxy(all.systemProxy === "1");
+        setPrefTun(all.tunMode === "1");
         setPrefLoaded(true);
       })
       .catch(() => setPrefLoaded(true));
@@ -202,6 +204,7 @@ export function Dashboard() {
   const running = status?.running ?? false;
   const sysSupported = status?.systemProxySupported ?? false;
   const sysChecked = running ? (status?.systemProxy ?? false) : prefLoaded && prefSystemProxy;
+  const tunChecked = running ? (status?.tun ?? false) : prefLoaded && prefTun;
 
   useEffect(() => {
     if (!running) {
@@ -240,6 +243,17 @@ export function Dashboard() {
       const next = !prefSystemProxy;
       setPrefSystemProxy(next);
       void SettingsService.set("systemProxy", next ? "1" : "0").catch(() => {});
+    }
+  };
+
+  const toggleTun = async () => {
+    if (running) {
+      const res = await runtime.setTun(!status?.tun);
+      if (res) setPrefTun(!!res.tun);
+    } else {
+      const next = !prefTun;
+      setPrefTun(next);
+      void SettingsService.set("tunMode", next ? "1" : "0").catch(() => {});
     }
   };
 
@@ -298,17 +312,33 @@ export function Dashboard() {
                 {busy ? t("处理中…") : running ? t("停止代理") : t("开启代理")}
               </button>
               <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${phaseClass}`}>{phaseLabel}</span>
+              {running && status.tun && (
+                <span className="rounded-full bg-sky-500/15 px-2.5 py-1 text-xs font-medium text-sky-700 dark:text-sky-400">
+                  TUN
+                </span>
+              )}
               <span className="font-mono text-xs text-muted">
                 {running && status.mixedPort ? `127.0.0.1:${status.mixedPort}` : t("本地端口启动后分配")}
               </span>
-              <div className="ml-auto flex items-center gap-2.5">
-                <span className="text-[13px] text-muted">{t("设为系统代理")}</span>
-                <Toggle
-                  checked={sysChecked}
-                  disabled={busy || !sysSupported}
-                  onChange={() => void toggleSystemProxy()}
-                  label={t("设为系统代理")}
-                />
+              <div className="ml-auto flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-[13px] text-muted">{t("TUN 模式")}</span>
+                  <Toggle
+                    checked={tunChecked}
+                    disabled={busy}
+                    onChange={() => void toggleTun()}
+                    label={t("TUN 模式")}
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[13px] text-muted">{t("设为系统代理")}</span>
+                  <Toggle
+                    checked={sysChecked}
+                    disabled={busy || !sysSupported}
+                    onChange={() => void toggleSystemProxy()}
+                    label={t("设为系统代理")}
+                  />
+                </div>
               </div>
             </div>
             {!sysSupported && (

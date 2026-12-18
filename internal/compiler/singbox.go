@@ -157,6 +157,7 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		Controller:   opts.Controller,
 		TestURL:      opts.TestURL,
 		Kernel:       KernelSingBox,
+		TUN:          opts.TUN,
 	}
 
 	for _, g := range st.Groups {
@@ -280,10 +281,20 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		{"type": "mixed", "tag": singbox.MixedInboundTag, "listen": "127.0.0.1", "listen_port": opts.MixedPort},
 		{"type": "mixed", "tag": singbox.ProbeInboundTag, "listen": "127.0.0.1", "listen_port": opts.ProbePort},
 	}
-
 	route := map[string]any{
 		"rules": routeRules,
 		"final": finalTarget,
+	}
+	if opts.TUN {
+		inbounds = append(inbounds, map[string]any{
+			"type":         "tun",
+			"tag":          singbox.TunInboundTag,
+			"address":      []string{"172.19.0.1/30", "fdfe:dcba:9876::1/126"},
+			"auto_route":   true,
+			"strict_route": true,
+			"stack":        "system",
+		})
+		route["auto_detect_interface"] = true
 	}
 	if len(ctx.ruleOrder) > 0 {
 		list := make([]map[string]any, 0, len(ctx.ruleOrder))
@@ -302,7 +313,11 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		route["find_process"] = true
 	}
 
-	dnsBlock, dnsWarn, err := singBoxDNS(opts.DNS)
+	dnsCfg := opts.DNS
+	if opts.TUN && dnsCfg == nil {
+		dnsCfg = &DNSConfig{Preset: "system"}
+	}
+	dnsBlock, dnsWarn, err := singBoxDNS(dnsCfg)
 	if err != nil {
 		return nil, err
 	}

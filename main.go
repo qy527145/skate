@@ -2,14 +2,23 @@ package main
 
 import (
 	"log"
+	"os"
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
 
 	"skate/internal/app"
+	"skate/internal/kernelhost"
 )
 
 func main() {
+	if specPath, ok := kernelhost.HelperSpecPath(os.Args); ok {
+		if err := kernelhost.Run(specPath); err != nil {
+			log.Printf("kernel helper: %v", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}

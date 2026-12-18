@@ -1,0 +1,245 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"skate/internal/compiler"
+	"skate/internal/core/mihomo"
+	"skate/internal/core/singbox"
+	"skate/internal/kernelhost"
+	"skate/internal/node"
+	"skate/internal/strategy"
+)
+
+func TestKernelHostHelperProcess(t *testing.T) {
+	if os.Getenv("SKATE_TEST_HELPER") != "1" {
+		return
+	}
+	spec := os.Getenv("SKATE_TEST_HELPER_SPEC")
+	if err := kernelhost.Run(spec); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+func testHelperLauncher(t *testing.T) func(string, string) (*kernelhost.Process, error) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(_, specPath string) (*kernelhost.Process, error) {
+		env := append(os.Environ(),
+			"SKATE_TEST_HELPER=1",
+			"SKATE_TEST_HELPER_SPEC="+specPath,
+		)
+		return kernelhost.StartWithEnv(exe, []string{"-test.run=TestKernelHostHelperProcess", "--"}, env)
+	}
+}
+
+func testHelperConfig(t *testing.T, kernel, controller, secret string, probePort int) []byte {
+	t.Helper()
+	n := node.Node{ID: "n1", Name: "节点 A", Protocol: node.ProtoHTTP, Server: "proxy.test", Port: 8080, Enabled: true}
+	res, err := compiler.CompileProbeOnly([]node.Node{n}, compiler.Options{
+		ProbePort:  probePort,
+		Controller: controller,
+		Secret:     secret,
+		Kernel:     kernel,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.Config
+}
+
+func TestHelperRuntimeLifecycle(t *testing.T) {
+	for _, kernel := range []string{compiler.KernelMihomo, compiler.KernelSingBox} {
+		if kernel == compiler.KernelSingBox && !singbox.ClashAPIEnabled {
+			continue
+		}
+		t.Run(kernel, func(t *testing.T) {
+			tmp := t.TempDir()
+			controller := fmt.Sprintf("127.0.0.1:%d", freePortForTest(t))
+			h, err := newHelperRuntime(kernel, filepath.Join(tmp, kernel), controller, "secret", tmp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.launch = testHelperLauncher(t)
+			h.launchTimeout = 20 * time.Second
+			cfg := testHelperConfig(t, kernel, controller, "secret", freePortForTest(t))
+			if err := h.Start(cfg); err != nil {
+				t.Fatalf("start helper: %v\nlog=%s", err, kernelhost.TailLog(h.logPath, 2000))
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			if err := h.WaitReady(ctx); err != nil {
+				t.Fatalf("wait ready: %v", err)
+			}
+			if v, err := h.Version(ctx); err != nil || v == "" {
+				t.Fatalf("version = %q, %v", v, err)
+			}
+			if !h.Running() {
+				t.Fatalf("helper runtime should be running")
+			}
+			// Reload with a new probe port proves the helper accepted a new config.
+			next := testHelperConfig(t, kernel, controller, "secret", freePortForTest(t))
+			if err := h.Reload(next); err != nil {
+				t.Fatalf("reload helper: %v", err)
+			}
+			probeCtx, cancelProbe := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancelProbe()
+			if err := h.WaitReady(probeCtx); err != nil {
+				t.Fatalf("wait ready after reload: %v", err)
+			}
+			if err := h.Stop(); err != nil {
+				t.Fatalf("stop helper: %v", err)
+			}
+			if h.Running() {
+				t.Fatalf("helper runtime should be stopped")
+			}
+			if err := h.Stop(); err != nil {
+				t.Fatalf("second stop: %v", err)
+			}
+		})
+	}
+}
+
+func TestHelperRuntimeReportsStartError(t *testing.T) {
+	tmp := t.TempDir()
+	controller := fmt.Sprintf("127.0.0.1:%d", freePortForTest(t))
+	h, err := newHelperRuntime(compiler.KernelMihomo, filepath.Join(tmp, "mihomo"), controller, "secret", tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.launch = testHelperLauncher(t)
+	h.launchTimeout = 20 * time.Second
+	if err := h.Start([]byte("mixed-port: [broken\n")); err == nil {
+		t.Fatalf("expected start error for invalid config")
+	} else if !strings.Contains(err.Error(), "内核辅助进程启动失败") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestTunSelectsHelperBackend(t *testing.T) {
+	if IsElevated() {
+		t.Skip("running as root; embedded backend is used")
+	}
+	core, _ := newRuntimeTestCore(t)
+	if err := core.setSetting(settingTunMode, "1"); err != nil {
+		t.Fatal(err)
+	}
+	rt, err := core.rtm.ensureRuntimeLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rt.(*helperRuntime); !ok {
+		t.Fatalf("runtime type = %T, want *helperRuntime", rt)
+	}
+	if !core.rtm.status().TUN {
+		t.Fatalf("status should reflect TUN setting while stopped")
+	}
+	if err := core.setSetting(settingTunMode, "0"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func freePortForTest(t *testing.T) int {
+	t.Helper()
+	p, err := mihomo.FreePort(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestTunHelperReportsKernelPermissionError(t *testing.T) {
+	if IsElevated() {
+		t.Skip("running as root; TUN can start")
+	}
+	if !singbox.ClashAPIEnabled {
+		t.Skip("sing-box Clash API requires -tags with_clash_api")
+	}
+	tmp := t.TempDir()
+	controller := fmt.Sprintf("127.0.0.1:%d", freePortForTest(t))
+	h, err := newHelperRuntime(compiler.KernelSingBox, filepath.Join(tmp, compiler.KernelSingBox), controller, "secret", tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.launch = testHelperLauncher(t)
+	h.launchTimeout = 20 * time.Second
+	st, _ := strategy.Builtin(strategy.BuiltinGlobalID)
+	n := node.Node{ID: "n1", Name: "节点 A", Protocol: node.ProtoHTTP, Server: "proxy.test", Port: 8080, Enabled: true}
+	res, err := compiler.CompileStrategy(st, []node.Node{n}, compiler.Options{
+		MixedPort:  freePortForTest(t),
+		ProbePort:  freePortForTest(t),
+		Controller: controller,
+		Secret:     "secret",
+		Kernel:     compiler.KernelSingBox,
+		TUN:        true,
+		GeoDir:     filepath.Join(tmp, "geo"),
+		RuleSetDir: filepath.Join(tmp, "rulesets"),
+	})
+	if err != nil {
+		t.Fatalf("compile TUN config: %v", err)
+	}
+	err = h.Start(res.Config)
+	if err == nil {
+		_ = h.Stop()
+		t.Fatalf("expected TUN start to fail without root")
+	}
+	if !strings.Contains(err.Error(), "内核辅助进程启动失败") {
+		t.Fatalf("error should identify helper failure: %v", err)
+	}
+}
+
+func TestTunSwitchFailureRestoresRunningProxy(t *testing.T) {
+	if IsElevated() {
+		t.Skip("running as root; TUN can start")
+	}
+	if !singbox.ClashAPIEnabled {
+		t.Skip("sing-box Clash API requires -tags with_clash_api")
+	}
+	core, _ := newRuntimeTestCore(t)
+	if err := core.setSetting(settingKernel, compiler.KernelSingBox); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewRuntimeService(core)
+	st, err := svc.Start(strategy.BuiltinGlobalID, false)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if !st.Running || st.TUN {
+		t.Fatalf("initial status = %+v", st)
+	}
+	mixedPort := st.MixedPort
+	if body, err := requestThroughProxy(mixedPort, "http://target.invalid/"); err != nil || body != "via A" {
+		t.Fatalf("proxied request before TUN = %q, %v", body, err)
+	}
+	oldLauncher := helperLauncher
+	helperLauncher = testHelperLauncher(t)
+	t.Cleanup(func() { helperLauncher = oldLauncher })
+
+	if _, err := svc.SetTun(true); err == nil {
+		t.Fatalf("expected TUN start to fail without root")
+	}
+	st = svc.Status()
+	if !st.Running || st.TUN || st.MixedPort != mixedPort {
+		t.Fatalf("status after failed TUN switch = %+v", st)
+	}
+	if got := core.getSetting(settingTunMode, ""); got != "0" {
+		t.Fatalf("tunMode setting after failure = %q, want 0", got)
+	}
+	if body, err := requestThroughProxy(mixedPort, "http://target.invalid/"); err != nil || !strings.HasPrefix(body, "via ") {
+		t.Fatalf("proxied request after failed TUN switch = %q, %v", body, err)
+	}
+	if _, err := svc.Stop(); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+}

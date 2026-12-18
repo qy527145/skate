@@ -1,0 +1,384 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"skate/internal/compiler"
+	"skate/internal/core/clashapi"
+	"skate/internal/core/mihomo"
+	"skate/internal/core/singbox"
+	"skate/internal/kernelhost"
+)
+
+// IsElevated reports whether the current process has root privileges.
+func IsElevated() bool { return kernelhost.IsElevated() }
+
+// helperRuntime implements kernelRuntime by running the kernel in an elevated
+// helper process. It is used when TUN mode is enabled and the UI process is
+// not root.
+// helperLauncher is a test seam; production launches through the elevated
+// helper process.
+var helperLauncher = kernelhost.StartElevated
+
+type helperRuntime struct {
+	*clashapi.Client
+
+	kernel         string
+	homeDir        string
+	controllerAddr string
+	secret         string
+	configPath     string
+	specPath       string
+	logPath        string
+	controlAddr    string
+	controlSecret  string
+	exePath        string
+	launch         func(exePath, specPath string) (*kernelhost.Process, error)
+	launchTimeout  time.Duration
+
+	mu          sync.Mutex
+	proc        *kernelhost.Process
+	running     bool
+	probePort   int
+	lastGoodCfg []byte
+
+	delayMu sync.Mutex
+}
+
+func newHelperRuntime(kernel, homeDir, controllerAddr, secret, dataDir string) (*helperRuntime, error) {
+	if controllerAddr == "" {
+		return nil, errors.New("缺少控制器地址")
+	}
+	exePath, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("定位应用可执行文件失败：%w", err)
+	}
+	dir := filepath.Join(dataDir, "helper")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("创建内核辅助目录失败：%w", err)
+	}
+	controlPort, err := mihomo.FreePort(0)
+	if err != nil {
+		return nil, err
+	}
+	ext := ".yaml"
+	if kernel == compiler.KernelSingBox {
+		ext = ".json"
+	}
+	return &helperRuntime{
+		Client:         clashapi.New(controllerAddr, secret),
+		kernel:         kernel,
+		homeDir:        homeDir,
+		controllerAddr: controllerAddr,
+		secret:         secret,
+		configPath:     filepath.Join(dir, "kernel-"+kernel+ext),
+		specPath:       filepath.Join(dir, "kernel-"+kernel+"-spec.json"),
+		logPath:        filepath.Join(dir, "kernel-"+kernel+"-helper.log"),
+		controlAddr:    fmt.Sprintf("127.0.0.1:%d", controlPort),
+		controlSecret:  randomSecret(),
+		exePath:        exePath,
+		launch:         helperLauncher,
+		launchTimeout:  180 * time.Second,
+	}, nil
+}
+
+func (h *helperRuntime) Start(cfg []byte) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.proc != nil && !h.proc.Exited() {
+		return errors.New("内核辅助进程已在运行")
+	}
+	if err := writeFileAtomic(h.configPath, cfg, 0o600); err != nil {
+		return fmt.Errorf("写入内核配置失败：%w", err)
+	}
+	// Pre-create the log as the UI user so the root helper can append to it
+	// without changing ownership away from the user.
+	logFile, err := os.OpenFile(h.logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("准备内核辅助日志失败：%w", err)
+	}
+	_ = logFile.Close()
+	uid, gid := kernelhost.CurrentUIDGID()
+	spec := kernelhost.Spec{
+		Kernel:         h.kernel,
+		ConfigPath:     h.configPath,
+		HomeDir:        h.homeDir,
+		ControllerAddr: h.controllerAddr,
+		Secret:         h.secret,
+		ControlAddr:    h.controlAddr,
+		ControlSecret:  h.controlSecret,
+		LogPath:        h.logPath,
+		ParentPID:      os.Getpid(),
+		ParentUID:      uid,
+		ParentGID:      gid,
+	}
+	specRaw, err := json.MarshalIndent(spec, "", "  ")
+	if err != nil {
+		return fmt.Errorf("序列化内核辅助配置失败：%w", err)
+	}
+	if err := writeFileAtomic(h.specPath, append(specRaw, '\n'), 0o600); err != nil {
+		return fmt.Errorf("写入内核辅助配置失败：%w", err)
+	}
+	proc, err := h.launch(h.exePath, h.specPath)
+	if err != nil {
+		return fmt.Errorf("启动内核辅助进程失败：%w", err)
+	}
+	h.proc = proc
+	if err := h.waitControl(proc); err != nil {
+		h.proc = nil
+		if !proc.Exited() {
+			proc.Kill()
+		}
+		return err
+	}
+	h.running = true
+	h.lastGoodCfg = append(h.lastGoodCfg[:0], cfg...)
+	h.probePort = parseHelperProbePort(cfg, h.kernel)
+	return nil
+}
+
+func (h *helperRuntime) waitControl(proc *kernelhost.Process) error {
+	deadline := time.Now().Add(h.launchTimeout)
+	for {
+		select {
+		case <-proc.Done():
+			return h.helperError(proc)
+		default:
+		}
+		if err := kernelhost.Ping(h.controlAddr, h.controlSecret, 500*time.Millisecond); err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.New("等待管理员授权或内核辅助进程就绪超时")
+		}
+		select {
+		case <-proc.Done():
+			return h.helperError(proc)
+		case <-time.After(120 * time.Millisecond):
+		}
+	}
+}
+
+func (h *helperRuntime) helperError(proc *kernelhost.Process) error {
+	msg := kernelhost.TailLog(h.logPath, 4000)
+	out := strings.TrimSpace(proc.Output())
+	if out != "" {
+		if msg == "" {
+			msg = out
+		} else if !strings.Contains(msg, out) {
+			msg += "\n" + out
+		}
+	}
+	if msg == "" {
+		if err := proc.Err(); err != nil {
+			msg = err.Error()
+		}
+	}
+	if strings.Contains(msg, "User canceled") || strings.Contains(msg, "-128") {
+		return errors.New("已取消管理员授权，无法启用 TUN 模式")
+	}
+	if msg == "" {
+		msg = "未知错误"
+	}
+	return fmt.Errorf("内核辅助进程启动失败：%s", msg)
+}
+
+func (h *helperRuntime) Reload(cfg []byte) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.running || h.proc == nil {
+		return errors.New("内核辅助进程未运行")
+	}
+	if h.proc.Exited() {
+		h.running = false
+		return h.helperError(h.proc)
+	}
+	oldCfg := append([]byte(nil), h.lastGoodCfg...)
+	if err := writeFileAtomic(h.configPath, cfg, 0o600); err != nil {
+		return fmt.Errorf("写入内核配置失败：%w", err)
+	}
+	if err := kernelhost.Reload(h.controlAddr, h.controlSecret, h.configPath); err != nil {
+		if len(oldCfg) > 0 {
+			_ = writeFileAtomic(h.configPath, oldCfg, 0o600)
+		}
+		if h.proc.Exited() {
+			h.running = false
+		}
+		return fmt.Errorf("热加载内核配置失败：%w", err)
+	}
+	h.lastGoodCfg = append(h.lastGoodCfg[:0], cfg...)
+	h.probePort = parseHelperProbePort(cfg, h.kernel)
+	return nil
+}
+
+func (h *helperRuntime) Stop() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	proc := h.proc
+	h.proc = nil
+	h.running = false
+	h.probePort = 0
+	h.lastGoodCfg = nil
+	if proc == nil {
+		return nil
+	}
+	if proc.Exited() {
+		return nil
+	}
+	stopErr := kernelhost.Stop(h.controlAddr, h.controlSecret)
+	select {
+	case <-proc.Done():
+	case <-time.After(15 * time.Second):
+		return errors.New("停止内核辅助进程超时")
+	}
+	return stopErr
+}
+
+func (h *helperRuntime) WaitReady(ctx context.Context) error {
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		h.mu.Lock()
+		proc := h.proc
+		h.mu.Unlock()
+		if proc == nil {
+			return errors.New("内核辅助进程未运行")
+		}
+		if proc.Exited() {
+			return h.helperError(proc)
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		_, err := h.Client.Version(probeCtx)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("内核辅助进程未就绪：%w", ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+// Running reports whether the helper process is started.
+func (h *helperRuntime) Running() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.running
+}
+
+// Delay measures HTTP latency through the named outbound. sing-box's Clash
+// API ignores plain http probe URLs, so those are measured through the probe
+// inbound just like the in-process runtime does.
+func (h *helperRuntime) Delay(ctx context.Context, name, testURL string, timeout time.Duration) (int, error) {
+	if h.kernel == compiler.KernelSingBox && strings.HasPrefix(strings.ToLower(testURL), "http://") {
+		return h.delayViaProbe(ctx, name, testURL, timeout)
+	}
+	return h.Client.Delay(ctx, name, testURL, timeout)
+}
+
+func (h *helperRuntime) delayViaProbe(ctx context.Context, name, testURL string, timeout time.Duration) (int, error) {
+	h.delayMu.Lock()
+	defer h.delayMu.Unlock()
+	h.mu.Lock()
+	port := h.probePort
+	h.mu.Unlock()
+	if port == 0 {
+		return 0, errors.New("sing-box: probe inbound is not configured")
+	}
+	if err := h.Client.Select(ctx, singbox.ProbeGroupName, name); err != nil {
+		return 0, err
+	}
+	proxyURL, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
+	transport := &http.Transport{
+		Proxy:             http.ProxyURL(proxyURL),
+		DisableKeepAlives: true,
+	}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, testURL, nil)
+	if err != nil {
+		return 0, err
+	}
+	start := time.Now()
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	ms := int(time.Since(start).Milliseconds())
+	if ms <= 0 {
+		ms = 1
+	}
+	return ms, nil
+}
+
+func (h *helperRuntime) Logs(ctx context.Context, level string) (<-chan clashapi.LogEntry, error) {
+	if h.kernel == compiler.KernelSingBox {
+		switch level {
+		case "", "info":
+			level = "info"
+		case "warning", "warn":
+			level = "warn"
+		case "all":
+			level = "trace"
+		}
+	}
+	return h.Client.Logs(ctx, level)
+}
+
+func parseHelperProbePort(cfg []byte, kernel string) int {
+	if kernel != compiler.KernelSingBox {
+		return 0
+	}
+	var root struct {
+		Inbounds []struct {
+			Tag        string `json:"tag"`
+			ListenPort int    `json:"listen_port"`
+		} `json:"inbounds"`
+	}
+	if err := json.Unmarshal(cfg, &root); err != nil {
+		return 0
+	}
+	for _, in := range root.Inbounds {
+		if in.Tag == singbox.ProbeInboundTag {
+			return in.ListenPort
+		}
+	}
+	return 0
+}
+
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp := fmt.Sprintf("%s.tmp-%d", path, os.Getpid())
+	if err := os.WriteFile(tmp, data, mode); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}

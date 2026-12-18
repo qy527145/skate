@@ -34,6 +34,8 @@ const (
 	ProbeInboundTag = "skate-probe"
 	// MixedInboundTag is the user-facing mixed inbound tag.
 	MixedInboundTag = "mixed-in"
+	// TunInboundTag is the tag of the optional TUN inbound.
+	TunInboundTag = "tun-in"
 	// DefaultMixedPort is the preferred local mixed port.
 	DefaultMixedPort = 7890
 	// DefaultTestURL is the default URL used for delay and url-test probes.

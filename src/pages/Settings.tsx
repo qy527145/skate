@@ -20,6 +20,7 @@ import { useT, type Lang } from "../lib/i18n";
 interface SettingsForm {
   mixedPort: string;
   systemProxy: boolean;
+  tunMode: boolean;
   closeToTray: boolean;
   language: Lang;
   logLevel: string;
@@ -35,6 +36,7 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
   return {
     mixedPort: all.mixedPort || "7890",
     systemProxy: all.systemProxy === "1",
+    tunMode: all.tunMode === "1",
     closeToTray: all.closeToTray !== "0",
     language: all.language === "en" ? "en" : "zh",
     logLevel: all.logLevel || "info",
@@ -160,9 +162,11 @@ export function Settings() {
     }
     const running = !!status?.running;
     const switchedKernel = running && !!status?.kernel && status.kernel !== form.kernel;
+    const tunChanged = running && !!status?.tun !== form.tunMode;
     const entries: Record<string, string> = {
       mixedPort: String(port),
       systemProxy: form.systemProxy ? "1" : "0",
+      tunMode: form.tunMode ? "1" : "0",
       closeToTray: form.closeToTray ? "1" : "0",
       language: form.language,
       logLevel: form.logLevel,
@@ -175,9 +179,11 @@ export function Settings() {
       running,
       switchedKernel
         ? t("基础设置已保存，已切换到 {kernel} 内核", { kernel: form.kernel })
-        : running
-          ? t("基础设置已保存，内核日志级别已热更新")
-          : t("基础设置已保存"),
+        : tunChanged
+          ? t("TUN 模式已切换并生效")
+          : running
+            ? t("基础设置已保存，内核日志级别已热更新")
+            : t("基础设置已保存"),
     );
   };
 
@@ -393,6 +399,19 @@ export function Settings() {
                   checked={form.systemProxy}
                   onChange={() => setForm((f) => ({ ...f, systemProxy: !f.systemProxy }))}
                   label={t("设为系统代理")}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-[13px]">{t("TUN 模式")}</div>
+                  <p className="mt-0.5 text-[11px] text-muted">
+                    {t("接管系统全部流量。启用或关闭时会重启内核，macOS 会请求管理员权限。")}
+                  </p>
+                </div>
+                <Toggle
+                  checked={form.tunMode}
+                  onChange={() => setForm((f) => ({ ...f, tunMode: !f.tunMode }))}
+                  label={t("TUN 模式")}
                 />
               </div>
               <div className="flex items-center justify-between gap-4">

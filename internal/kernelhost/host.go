@@ -1,0 +1,219 @@
+package kernelhost
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"skate/internal/compiler"
+	"skate/internal/core/mihomo"
+	"skate/internal/core/singbox"
+)
+
+type hostRuntime interface {
+	Start([]byte) error
+	Reload([]byte) error
+	Stop() error
+}
+
+// Run executes kernel helper mode. It reads specPath, starts the requested
+// kernel with TUN privileges, and serves a tiny authenticated control
+// protocol until stopped or until the parent process disappears.
+func Run(specPath string) error {
+	var spec Spec
+	raw, err := os.ReadFile(specPath)
+	if err != nil {
+		return fmt.Errorf("读取 helper 配置失败：%w", err)
+	}
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return fmt.Errorf("解析 helper 配置失败：%w", err)
+	}
+	if spec.LogPath != "" {
+		if f, err := os.OpenFile(spec.LogPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			defer func() { _ = f.Close() }()
+			log.SetOutput(io.MultiWriter(os.Stderr, f))
+		}
+	}
+	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
+	log.Printf("skate kernel helper 启动：kernel=%s pid=%d parent=%d", spec.Kernel, os.Getpid(), spec.ParentPID)
+
+	cfg, err := os.ReadFile(spec.ConfigPath)
+	if err != nil {
+		log.Printf("读取内核配置失败：%v", err)
+		return fmt.Errorf("读取内核配置失败：%w", err)
+	}
+	rt, err := newHostRuntime(spec)
+	if err != nil {
+		log.Printf("初始化内核失败：%v", err)
+		return err
+	}
+	if err := rt.Start(cfg); err != nil {
+		log.Printf("启动内核失败：%v", err)
+		return fmt.Errorf("启动内核失败：%w", err)
+	}
+	defer func() {
+		_ = rt.Stop()
+		chownTree(spec.HomeDir, spec.ParentUID, spec.ParentGID)
+		log.Printf("skate kernel helper 已退出")
+		_ = os.Stdout.Sync()
+	}()
+	chownTree(spec.HomeDir, spec.ParentUID, spec.ParentGID)
+
+	ln, err := net.Listen("tcp", spec.ControlAddr)
+	if err != nil {
+		log.Printf("监听控制端口失败：%v", err)
+		return fmt.Errorf("监听控制端口失败：%w", err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	stopCh := make(chan struct{}, 1)
+	var cmdMu sync.Mutex
+	go serveControl(ln, rt, spec, stopCh, &cmdMu)
+
+	parentGone := make(chan struct{})
+	go watchParent(spec.ParentPID, parentGone)
+	sigCtx, stopSig := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSig()
+
+	select {
+	case <-stopCh:
+		log.Printf("收到停止命令")
+	case <-parentGone:
+		log.Printf("父进程 %d 已退出，停止内核", spec.ParentPID)
+	case <-sigCtx.Done():
+		log.Printf("收到退出信号，停止内核")
+	}
+	return nil
+}
+
+func newHostRuntime(spec Spec) (hostRuntime, error) {
+	switch spec.Kernel {
+	case compiler.KernelSingBox:
+		return singbox.New(singbox.Options{
+			HomeDir:        spec.HomeDir,
+			ControllerAddr: spec.ControllerAddr,
+			Secret:         spec.Secret,
+		})
+	default:
+		return mihomo.New(mihomo.Options{
+			HomeDir:        spec.HomeDir,
+			ControllerAddr: spec.ControllerAddr,
+			Secret:         spec.Secret,
+		})
+	}
+}
+
+func serveControl(ln net.Listener, rt hostRuntime, spec Spec, stopCh chan<- struct{}, cmdMu *sync.Mutex) {
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		go func(c net.Conn) {
+			defer func() { _ = c.Close() }()
+			cmdMu.Lock()
+			defer cmdMu.Unlock()
+			_ = c.SetDeadline(time.Now().Add(90 * time.Second))
+			var req controlRequest
+			if err := json.NewDecoder(c).Decode(&req); err != nil {
+				writeControlResponse(c, err)
+				return
+			}
+			if req.Secret != spec.ControlSecret {
+				writeControlResponse(c, errors.New("控制请求认证失败"))
+				return
+			}
+			switch req.Cmd {
+			case "ping":
+				writeControlResponse(c, nil)
+			case "reload":
+				path := req.ConfigPath
+				if path == "" {
+					path = spec.ConfigPath
+				}
+				cfg, err := os.ReadFile(path)
+				if err != nil {
+					writeControlResponse(c, fmt.Errorf("读取内核配置失败：%w", err))
+					return
+				}
+				if err := rt.Reload(cfg); err != nil {
+					log.Printf("热加载内核配置失败：%v", err)
+					writeControlResponse(c, err)
+					return
+				}
+				chownTree(spec.HomeDir, spec.ParentUID, spec.ParentGID)
+				log.Printf("内核配置已热加载")
+				writeControlResponse(c, nil)
+			case "stop":
+				err := rt.Stop()
+				if err != nil {
+					log.Printf("停止内核失败：%v", err)
+				}
+				writeControlResponse(c, err)
+				select {
+				case stopCh <- struct{}{}:
+				default:
+				}
+			default:
+				writeControlResponse(c, fmt.Errorf("未知命令：%s", req.Cmd))
+			}
+		}(conn)
+	}
+}
+
+func writeControlResponse(conn net.Conn, err error) {
+	resp := controlResponse{OK: err == nil}
+	if err != nil {
+		resp.Error = err.Error()
+	}
+	_ = json.NewEncoder(conn).Encode(resp)
+}
+
+func watchParent(pid int, gone chan<- struct{}) {
+	if pid <= 1 {
+		return
+	}
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for range ticker.C {
+		if !processAlive(pid) {
+			close(gone)
+			return
+		}
+	}
+}
+
+// TailLog returns the trailing portion of a helper log for error messages.
+func TailLog(path string, max int) string {
+	if path == "" || max <= 0 {
+		return ""
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	start := st.Size() - int64(max)
+	if start < 0 {
+		start = 0
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return ""
+	}
+	b, _ := io.ReadAll(f)
+	return strings.TrimSpace(string(b))
+}

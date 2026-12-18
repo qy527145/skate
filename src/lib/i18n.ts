@@ -43,6 +43,10 @@ const EN: Record<string, string> = {
   "处理中…": "Working…",
   "本地端口启动后分配": "Port assigned when started",
   "设为系统代理": "Set as system proxy",
+  "TUN 模式": "TUN mode",
+  "接管系统全部流量。启用或关闭时会重启内核，macOS 会请求管理员权限。":
+    "Captures all system traffic. Toggling restarts the core; macOS asks for administrator permission.",
+  "TUN 模式已切换并生效": "TUN mode switched and applied",
   "当前平台暂不支持自动设置系统代理，可在系统设置中手动填写上面的本地端口。":
     "This platform does not support automatic system proxy setup. Enter the local port above in system settings.",
   "在「策略」页编辑代理组与路由规则，切换后立即生效。":

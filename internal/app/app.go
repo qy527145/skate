@@ -17,7 +17,7 @@ import (
 )
 
 // Version is the application version shown in the UI.
-const Version = "0.6.0"
+const Version = "0.7.0"
 
 // Core is shared state of the bound services.
 type Core struct {
@@ -239,6 +239,13 @@ func (s *SettingsService) Set(key, value string) error {
 	}
 	if key == settingKernel {
 		value = normalizeKernelSetting(value)
+	}
+	if key == settingTunMode {
+		if value == "1" {
+			value = "1"
+		} else {
+			value = "0"
+		}
 	}
 	st, err := s.core.db()
 	if err != nil {

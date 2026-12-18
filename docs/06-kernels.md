@@ -60,6 +60,15 @@ sing-box 的 Clash API 服务需要 Go 构建标记 `with_clash_api`：
 | SOCKS over TLS | 支持 | 编译期报错 | sing-box SOCKS 出站没有 TLS 容器 |
 | TLS：SNI / insecure / ALPN / uTLS / REALITY | 支持 | 支持 | |
 | 探针入站 + 隐藏 selector | 支持 | 支持 | 测速时切换到目标节点后经探针端口下载 |
+| TUN 模式 | 支持 | 支持 | 需管理员权限；非 root 时由 `internal/kernelhost` 启动辅助进程；探针会话不启用 TUN |
+
+## TUN 模式与辅助进程
+
+- 设置中的 `tunMode` 控制是否在编译时加入 TUN 入站。mihomo 使用 `tun.enable`、`auto-route`、`auto-detect-interface` 与 `dns-hijack`；sing-box 使用 `tun` 入站（`auto_route`/`strict_route`/`auto_detect_interface`）。
+- macOS 非 root 进程无法创建 utun。启用 TUN 且当前进程不是 root 时，应用通过 `osascript ... with administrator privileges` 启动同可执行文件的隐藏辅助模式（`--skate-kernel-helper <spec>`）；Linux 使用 `pkexec`；其他平台会返回明确的不支持提示。
+- 辅助进程以 root 运行内核并通过 Clash API 提供控制面；应用用带随机密钥的本地 TCP 控制通道发送 `reload`/`stop`，并有两秒一次父进程存活检查。辅助进程创建的内核文件会归还原属主。运行中开启/关闭 TUN 或切换内核会重启运行时，失败时恢复原内核与原策略。
+- 代理停止时做节点测速使用仅探针配置（`CompileProbeOnly` 不带 TUN），不会触发提权。
+- TUN 模式在 macOS 上首次切换会弹出系统管理员授权窗口；取消授权会返回可读错误并保留原状态。
 
 ## DNS 差异
 
@@ -72,14 +81,16 @@ sing-box 的 Clash API 服务需要 Go 构建标记 `with_clash_api`：
 ## 验证与测试
 
 - `internal/compiler/singbox_test.go`：内置规则策略编译、组与命名、逻辑/端口条件、负载均衡拒绝、协议字段、探针专用配置、DNS 预设；所有配置通过 sing-box 原生 `ParseOptions` 校验。
+- `internal/app/runtime_helper_test.go`：辅助进程生命周期（mihomo / sing-box）、启动失败错误回传、TUN 权限错误、TUN 后端选择。
 - `internal/app/runtime_singbox_test.go`：
   - 启动 sing-box 内核后经混合端口实测代理转发、节点切换、策略热加载；
   - 运行中在 mihomo / sing-box 之间切换内核；
   - 规则引擎与 sing-box 实际路由结果的一致性用例（域名、后缀、关键词、正则、CIDR、geosite、geoip、端口/端口段、逻辑组合）；
   - 运行中与代理停止后的探测（延迟/测速）及真实 `.srs` 加载。
-- 手动验收项见 [05-release-checklist.md](05-release-checklist.md) 的 M6 部分。
+- 手动验收项见 [05-release-checklist.md](05-release-checklist.md) 的 M6 与 M7 部分。
 
 ## 数据目录
 
 - `mihomo/`：mihomo home 与内置 `GeoSite.dat` / `geoip.metadb`。
 - `singbox/`：sing-box 运行日志 `kernel.log`、调试配置 `runtime.json`、生成的地理数据 `geo/` 与 `.srs` 缓存 `rulesets/`。
+- `helper/`：TUN 辅助进程的配置文件、spec 与 helper 日志。

@@ -57,6 +57,7 @@ export function useRuntime() {
   const stop = useCallback(() => run(() => RuntimeService.stop()), [run]);
   const setStrategy = useCallback((strategy: string) => run(() => RuntimeService.setStrategy(strategy)), [run]);
   const setSystemProxy = useCallback((enabled: boolean) => run(() => RuntimeService.setSystemProxy(enabled)), [run]);
+  const setTun = useCallback((enabled: boolean) => run(() => RuntimeService.setTun(enabled)), [run]);
   const selectNode = useCallback(
     (groupID: string, nodeID: string) =>
       run(async () => {
@@ -105,6 +106,7 @@ export function useRuntime() {
     stop,
     setStrategy,
     setSystemProxy,
+    setTun,
     selectNode,
     setError,
   };

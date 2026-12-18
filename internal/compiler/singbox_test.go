@@ -374,3 +374,43 @@ func TestCompileSingBoxDNS(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileSingBoxTunInbound(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
+	opts := singBoxOpts(t)
+	opts.TUN = true
+	res, err := CompileStrategy(st, testNodes(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.TUN {
+		t.Fatalf("result TUN = false")
+	}
+	root := parseSingBoxJSON(t, res.Config)
+	inbounds, _ := root["inbounds"].([]any)
+	var tun map[string]any
+	for _, raw := range inbounds {
+		in := raw.(map[string]any)
+		if in["type"] == "tun" {
+			tun = in
+		}
+	}
+	if tun == nil || tun["tag"] != singbox.TunInboundTag || tun["auto_route"] != true {
+		t.Fatalf("tun inbound = %#v", tun)
+	}
+	route := root["route"].(map[string]any)
+	if route["auto_detect_interface"] != true {
+		t.Fatalf("auto_detect_interface missing: %#v", route)
+	}
+	// Probe-only configs must never include TUN.
+	probeOpts := singBoxOpts(t)
+	probeOpts.TUN = true
+	probeOpts.ProbePort = 17891
+	p, err := CompileProbeOnly(testNodes(), probeOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(p.Config), `"type": "tun"`) {
+		t.Fatalf("probe-only config contains TUN: %s", p.Config)
+	}
+}

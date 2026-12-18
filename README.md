@@ -4,7 +4,7 @@
 
 ## 功能
 
-- **总览**：开启/停止代理、系统代理开关、策略切换、实时上下行速率与流量曲线、活动连接列表（可关闭单条或全部），并显示每条连接命中的规则与完整链路。
+- **总览**：开启/停止代理、系统代理与 TUN 模式开关、策略切换、实时上下行速率与流量曲线、活动连接列表（可关闭单条或全部），并显示每条连接命中的规则与完整链路。
 - **节点与订阅**：
   - 订阅链接导入（先解析预览，再确认保存）、单节点分享链接导入；
   - TCP 测活、真实延迟测试、测速，支持选中范围与测试进度；
@@ -22,12 +22,12 @@
   - 开机自启；
   - 中文 / English 界面即时切换（规则测试摘要与出口说明已做英文映射，部分后端/内核诊断文本仍为中文）；
   - 键盘焦点样式、模态框焦点循环与 Esc 关闭、`prefers-reduced-motion` 减少动效。
-- **设置**：混合端口、系统代理、日志级别、界面语言、代理内核（mihomo / sing-box）、DNS 预设（系统 / 防污染 / 自定义）、订阅默认 User-Agent 与定时刷新、配置备份导出/导入、内核日志与导出、版本与数据目录信息。
+- **设置**：混合端口、系统代理、TUN 模式、日志级别、界面语言、代理内核（mihomo / sing-box）、DNS 预设（系统 / 防污染 / 自定义）、订阅默认 User-Agent 与定时刷新、配置备份导出/导入、内核日志与导出、版本与数据目录信息。
 - **内核日志**：实时日志流（按级别过滤）、当前会话日志与落盘日志、导出/复制；日志输出前自动脱敏（隐藏订阅令牌、URL 凭据、Bearer 令牌与密码类字段）。
 
 ## 平台范围
 
-- **macOS**：支持系统代理设置与异常退出残留恢复、托盘、开机自启。
+- **macOS**：支持系统代理设置与异常退出残留恢复、TUN 模式（按需请求管理员授权）、托盘、开机自启。
 - 其他平台目前不作为发布目标；系统代理在非 macOS 平台上为不支持状态，可通过本地混合端口使用。
 
 ## 快速上手
@@ -66,6 +66,13 @@
 - 运行中切换会保留混合端口与当前策略并重启内核；若新内核启动失败会自动恢复原内核。代理停止时修改则在下次启动生效。
 - sing-box 不支持负载均衡代理组（启动/热加载时返回可读错误），故障转移组按自动测优运行并在日志提示；`geosite`/`geoip` 规则会由内置地理数据生成 `.srs` 缓存，无需联网下载。完整能力矩阵与差异见 [docs/06-kernels.md](docs/06-kernels.md)。
 
+### TUN 模式
+
+- 在 **总览** 或 **设置 → 基础** 中开启「TUN 模式」，会用 TUN 入站接管系统流量，可与本地混合端口同时存在；代理停止时做节点测试不会启用 TUN。
+- macOS 下创建 utun 需要管理员权限，首次开启或关闭时会弹出系统授权窗口；辅助进程以 root 运行内核，授权失败或取消会保持原运行状态。
+- 运行中切换 TUN 模式或代理内核对运行中的内核做重启切换；停止代理或退出应用会清理 TUN 路由。Linux 使用 `pkexec` 提权，其他平台暂未支持自动提权。
+- TUN 模式下 DNS 预设仍然生效：mihomo 会通过 `dns-hijack` 处理 DNS，sing-box 使用其 TUN 默认 DNS 劫持行为。
+
 ### 备份与恢复
 
 - **导出配置**：导出设置、策略与选择状态，不包含节点凭据与订阅地址。
@@ -85,7 +92,7 @@
 
 ## 数据与隐私
 
-- 数据目录位置显示在 **设置 → 关于 → 数据目录**。常见内容包括：`skate.db`（策略/节点/订阅/设置）、`logs/skate.log`（脱敏日志，超过约 2MB 轮转为 `.1`）、`system-proxy.json`（系统代理恢复备份）。
+- 数据目录位置显示在 **设置 → 关于 → 数据目录**。常见内容包括：`skate.db`（策略/节点/订阅/设置）、`logs/skate.log`（脱敏日志，超过约 2MB 轮转为 `.1`）、`system-proxy.json`（系统代理恢复备份）、`helper/`（TUN 辅助进程配置与日志）。
 - 所有数据保存在本机，应用不会上传节点或订阅信息；只有执行订阅拉取、测速或规则测试 DNS 解析时才会按你的配置发起网络请求。
 
 ## 构建与运行
@@ -110,7 +117,7 @@ bun run typecheck
 bun run build:web
 ```
 
-说明：sing-box 的 Clash API 控制面需要 Go 构建标记 `with_clash_api`。`bun run dev` / `bun run build` 等命令通过 `scripts/mygo.mjs` 自动加上该标记；直接运行 Go 测试时不带该标记会跳过 sing-box 相关用例。
+说明：sing-box 的 Clash API 控制面需要 Go 构建标记 `with_clash_api`。`bun run dev` / `bun run build` 等命令通过 `scripts/mygo.mjs` 自动加上该标记；直接运行 Go 测试时不带该标记会跳过 sing-box 相关用例。若从旧进程或旧安装包启动，可能仍看到旧版本提示；请完全退出后重新打开新打包的应用。
 
 版本号位于 `internal/app/app.go` 与 `mygo.config.ts`，两处需保持一致；应用标识符见 `mygo.config.ts`。
 
@@ -123,6 +130,7 @@ bun run build:web
 - `internal/ruleengine`：规则求值、规则链、出口解析。
 - `internal/core/clashapi`：mihomo 与 sing-box 共用的 Clash API 客户端。
 - `internal/core/mihomo` / `internal/core/singbox`：mihomo 与 sing-box 内嵌适配（生命周期、控制器 API、连接与日志、sing-box `.srs` 规则集生成）。
+- `internal/kernelhost`：TUN 模式下的提权辅助进程（macOS osascript / Linux pkexec）、控制协议与清理逻辑。
 - `scripts/mygo.mjs`：为 mygo 命令注入 sing-box 所需的 `with_clash_api` 构建标记。
 - `internal/probe` / `internal/sysproxy` / `internal/store`：测活测速、系统代理、SQLite 存储。
 - `src/`：React + TypeScript 前端（页面、组件、i18n、绑定封装）。

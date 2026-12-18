@@ -213,6 +213,7 @@ type Capabilities struct {
   - 专用监听器（如混合端口，仅回环），`proxy: __skate_probe__`（mihomo `listeners[].proxy`）；
   - 正常流量不经过它；测速时通过 API 选中目标节点，再经该端口发起下载；结束后恢复。
 - **单例限制**：mihomo 全局单例，同一进程只有一个运行实例；探针复用它。代理未启动时做测活/测速，则启动一个“探针运行态”（无系统代理、无用户端口对外、仅回环 + 隐藏组），测试完释放。
+- **TUN 与提权**：TUN 入站由编译器按 `tunMode` 注入。macOS 非 root 进程无法创建 utun，因此 TUN 启用时通过 `internal/kernelhost` 启动 root 辅助进程运行内核，应用仍经 Clash API 控制；运行中切换后端失败会恢复旧运行时（见 [06-kernels.md](06-kernels.md)）。
 - **多内核**：sing-box 适配器遵循同一接口。sing-box 只有 `select` / `url-test` 两种组模式：`fallback` 降级为 `urltest`（启动日志给出提示），`load-balance` 在编译期给出可读错误；`geosite`/`geoip` 条件编译为 `rule_set`，由内置地理数据离线生成 `.srs`（见 [06-kernels.md](06-kernels.md)）。sing-box 的探针用一个独立入站 + `route.rules`（`inbound: [probe] → 隐藏 selector`）实现同样效果。
 
 ### 4.3 编译流程（compiler）

@@ -291,6 +291,7 @@ export interface RuntimeStatus {
   systemProxyRecovered?: boolean;
   kernel?: string;
   kernelVersion?: string;
+  tun: boolean;
   startedAt?: number;
   lastError?: string;
   groups?: GroupView[];
@@ -536,6 +537,8 @@ export const RuntimeService = {
   setStrategy: bind<[string], RuntimeStatus>("RuntimeService.SetStrategy", (strategy: string) => [strategy]),
   /** SetSystemProxy turns the system proxy on or off while running. */
   setSystemProxy: bind<[boolean], RuntimeStatus>("RuntimeService.SetSystemProxy", (enabled: boolean) => [enabled]),
+  /** SetTun turns TUN mode on or off, applying it immediately when running. */
+  setTun: bind<[boolean], RuntimeStatus>("RuntimeService.SetTun", (enabled: boolean) => [enabled]),
   /**
    * Start compiles the given strategy (default: the active strategy) with the
    * enabled nodes and starts the proxy. It optionally points the system proxy
