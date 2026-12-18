@@ -19,16 +19,12 @@ skate 当前内嵌两个代理内核，均以纯 Go 静态链接进应用进程�
 
 ## 构建标记
 
-sing-box 的 Clash API 服务需要 Go 构建标记 `with_clash_api`：
+sing-box 的可选能力通过 Go 构建标记开启，标记列表维护在 `scripts/singbox-tags.mjs`：
 
-- `bun run dev` / `bun run build` / `bun run dev:ios` / `bun run dev:android` / `bun run vet:mygo` 通过 `scripts/mygo.mjs` 自动为 Go 工具链追加 `GOFLAGS=-tags=with_clash_api`。
-- 直接跑 Go 测试时请使用：
-
-  ```bash
-  GOFLAGS="-tags=with_clash_api" CGO_ENABLED=0 go test ./...
-  ```
-
-  未带该标记运行测试时，sing-box 相关测试会跳过；应用内选择 sing-box 启动会返回明确错误。
+- 默认启用：`with_gvisor`、`with_quic`、`with_dhcp`、`with_wireguard`、`with_utls`、`with_acme`、`with_clash_api`、`with_tailscale`、`with_ccm`、`with_ocm`、`with_cloudflared`、`with_usbip`、`with_openvpn`、`with_openconnect`、`with_grpc`、`with_v2ray_api`；另有 `no_tailscale` 只作用于 mihomo，用来避免 mihomo 与 sing-box 各自的 Tailscale 实现重复注册 `process_start_unix_time` expvar 导致启动 panic。
+- `with_naive_outbound` 需要 CGO（macOS 链接 cronet 静态库），因此 macOS 上 `bun run build` / `bun run dev` 默认设置 `CGO_ENABLED=1` 一并启用，需要本机安装 Xcode Command Line Tools。显式设置 `CGO_ENABLED=0` 时自动省略该标记，使用纯 Go 构建；此时 `with_ccm` 与 `with_usbip` 在 macOS 上也会退化为带错误提示的占位实现。
+- `with_ech`、`with_reality_server` 在 sing-box 1.14 中已废弃（合并进 `with_utls`），不作为标记列表的一部分。
+- `bun run dev` / `bun run build` / `bun run vet:mygo` / `bun run generate` 通过 `scripts/mygo.mjs` 自动注入上述标记；`bun run test:go` / `bun run vet:go` 通过 `scripts/go.mjs` 使用同一套标记与 CGO 设置。直接运行 `go test ./...` 时（未带标记）会跳过 sing-box 相关用例，应用内选择 sing-box 启动会返回明确错误。
 
 ## 能力矩阵
 

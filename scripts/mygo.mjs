@@ -1,22 +1,28 @@
 #!/usr/bin/env bun
-// Runs the mygo CLI with the build tag sing-box needs for its Clash API.
-// GOFLAGS is inherited by the Go toolchain that mygo invokes.
+// Runs the mygo CLI with the build tags and CGO setting needed by the embedded
+// sing-box core.
 import { spawn } from "node:child_process";
 import { binaryPath } from "mygo-cli";
+import {
+  SINGBOX_BASE_TAGS,
+  SINGBOX_CGO_TAGS,
+  mergeTags,
+  targetsDarwin,
+} from "./singbox-tags.mjs";
 
-let flags = process.env.GOFLAGS ?? "";
-if (!/\bwith_clash_api\b/.test(flags)) {
-  const match = flags.match(/-tags=([^\s]+)/);
-  if (match) {
-    flags = flags.replace(match[0], `-tags=${match[1]},with_clash_api`);
-  } else {
-    flags = `${flags} -tags=with_clash_api`.trim();
-  }
+const args = process.argv.slice(2);
+const darwin = targetsDarwin(args);
+let cgo = process.env.CGO_ENABLED;
+if (cgo === undefined || cgo === "") {
+  // Naive outbound needs CGO on macOS; other targets stay pure Go by default.
+  cgo = darwin ? "1" : "0";
 }
+const tags = [...SINGBOX_BASE_TAGS, ...(darwin && cgo !== "0" ? SINGBOX_CGO_TAGS : [])];
+const flags = mergeTags(process.env.GOFLAGS ?? "", tags);
 
-const child = spawn(binaryPath(), process.argv.slice(2), {
+const child = spawn(binaryPath(), args, {
   stdio: "inherit",
-  env: { ...process.env, GOFLAGS: flags },
+  env: { ...process.env, GOFLAGS: flags, CGO_ENABLED: cgo },
 });
 child.on("error", (err) => {
   console.error(err);

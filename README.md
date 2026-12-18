@@ -97,7 +97,7 @@
 
 ## 构建与运行
 
-环境要求：Go 1.27+、[bun](https://bun.sh/)、mygo CLI（作为开发依赖随 `bun install` 安装）。
+环境要求：Go 1.27+、[bun](https://bun.sh/)、mygo CLI（作为开发依赖随 `bun install` 安装）。macOS 全功能打包（含 Naive outbound）还需要 Xcode Command Line Tools。
 
 ```bash
 bun install
@@ -110,14 +110,14 @@ bun x mygo generate  # Go 绑定方法变更后重新生成 src/mygo.ts
 质量检查：
 
 ```bash
-GOFLAGS="-tags=with_clash_api" CGO_ENABLED=0 go test ./...
-go vet ./...
+bun run test:go      # Go 测试（带完整 sing-box 构建标记）
+bun run vet:go       # Go vet
 bun run vet:mygo
 bun run typecheck
 bun run build:web
 ```
 
-说明：sing-box 的 Clash API 控制面需要 Go 构建标记 `with_clash_api`。`bun run dev` / `bun run build` 等命令通过 `scripts/mygo.mjs` 自动加上该标记；直接运行 Go 测试时不带该标记会跳过 sing-box 相关用例。若从旧进程或旧安装包启动，可能仍看到旧版本提示；请完全退出后重新打开新打包的应用。
+说明：sing-box 的可选能力统一由 `scripts/singbox-tags.mjs` 开启（QUIC、HTTP/3、gRPC、uTLS/REALITY、gVisor、WireGuard、DHCP DNS、ACME、Tailscale、Cloudflared、OpenVPN、OpenConnect、V2Ray API、Clash API 等）。`bun run dev` / `bun run build` / `bun run vet:mygo` 通过 `scripts/mygo.mjs` 自动注入；`bun run test:go` / `bun run vet:go` 通过 `scripts/go.mjs` 注入同一套标记。macOS 上默认以 `CGO_ENABLED=1` 构建并额外启用 `with_naive_outbound`（需要 Xcode Command Line Tools）；设置 `CGO_ENABLED=0` 可退回纯 Go 构建（自动省略 Naive）。`with_tailscale` 与 `no_tailscale` 搭配使用：sing-box 启用 Tailscale，同时避免 mihomo 的 Tailscale 依赖与 sing-box 在进程内重复注册 expvar。若从旧进程或旧安装包启动，可能仍看到旧版本提示；请完全退出后重新打开新打包的应用。
 
 版本号位于 `internal/app/app.go` 与 `mygo.config.ts`，两处需保持一致；应用标识符见 `mygo.config.ts`。
 
@@ -131,7 +131,7 @@ bun run build:web
 - `internal/core/clashapi`：mihomo 与 sing-box 共用的 Clash API 客户端。
 - `internal/core/mihomo` / `internal/core/singbox`：mihomo 与 sing-box 内嵌适配（生命周期、控制器 API、连接与日志、sing-box `.srs` 规则集生成）。
 - `internal/kernelhost`：TUN 模式下的提权辅助进程（macOS osascript / Linux pkexec）、控制协议与清理逻辑。
-- `scripts/mygo.mjs`：为 mygo 命令注入 sing-box 所需的 `with_clash_api` 构建标记。
+- `scripts/mygo.mjs` / `scripts/go.mjs` / `scripts/singbox-tags.mjs`：为 mygo 与 Go 命令注入 sing-box 构建标记及 CGO 默认值。
 - `internal/probe` / `internal/sysproxy` / `internal/store`：测活测速、系统代理、SQLite 存储。
 - `src/`：React + TypeScript 前端（页面、组件、i18n、绑定封装）。
 - `docs/`：需求、架构、路线图、发布验收清单与双内核能力矩阵。

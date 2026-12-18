@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	box "github.com/sagernet/sing-box"
+	"github.com/sagernet/sing-box/include"
+
 	"skate/internal/core/clashapi"
 )
 
@@ -177,4 +180,19 @@ func TestReloadKeepsOldConfigOnParseError(t *testing.T) {
 		t.Fatalf("controller unreachable after reload: %v", err)
 	}
 	_ = clashapi.DefaultTestURL
+}
+
+func TestOptionalQUICOutboundAvailable(t *testing.T) {
+	skipWithoutClashAPI(t)
+	cfg := []byte(`{"outbounds":[{"type":"hysteria2","tag":"hy2","server":"example.com","server_port":443,"password":"secret","tls":{"enabled":true,"server_name":"example.com"}}]}`)
+	opts, err := ParseOptions(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := include.Context(context.Background())
+	inst, err := box.New(box.Options{Context: ctx, Options: opts})
+	if err != nil {
+		t.Fatalf("optional outbound unavailable (missing build tag?): %v", err)
+	}
+	_ = inst.Close()
 }

@@ -7,11 +7,13 @@
     "dev:ios": "bun scripts/mygo.mjs dev -platform ios",
     "dev:android": "bun scripts/mygo.mjs dev -platform android",
     "build": "bun scripts/mygo.mjs build",
-    "generate": "mygo generate",
+    "generate": "bun scripts/mygo.mjs generate",
     "dev:web": "vite",
     "build:web": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "vet:mygo": "bun scripts/mygo.mjs vet ."
+    "vet:mygo": "bun scripts/mygo.mjs vet .",
+    "test:go": "bun scripts/go.mjs test ./... -count=1",
+    "vet:go": "bun scripts/go.mjs vet ./..."
   },
   "dependencies": {
     "mygo-runtime": "^1.0.0-beta.10",
