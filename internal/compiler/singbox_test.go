@@ -425,6 +425,24 @@ func TestCompileSingBoxTunInbound(t *testing.T) {
 	if route["auto_detect_interface"] != true {
 		t.Fatalf("auto_detect_interface missing: %#v", route)
 	}
+	rules, _ := route["rules"].([]any)
+	if len(rules) < 4 {
+		t.Fatalf("route rules = %#v", route["rules"])
+	}
+	sniffRule, _ := rules[1].(map[string]any)
+	if sniffRule["action"] != "sniff" {
+		t.Fatalf("second rule = %#v", sniffRule)
+	}
+	if in, _ := sniffRule["inbound"].([]any); len(in) != 1 || in[0] != singbox.TunInboundTag {
+		t.Fatalf("sniff rule inbound = %#v", sniffRule["inbound"])
+	}
+	hijackRule, _ := rules[2].(map[string]any)
+	if hijackRule["action"] != "hijack-dns" || hijackRule["protocol"] != "dns" {
+		t.Fatalf("third rule = %#v", hijackRule)
+	}
+	if in, _ := hijackRule["inbound"].([]any); len(in) != 1 || in[0] != singbox.TunInboundTag {
+		t.Fatalf("hijack-dns rule inbound = %#v", hijackRule["inbound"])
+	}
 	// Probe-only configs must never include TUN.
 	probeOpts := singBoxOpts(t)
 	probeOpts.TUN = true

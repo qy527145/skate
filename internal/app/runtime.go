@@ -217,19 +217,93 @@ func (c *Core) allowLanSetting() bool {
 	return c.getSetting(settingAllowLan, "0") == "1"
 }
 
+// lanCandidate is one IPv4 address together with the interface it belongs to.
+type lanCandidate struct {
+	Name  string
+	Flags net.Flags
+	IP    net.IP
+}
+
+func isTunnelInterfaceName(name string) bool {
+	n := strings.ToLower(name)
+	for _, prefix := range []string{"utun", "tun", "tap", "wg", "ipsec", "ppp", "docker", "veth", "virbr", "br-", "bridge"} {
+		if strings.HasPrefix(n, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func isBenchmarkIPv4(ip net.IP) bool {
+	// 198.18.0.0/15 is reserved for benchmarking and used by TUN/fake-ip.
+	_, cidr, _ := net.ParseCIDR("198.18.0.0/15")
+	return cidr.Contains(ip)
+}
+
+// lanIPv4From selects the primary LAN IPv4 address from candidates. Tunnel,
+// loopback, link-local and benchmark (198.18.0.0/15) addresses are ignored so
+// an active TUN interface cannot shadow the real LAN address.
+func lanIPv4From(candidates []lanCandidate) string {
+	best := ""
+	bestScore := -1
+	for _, c := range candidates {
+		ip4 := c.IP.To4()
+		if ip4 == nil {
+			continue
+		}
+		if c.Flags&net.FlagUp == 0 || c.Flags&net.FlagLoopback != 0 || c.Flags&net.FlagPointToPoint != 0 {
+			continue
+		}
+		if isTunnelInterfaceName(c.Name) {
+			continue
+		}
+		if ip4.IsLoopback() || ip4.IsLinkLocalUnicast() || ip4.IsLinkLocalMulticast() || ip4.IsUnspecified() || ip4.IsMulticast() || isBenchmarkIPv4(ip4) {
+			continue
+		}
+		score := 0
+		if ip4.IsPrivate() {
+			score += 2
+		}
+		name := strings.ToLower(c.Name)
+		if strings.HasPrefix(name, "en") || strings.HasPrefix(name, "eth") || strings.HasPrefix(name, "wl") {
+			score += 4
+		}
+		if score > bestScore {
+			bestScore = score
+			best = ip4.String()
+		}
+	}
+	return best
+}
+
 // lanIPv4 returns this machine's primary LAN IPv4 address, or "" when it
-// cannot be determined. The UDP dial does not send any packets; it only asks
-// the OS which source address would be used.
+// cannot be determined. It enumerates interfaces instead of probing a route
+// so that TUN mode does not return the TUN interface address.
 func lanIPv4() string {
-	conn, err := net.DialTimeout("udp4", "8.8.8.8:80", 150*time.Millisecond)
+	ifaces, err := net.Interfaces()
 	if err != nil {
 		return ""
 	}
-	defer conn.Close()
-	if addr, ok := conn.LocalAddr().(*net.UDPAddr); ok && addr.IP != nil && !addr.IP.IsLoopback() {
-		return addr.IP.String()
+	var candidates []lanCandidate
+	for _, iface := range ifaces {
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip != nil {
+				candidates = append(candidates, lanCandidate{Name: iface.Name, Flags: iface.Flags, IP: ip})
+			}
+		}
 	}
-	return ""
+	return lanIPv4From(candidates)
 }
 
 func (r *runtimeManager) desiredBackend() string {

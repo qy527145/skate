@@ -71,8 +71,10 @@ func normalizeServers(list []string) ([]string, error) {
 }
 
 // dnsYAML builds the mihomo dns block for cfg. A nil cfg returns nil so the
-// kernel keeps its own defaults.
-func dnsYAML(cfg *DNSConfig) (map[string]any, error) {
+// kernel keeps its own defaults. When tun is true, non-fake-ip presets switch
+// to redir-host so DNS answers are recorded as IP-to-domain mappings; TUN
+// connections only carry an IP and rely on that mapping to match domain rules.
+func dnsYAML(cfg *DNSConfig, tun bool) (map[string]any, error) {
 	if cfg == nil {
 		return nil, nil
 	}
@@ -80,12 +82,16 @@ func dnsYAML(cfg *DNSConfig) (map[string]any, error) {
 	if preset == "" {
 		preset = "system"
 	}
+	enhancedMode := "normal"
+	if tun {
+		enhancedMode = "redir-host"
+	}
 	switch preset {
 	case "system":
 		return map[string]any{
 			"enable":        true,
 			"ipv6":          false,
-			"enhanced-mode": "normal",
+			"enhanced-mode": enhancedMode,
 			"nameserver":    []string{"system"},
 		}, nil
 	case "anti-poison":
@@ -116,7 +122,7 @@ func dnsYAML(cfg *DNSConfig) (map[string]any, error) {
 		block := map[string]any{
 			"enable":        true,
 			"ipv6":          false,
-			"enhanced-mode": "normal",
+			"enhanced-mode": enhancedMode,
 			"nameserver":    servers,
 		}
 		if len(fallback) > 0 {

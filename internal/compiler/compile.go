@@ -122,6 +122,7 @@ type yamlConfig struct {
 	Rules              []string         `yaml:"rules"`
 	Listeners          []map[string]any `yaml:"listeners"`
 	Tun                map[string]any   `yaml:"tun,omitempty"`
+	Sniffer            map[string]any   `yaml:"sniffer,omitempty"`
 }
 
 // CompileStrategy validates the strategy, resolves groups against the
@@ -302,11 +303,12 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 	if opts.TUN && dnsCfg == nil {
 		dnsCfg = &DNSConfig{Preset: "system"}
 	}
-	dnsBlock, err := dnsYAML(dnsCfg)
+	dnsBlock, err := dnsYAML(dnsCfg, opts.TUN)
 	if err != nil {
 		return nil, err
 	}
 	var tunBlock map[string]any
+	var snifferBlock map[string]any
 	if opts.TUN {
 		tunBlock = map[string]any{
 			"enable":                true,
@@ -314,6 +316,27 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 			"auto-route":            true,
 			"auto-detect-interface": true,
 			"dns-hijack":            []string{"any:53", "tcp://any:53"},
+		}
+		// TUN 流量进入内核时只有目标 IP，需要靠 DNS 映射与嗅探还原
+		// 域名，才能命中域名类规则并把域名交给远端代理解析。
+		snifferBlock = map[string]any{
+			"enable":            true,
+			"force-dns-mapping": true,
+			"parse-pure-ip":     true,
+			"sniff": map[string]any{
+				"HTTP": map[string]any{
+					"ports":                []string{"80", "8080-8880"},
+					"override-destination": true,
+				},
+				"TLS": map[string]any{
+					"ports":                []string{"443", "8443"},
+					"override-destination": true,
+				},
+				"QUIC": map[string]any{
+					"ports":                []string{"443", "8443"},
+					"override-destination": true,
+				},
+			},
 		}
 	}
 	res.TUN = opts.TUN
@@ -337,6 +360,7 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 		Rules:              rules,
 		Listeners:          []map[string]any{probeListener(opts.ProbePort)},
 		Tun:                tunBlock,
+		Sniffer:            snifferBlock,
 	}
 	out, err := yaml.Marshal(&cfg)
 	if err != nil {

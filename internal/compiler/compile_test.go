@@ -54,6 +54,8 @@ type parsedConfig struct {
 	Rules       []string         `yaml:"rules"`
 	Listeners   []map[string]any `yaml:"listeners"`
 	Tun         map[string]any   `yaml:"tun"`
+	DNS         map[string]any   `yaml:"dns"`
+	Sniffer     map[string]any   `yaml:"sniffer"`
 }
 
 func parseYAML(t *testing.T, cfg []byte) parsedConfig {
@@ -699,6 +701,22 @@ func TestCompileTunInbound(t *testing.T) {
 	if len(hijack) != 2 {
 		t.Fatalf("dns-hijack = %#v", pc.Tun["dns-hijack"])
 	}
+	if pc.DNS["enhanced-mode"] != "redir-host" {
+		t.Fatalf("tun dns enhanced-mode = %#v", pc.DNS["enhanced-mode"])
+	}
+	if pc.Sniffer["enable"] != true || pc.Sniffer["force-dns-mapping"] != true || pc.Sniffer["parse-pure-ip"] != true {
+		t.Fatalf("sniffer block = %#v", pc.Sniffer)
+	}
+	sniff, _ := pc.Sniffer["sniff"].(map[string]any)
+	for _, proto := range []string{"HTTP", "TLS", "QUIC"} {
+		entry, ok := sniff[proto].(map[string]any)
+		if !ok || entry["override-destination"] != true {
+			t.Fatalf("sniffer %s = %#v", proto, sniff[proto])
+		}
+		if ports, _ := entry["ports"].([]any); len(ports) == 0 {
+			t.Fatalf("sniffer %s ports = %#v", proto, entry["ports"])
+		}
+	}
 	// The default DNS block is filled when TUN is requested without one.
 	plain := baseOpts()
 	plain.TUN = true
@@ -709,5 +727,14 @@ func TestCompileTunInbound(t *testing.T) {
 	}
 	if _, err := mihomoconfig.Parse(plainRes.Config); err != nil {
 		t.Fatalf("mihomo rejected TUN config: %v", err)
+	}
+	// Non-TUN configs must not change DNS or sniffing behavior.
+	noTun, err := CompileStrategy(st, testNodes(), baseOpts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	noTunCfg := parseYAML(t, noTun.Config)
+	if noTunCfg.Sniffer != nil || noTunCfg.DNS != nil {
+		t.Fatalf("non-TUN config gained dns/sniffer: %#v %#v", noTunCfg.DNS, noTunCfg.Sniffer)
 	}
 }

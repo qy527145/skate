@@ -8,24 +8,49 @@ import (
 )
 
 func TestDNSPresets(t *testing.T) {
-	if b, err := dnsYAML(nil); err != nil || b != nil {
+	if b, err := dnsYAML(nil, false); err != nil || b != nil {
 		t.Fatalf("nil dns = %v, %v", b, err)
 	}
-	sys, err := dnsYAML(&DNSConfig{Preset: "system"})
+	sys, err := dnsYAML(&DNSConfig{Preset: "system"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ns, _ := sys["nameserver"].([]string); len(ns) != 1 || ns[0] != "system" {
 		t.Fatalf("system dns = %+v", sys)
 	}
-	anti, err := dnsYAML(&DNSConfig{Preset: "anti-poison"})
+	if sys["enhanced-mode"] != "normal" {
+		t.Fatalf("system dns outside TUN = %+v", sys)
+	}
+	// Under TUN non-fake-ip presets must record IP-to-domain mappings.
+	sysTun, err := dnsYAML(&DNSConfig{Preset: "system"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sysTun["enhanced-mode"] != "redir-host" {
+		t.Fatalf("system dns under TUN = %+v", sysTun)
+	}
+	customTun, err := dnsYAML(&DNSConfig{Preset: "custom", Nameservers: []string{"9.9.9.9"}}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if customTun["enhanced-mode"] != "redir-host" {
+		t.Fatalf("custom dns under TUN = %+v", customTun)
+	}
+	antiTun, err := dnsYAML(&DNSConfig{Preset: "anti-poison"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if antiTun["enhanced-mode"] != "fake-ip" {
+		t.Fatalf("anti-poison dns under TUN = %+v", antiTun)
+	}
+	anti, err := dnsYAML(&DNSConfig{Preset: "anti-poison"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if anti["enhanced-mode"] != "fake-ip" {
 		t.Fatalf("anti-poison = %+v", anti)
 	}
-	custom, err := dnsYAML(&DNSConfig{Preset: "custom", Nameservers: []string{"1.1.1.1, 8.8.8.8", "1.1.1.1"}, Fallback: []string{"https://dns.example/dns-query"}})
+	custom, err := dnsYAML(&DNSConfig{Preset: "custom", Nameservers: []string{"1.1.1.1, 8.8.8.8", "1.1.1.1"}, Fallback: []string{"https://dns.example/dns-query"}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +69,7 @@ func TestDNSPresets(t *testing.T) {
 		{Preset: "unknown"},
 	}
 	for _, cfg := range bad {
-		if _, err := dnsYAML(cfg); err == nil {
+		if _, err := dnsYAML(cfg, false); err == nil {
 			t.Fatalf("expected error for %+v", cfg)
 		}
 	}

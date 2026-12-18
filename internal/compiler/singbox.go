@@ -235,6 +235,21 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		"inbound":  []string{singbox.ProbeInboundTag},
 		"outbound": singbox.ProbeGroupName,
 	})
+	if opts.TUN {
+		// TUN 入站拿到的是纯 IP 包：先嗅探协议还原域名，供后续域名规则
+		// 匹配，再把发往 53 端口的 DNS 查询交给内置 DNS 处理。
+		routeRules = append(routeRules,
+			map[string]any{
+				"inbound": []string{singbox.TunInboundTag},
+				"action":  "sniff",
+			},
+			map[string]any{
+				"inbound":  []string{singbox.TunInboundTag},
+				"protocol": "dns",
+				"action":   "hijack-dns",
+			},
+		)
+	}
 	for _, r := range st.Rules {
 		if !r.Enabled {
 			continue
