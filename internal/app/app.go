@@ -243,7 +243,7 @@ func (s *SettingsService) Set(key, value string) error {
 	if key == settingKernel {
 		value = normalizeKernelSetting(value)
 	}
-	if key == settingTunMode {
+	if key == settingTunMode || key == settingAllowLan {
 		if value == "1" {
 			value = "1"
 		} else {

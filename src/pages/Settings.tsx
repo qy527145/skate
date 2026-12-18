@@ -19,6 +19,7 @@ import {
   Badge,
   CopyButton,
   Field,
+  PortInput,
   Segmented,
   Select,
   Spinner,
@@ -38,6 +39,7 @@ interface SettingsForm {
   mixedPort: string;
   systemProxy: boolean;
   tunMode: boolean;
+  allowLan: boolean;
   closeToTray: boolean;
   language: Lang;
   logLevel: string;
@@ -54,6 +56,7 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
     mixedPort: all.mixedPort || "7890",
     systemProxy: all.systemProxy === "1",
     tunMode: all.tunMode === "1",
+    allowLan: all.allowLan === "1",
     closeToTray: all.closeToTray !== "0",
     language: all.language === "en" ? "en" : "zh",
     logLevel: all.logLevel || "info",
@@ -92,6 +95,7 @@ export function Settings() {
   const { t, setLang } = useT();
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState<SettingsForm>(() => formFromSettings({}));
+  const [savedPort, setSavedPort] = useState("7890");
   const [openAtLogin, setOpenAtLogin] = useState(false);
   const [info, setInfo] = useState<Info | null>(null);
   const [status, setStatus] = useState<RuntimeStatus | null>(null);
@@ -111,7 +115,9 @@ export function Settings() {
         AppService.info().catch(() => null),
         RuntimeService.status().catch(() => null),
       ]);
-      setForm(formFromSettings(all));
+      const nextForm = formFromSettings(all);
+      setForm(nextForm);
+      setSavedPort(nextForm.mixedPort);
       setOpenAtLogin(login);
       setInfo(inf);
       setStatus(st);
@@ -183,31 +189,60 @@ export function Settings() {
       setError(t("混合端口需为 1–65535 的整数。"));
       return;
     }
+    setBusy("base");
+    setError(null);
+    setNotice(null);
     const running = !!status?.running;
+    const portChanged = String(port) !== savedPort;
     const switchedKernel = running && !!status?.kernel && status.kernel !== form.kernel;
     const tunChanged = running && !!status?.tun !== form.tunMode;
-    const entries: Record<string, string> = {
-      mixedPort: String(port),
-      systemProxy: form.systemProxy ? "1" : "0",
-      tunMode: form.tunMode ? "1" : "0",
-      closeToTray: form.closeToTray ? "1" : "0",
-      language: form.language,
-      logLevel: form.logLevel,
-      kernel: form.kernel,
-    };
-    setLang(form.language);
-    await persist(
-      "base",
-      entries,
-      running,
-      switchedKernel
-        ? t("基础设置已保存，已切换到 {kernel} 内核", { kernel: form.kernel })
-        : tunChanged
-          ? t("TUN 模式已切换并生效")
-          : running
-            ? t("基础设置已保存，内核日志级别已热更新")
-            : t("基础设置已保存"),
-    );
+    const allowLanChanged = running && !!status?.allowLan !== form.allowLan;
+    try {
+      setLang(form.language);
+      const entries: Record<string, string> = {
+        systemProxy: form.systemProxy ? "1" : "0",
+        tunMode: form.tunMode ? "1" : "0",
+        allowLan: form.allowLan ? "1" : "0",
+        closeToTray: form.closeToTray ? "1" : "0",
+        language: form.language,
+        logLevel: form.logLevel,
+        kernel: form.kernel,
+      };
+      for (const [k, v] of Object.entries(entries)) {
+        await SettingsService.set(k, v);
+      }
+      let nextStatus = status;
+      if (portChanged) {
+        nextStatus = await RuntimeService.setMixedPort(port);
+      } else {
+        await SettingsService.set("mixedPort", String(port));
+        if (running) nextStatus = await RuntimeService.reload();
+      }
+      if (!running) nextStatus = await RuntimeService.status();
+      setStatus(nextStatus);
+      setSavedPort(String(port));
+      setNotice(
+        portChanged
+          ? running
+            ? t("基础设置已保存，混合端口已切换为 {port}", { port })
+            : t("基础设置已保存")
+          : switchedKernel
+            ? t("基础设置已保存，已切换到 {kernel} 内核", { kernel: form.kernel })
+            : tunChanged
+              ? t("TUN 模式已切换并生效")
+              : allowLanChanged
+                ? form.allowLan
+                  ? t("局域网可见已开启")
+                  : t("局域网可见已关闭")
+                : running
+                  ? t("基础设置已保存，内核日志级别已热更新")
+                  : t("基础设置已保存"),
+      );
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
   };
 
   const toggleOpenAtLogin = async () => {
@@ -340,7 +375,7 @@ export function Settings() {
   const cardIcon = (name: IconName) => <Icon name={name} className="size-4" />;
 
   return (
-    <div className="mx-auto max-w-4xl px-8 py-8">
+    <div className="mx-auto w-full max-w-4xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
       <PageHeader
         icon={<Icon name="sliders" className="size-4" />}
         title={t("设置")}
@@ -372,7 +407,7 @@ export function Settings() {
           <Card
             icon={cardIcon("sliders")}
             title={t("基础")}
-            subtitle={t("端口、启动行为与界面语言。")}
+            subtitle={t("端口、局域网共享、启动行为与界面语言。")}
             actions={
               <button type="button" disabled={busy === "base"} onClick={() => void saveBase()} className={primaryBtnCls}>
                 {busy === "base" ? <Spinner className="border-white/40 border-t-white" /> : <Icon name="check" className="size-3.5" />}
@@ -381,18 +416,16 @@ export function Settings() {
             }
           >
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label={t("本地混合端口")} hint={t("修改端口将在下次开启代理时生效。")}>
-                <div className="relative">
-                  <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 font-mono text-[12px] text-faint">
-                    127.0.0.1:
-                  </span>
-                  <input
-                    value={form.mixedPort}
-                    inputMode="numeric"
-                    onChange={(e) => setForm((f) => ({ ...f, mixedPort: e.target.value }))}
-                    className={cn(inputCls, "pl-[76px] font-mono tabular-nums")}
-                  />
-                </div>
+              <Field
+                label={t("本地混合端口")}
+                hint={t("修改后立即生效；代理运行中会重启内核并保留系统代理状态。")}
+              >
+                <PortInput
+                  value={form.mixedPort}
+                  onChange={(value) => setForm((f) => ({ ...f, mixedPort: value }))}
+                  ariaLabel={t("本地混合端口")}
+                  placeholder="7890"
+                />
               </Field>
               <Field label={t("日志级别")} hint={t("仅影响诊断输出，默认 info 即可。")}>
                 <Select
@@ -423,6 +456,7 @@ export function Settings() {
               <Field label={t("界面语言")}>
                 <Segmented
                   className="w-full"
+                  fill
                   value={form.language}
                   ariaLabel={t("界面语言")}
                   onChange={(next) => {
@@ -448,6 +482,17 @@ export function Settings() {
                   checked={form.systemProxy}
                   onChange={() => setForm((f) => ({ ...f, systemProxy: !f.systemProxy }))}
                   label={t("设为系统代理")}
+                />
+              </ToggleRow>
+              <ToggleRow
+                icon="wifi"
+                title={t("局域网可见")}
+                description={t("允许同一局域网的其他设备通过本机 IP 与混合端口使用代理。")}
+              >
+                <Toggle
+                  checked={form.allowLan}
+                  onChange={() => setForm((f) => ({ ...f, allowLan: !f.allowLan }))}
+                  label={t("局域网可见")}
                 />
               </ToggleRow>
               <ToggleRow

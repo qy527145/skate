@@ -65,6 +65,26 @@ func parseYAML(t *testing.T, cfg []byte) parsedConfig {
 	return pc
 }
 
+func TestCompileAllowLan(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
+	opts := baseOpts()
+	opts.AllowLan = true
+	res, err := CompileStrategy(st, testNodes(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc := parseYAML(t, res.Config)
+	if !pc.AllowLan || pc.BindAddress != "*" {
+		t.Fatalf("allow-lan config = allow-lan:%v bind-address:%q", pc.AllowLan, pc.BindAddress)
+	}
+	if !res.AllowLan {
+		t.Fatalf("result AllowLan = false")
+	}
+	if len(pc.Listeners) != 1 || pc.Listeners[0]["listen"] != "127.0.0.1" {
+		t.Fatalf("probe listener must stay on loopback: %+v", pc.Listeners)
+	}
+}
+
 func TestCompileBuiltinRuleStrategy(t *testing.T) {
 	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
 	res, err := CompileStrategy(st, testNodes(), baseOpts())

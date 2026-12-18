@@ -158,6 +158,7 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		TestURL:      opts.TestURL,
 		Kernel:       KernelSingBox,
 		TUN:          opts.TUN,
+		AllowLan:     opts.AllowLan,
 	}
 
 	for _, g := range st.Groups {
@@ -277,8 +278,12 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 	}
 	res.Final = finalTarget
 
+	mixedListen := "127.0.0.1"
+	if opts.AllowLan {
+		mixedListen = "0.0.0.0"
+	}
 	inbounds := []map[string]any{
-		{"type": "mixed", "tag": singbox.MixedInboundTag, "listen": "127.0.0.1", "listen_port": opts.MixedPort},
+		{"type": "mixed", "tag": singbox.MixedInboundTag, "listen": mixedListen, "listen_port": opts.MixedPort},
 		{"type": "mixed", "tag": singbox.ProbeInboundTag, "listen": "127.0.0.1", "listen_port": opts.ProbePort},
 	}
 	route := map[string]any{

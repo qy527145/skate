@@ -123,6 +123,7 @@ export function ImportDialog({
     >
       <Segmented
         className="mb-4 flex w-full"
+        fill
         value={tab}
         ariaLabel={t("导入节点")}
         onChange={(id) => {

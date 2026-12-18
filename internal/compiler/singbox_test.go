@@ -37,6 +37,29 @@ func parseSingBoxJSON(t *testing.T, cfg []byte) map[string]any {
 	return root
 }
 
+func TestCompileSingBoxAllowLan(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
+	opts := singBoxOpts(t)
+	opts.AllowLan = true
+	res, err := CompileStrategy(st, testNodes(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := parseSingBoxJSON(t, res.Config)
+	if !res.AllowLan {
+		t.Fatalf("result AllowLan = false")
+	}
+	inbounds := root["inbounds"].([]any)
+	mixed := inbounds[0].(map[string]any)
+	if mixed["listen"] != "0.0.0.0" {
+		t.Fatalf("mixed inbound listen = %v, want 0.0.0.0", mixed["listen"])
+	}
+	probe := inbounds[1].(map[string]any)
+	if probe["listen"] != "127.0.0.1" {
+		t.Fatalf("probe inbound listen = %v, want 127.0.0.1", probe["listen"])
+	}
+}
+
 func TestCompileSingBoxBuiltinRule(t *testing.T) {
 	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
 	opts := singBoxOpts(t)

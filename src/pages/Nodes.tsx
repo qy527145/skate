@@ -220,7 +220,7 @@ export function Nodes() {
   const pct = task && task.total > 0 ? Math.min(100, (task.done / task.total) * 100) : 0;
 
   return (
-    <div className="mx-auto max-w-6xl px-8 py-8">
+    <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
       <PageHeader
         icon={<Icon name="globe" className="size-4" />}
         title={t("节点")}

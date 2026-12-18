@@ -22,25 +22,25 @@ export function Card({
   return (
     <section
       className={cn(
-        "relative rounded-[var(--radius-card)] border border-line bg-panel/85 shadow-card backdrop-blur-sm",
+        "relative min-w-0 max-w-full rounded-[var(--radius-card)] border border-line bg-panel/85 shadow-card backdrop-blur-sm",
         className,
       )}
     >
       {hasHeader && (
-        <header className="flex items-start gap-3 px-5 pt-4">
+        <header className="flex flex-wrap items-start gap-x-3 gap-y-2 px-5 pt-4">
           {icon && (
             <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg border border-accent/20 bg-accent/10 text-accent">
               {icon}
             </span>
           )}
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 basis-48">
             {title && <h2 className="text-[14px] font-semibold tracking-tight text-fg text-balance">{title}</h2>}
             {subtitle && <p className="mt-0.5 text-[12px] leading-relaxed text-muted text-pretty">{subtitle}</p>}
           </div>
-          {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+          {actions && <div className="ml-auto flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div>}
         </header>
       )}
-      <div className={cn(hasHeader ? "px-5 pt-4 pb-5" : "p-5", bodyClassName)}>{children}</div>
+      <div className={cn("min-w-0", hasHeader ? "px-5 pt-4 pb-5" : "p-5", bodyClassName)}>{children}</div>
     </section>
   );
 }

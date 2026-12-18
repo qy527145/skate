@@ -343,6 +343,7 @@ export interface RuntimeStatus {
   kernel?: string;
   kernelVersion?: string;
   tun: boolean;
+  allowLan: boolean;
   startedAt?: number;
   lastError?: string;
   groups?: GroupView[];
@@ -584,6 +585,13 @@ export const RuntimeService = {
   reload: bind<[], RuntimeStatus>("RuntimeService.Reload", () => []),
   /** SelectGroup switches a select group to the given kernel proxy name. */
   selectGroup: bind<[string, string], void>("RuntimeService.SelectGroup", (group: string, node: string) => [group, node]),
+  /**
+   * SetAllowLan exposes or hides the mixed listener on the LAN, applying the
+   * change immediately when the proxy is running.
+   */
+  setAllowLan: bind<[boolean], RuntimeStatus>("RuntimeService.SetAllowLan", (enabled: boolean) => [enabled]),
+  /** SetMixedPort stores the mixed port and restarts a running kernel on it. */
+  setMixedPort: bind<[number], RuntimeStatus>("RuntimeService.SetMixedPort", (port: number) => [port]),
   /** SetStrategy activates a strategy by ID, hot reloading when running. */
   setStrategy: bind<[string], RuntimeStatus>("RuntimeService.SetStrategy", (strategy: string) => [strategy]),
   /** SetSystemProxy turns the system proxy on or off while running. */

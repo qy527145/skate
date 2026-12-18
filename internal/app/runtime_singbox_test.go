@@ -77,7 +77,7 @@ func TestRuntimeWithSingBoxKernel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("set rule strategy: %v", err)
 	}
-	if st.Strategy != strategy.BuiltinRuleID || st.MixedPort != mixedPort || len(st.Groups) != 3 {
+	if st.Strategy != strategy.BuiltinRuleID || st.MixedPort != mixedPort || len(st.Groups) != 1 || st.Groups[0].ID != strategy.BuiltinAutoGroupID {
 		t.Fatalf("rule status = %+v", st)
 	}
 	if body, err := requestThroughProxy(mixedPort, "http://target.invalid/"); err != nil || !strings.HasPrefix(body, "via ") {

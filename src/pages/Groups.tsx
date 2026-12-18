@@ -11,20 +11,58 @@ import {
   type Subscription,
 } from "../mygo";
 import { PageHeader } from "../components/Card";
-import { Icon } from "../components/Icon";
-import { Alert, Badge, IconButton, Segmented, Select, Spinner, cn, inputCls, primaryBtnCls, smBtn, smallBtnCls, dangerBtnCls } from "../components/ui";
+import { Icon, type IconName } from "../components/Icon";
+import { NodePicker } from "../components/NodePicker";
+import {
+  Alert,
+  Badge,
+  IconButton,
+  Spinner,
+  cn,
+  dangerBtnCls,
+  inputCls,
+  primaryBtnCls,
+  smBtn,
+  smallBtnCls,
+} from "../components/ui";
 import { MODE_META, MODE_ORDER, PROTOCOLS, protocolLabel } from "../lib/strategy";
 import { errorMessage } from "../lib/format";
 import { t, useT } from "../lib/i18n";
 
-function linesValues(text: string): string[] {
-  return text.split(/\r?\n/);
+const MODE_ICONS: Record<string, IconName> = {
+  select: "sliders",
+  "url-test": "gauge",
+  fallback: "shield",
+  "load-balance": "layers",
+};
+
+const REGION_PRESETS: { label: string; regex: string }[] = [
+  { label: "香港", regex: "(?i)(香港|hong\\s*kong|\\bHK\\b|🇭🇰)" },
+  { label: "台湾", regex: "(?i)(台湾|台灣|台北|taiwan|taipei|\\bTW\\b|🇹🇼)" },
+  { label: "日本", regex: "(?i)(日本|东京|東京|大阪|名古屋|japan|tokyo|osaka|nagoya|\\bJP\\b|🇯🇵)" },
+  { label: "新加坡", regex: "(?i)(新加坡|狮城|獅城|singapore|\\bSG\\b|🇸🇬)" },
+  {
+    label: "美国",
+    regex:
+      "(?i)(美国|美國|洛杉矶|洛杉磯|圣何塞|聖何塞|硅谷|矽谷|纽约|紐約|西雅图|西雅圖|芝加哥|达拉斯|達拉斯|united\\s*states|\\bUSA?\\b|🇺🇸)",
+  },
+  { label: "韩国", regex: "(?i)(韩国|韓國|首尔|首爾|korea|seoul|\\bKR\\b|🇰🇷)" },
+  { label: "英国", regex: "(?i)(英国|英國|伦敦|倫敦|united\\s*kingdom|\\bUK\\b|🇬🇧)" },
+  { label: "德国", regex: "(?i)(德国|德國|法兰克福|法蘭克福|germany|frankfurt|\\bDE\\b|🇩🇪)" },
+];
+
+const EXCLUDE_PRESETS: { label: string; regex: string }[] = [
+  { label: "订阅信息", regex: "过期|剩余流量|官网|到期|重置|套餐" },
+];
+
+function fieldMessages(v: GroupValidation | null, field: string): string[] {
+  return (v?.errors ?? [])
+    .filter((e) => e.path === field || e.path.startsWith(field + ".") || e.path.startsWith(field + "["))
+    .map((e) => e.message);
 }
 
 function FieldErrors({ v, field }: { v: GroupValidation | null; field: string }) {
-  const msgs = (v?.errors ?? [])
-    .filter((e) => e.path === field || e.path.startsWith(field + ".") || e.path.startsWith(field + "["))
-    .map((e) => e.message);
+  const msgs = fieldMessages(v, field);
   if (msgs.length === 0) return null;
   return (
     <div className="mt-1.5 space-y-1">
@@ -41,9 +79,232 @@ function FormLabel({ children }: { children: React.ReactNode }) {
   return <span className="mb-1.5 block text-[12px] font-medium text-muted">{children}</span>;
 }
 
+function RegexListEditor({
+  values,
+  onChange,
+  placeholder,
+  addLabel,
+  presets,
+  errors,
+  ariaLabel,
+}: {
+  values: string[];
+  onChange: (next: string[]) => void;
+  placeholder?: string;
+  addLabel: string;
+  presets?: { label: string; regex: string }[];
+  errors?: string[];
+  ariaLabel?: string;
+}) {
+  const [rows, setRows] = useState<string[]>(values);
+  const emitted = useRef(JSON.stringify(values));
+
+  useEffect(() => {
+    const incoming = JSON.stringify(values);
+    if (incoming !== emitted.current) {
+      emitted.current = incoming;
+      setRows(values);
+    }
+  }, [values]);
+
+  const commit = (next: string[]) => {
+    setRows(next);
+    const clean = next.map((v) => v.trim()).filter(Boolean);
+    emitted.current = JSON.stringify(clean);
+    onChange(clean);
+  };
+
+  const update = (index: number, value: string) => {
+    commit(rows.map((r, i) => (i === index ? value : r)));
+  };
+
+  const remove = (index: number) => {
+    commit(rows.filter((_, i) => i !== index));
+  };
+
+  const togglePreset = (regex: string) => {
+    if (values.includes(regex)) onChange(values.filter((v) => v !== regex));
+    else onChange([...values, regex]);
+  };
+
+  return (
+    <div className="min-w-0">
+      <div className="space-y-2">
+        {rows.length === 0 && (
+          <p className="rounded-lg border border-dashed border-line px-3 py-2.5 text-[12px] leading-relaxed text-muted">
+            {placeholder ?? t("还没有规则，点击下方按钮添加。")}
+          </p>
+        )}
+        {rows.map((row, i) => (
+          <div key={i} className="flex items-center gap-2">
+            <span className="grid h-8 w-7 shrink-0 place-items-center rounded-lg border border-line bg-panel-2/50 font-mono text-[10px] text-faint tabular-nums">
+              {i + 1}
+            </span>
+            <input
+              value={row}
+              onChange={(e) => update(i, e.target.value)}
+              onBlur={() => {
+                if (!row.trim()) commit(rows.filter((_, idx) => idx !== i));
+              }}
+              placeholder={placeholder}
+              aria-label={ariaLabel ? `${ariaLabel} ${i + 1}` : undefined}
+              spellCheck={false}
+              className={cn(inputCls, "h-8 min-w-0 flex-1 py-0 font-mono text-[12px]")}
+            />
+            <IconButton icon="x" label={t("移除")} size="sm" tone="danger" onClick={() => remove(i)} />
+          </div>
+        ))}
+      </div>
+      {errors && errors.length > 0 && (
+        <div className="mt-1.5 space-y-1">
+          {errors.map((m, i) => (
+            <p key={i} className="text-[12px] text-danger">
+              {m}
+            </p>
+          ))}
+        </div>
+      )}
+      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <button type="button" onClick={() => setRows((r) => [...r, ""])} className={cn(smallBtnCls, smBtn)}>
+          <Icon name="plus" className="size-3" />
+          {addLabel}
+        </button>
+        {presets && presets.length > 0 && (
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-faint">{t("快捷预设：")}</span>
+            {presets.map((p) => {
+              const active = values.includes(p.regex);
+              return (
+                <button
+                  key={p.label}
+                  type="button"
+                  aria-pressed={active}
+                  title={p.regex}
+                  onClick={() => togglePreset(p.regex)}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors",
+                    active
+                      ? "border-accent/50 bg-accent/10 text-accent"
+                      : "border-line-strong bg-panel-2/50 text-muted hover:border-accent/40 hover:text-fg",
+                  )}
+                >
+                  <Icon name={active ? "check" : "plus"} className="size-2.5" />
+                  {t(p.label)}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ManualNodePicker({
+  addable,
+  onAdd,
+}: {
+  addable: Node[];
+  onAdd: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: MouseEvent | TouchEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as globalThis.Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("touchstart", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("touchstart", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) setQuery("");
+  }, [open]);
+
+  useEffect(() => {
+    if (open && addable.length === 0) setOpen(false);
+  }, [addable.length, open]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return addable;
+    return addable.filter((n) => n.name.toLowerCase().includes(q));
+  }, [addable, query]);
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        disabled={addable.length === 0}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        onClick={() => setOpen((o) => !o)}
+        className={cn(smallBtnCls, smBtn)}
+      >
+        <Icon name={open ? "x" : "plus"} className="size-3" />
+        {t("添加节点")}
+      </button>
+      {open && (
+        <div className="absolute left-0 z-30 mt-1.5 w-[min(320px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-line-strong bg-panel shadow-pop">
+          <div className="border-b border-line p-2">
+            <div className="relative">
+              <Icon
+                name="search"
+                className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
+              />
+              <input
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t("搜索节点…")}
+                aria-label={t("搜索节点…")}
+                className={cn(inputCls, "h-8 py-0 pr-2 pl-8 text-[12px]")}
+              />
+            </div>
+          </div>
+          <ul role="listbox" className="max-h-56 overflow-y-auto p-1">
+            {filtered.length === 0 ? (
+              <li className="px-2 py-3 text-center text-[12px] text-muted">{t("没有可添加的节点")}</li>
+            ) : (
+              filtered.map((n) => (
+                <li key={n.id}>
+                  <button
+                    type="button"
+                    onClick={() => onAdd(n.id)}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-fg transition-colors hover:bg-panel-2"
+                  >
+                    <span className="min-w-0 flex-1 truncate">{n.name}</span>
+                    <Badge tone="cyan" className="shrink-0 rounded-md">
+                      {protocolLabel(n.protocol)}
+                    </Badge>
+                    <Icon name="plus" className="size-3.5 shrink-0 text-muted" />
+                  </button>
+                </li>
+              ))
+            )}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Groups() {
   useT();
   const [list, setList] = useState<GroupSummary[]>([]);
+  const [listQuery, setListQuery] = useState("");
   const [nodes, setNodes] = useState<Node[]>([]);
   const [subs, setSubs] = useState<Subscription[]>([]);
   const [selectedID, setSelectedID] = useState("");
@@ -55,6 +316,7 @@ export function Groups() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [previewQuery, setPreviewQuery] = useState("");
   const validateSeq = useRef(0);
 
   const dirty = useMemo(
@@ -136,6 +398,23 @@ export function Groups() {
   );
   const subName = useMemo(() => new Map(subs.map((s) => [s.id, s.name])), [subs]);
 
+  const filteredList = useMemo(() => {
+    const q = listQuery.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((g) => {
+      const mode = t(MODE_META[g.mode]?.label ?? g.mode).toLowerCase();
+      return g.name.toLowerCase().includes(q) || mode.includes(q) || g.mode.toLowerCase().includes(q);
+    });
+  }, [list, listQuery]);
+
+  const filteredPreview = useMemo(() => {
+    const q = previewQuery.trim().toLowerCase();
+    if (!q) return preview;
+    return preview.filter(
+      (n) => n.name.toLowerCase().includes(q) || n.server.toLowerCase().includes(q) || n.protocol.includes(q),
+    );
+  }, [preview, previewQuery]);
+
   const toggleIn = (values: string[], v: string) =>
     values.includes(v) ? values.filter((x) => x !== v) : [...values, v];
 
@@ -164,6 +443,27 @@ export function Groups() {
       setBusy(false);
     }
   }, [draft, loadList]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (dirty && !busy) void save();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dirty, busy, save]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [dirty]);
 
   const copyGroup = useCallback(async () => {
     if (!selectedID) return;
@@ -243,7 +543,7 @@ export function Groups() {
       id: "",
       name,
       mode: "select",
-      source: { includeRegex: [".*"] },
+      source: { includeRegex: [] },
       options: {},
     };
     setError(null);
@@ -258,16 +558,23 @@ export function Groups() {
 
   const selectedSummary = list.find((g) => g.id === selectedID);
   const canRestore = !!selectedSummary?.builtin && !!selectedSummary?.edited;
-  const modeMeta = MODE_META[draft?.mode ?? ""] ?? { label: draft?.mode ?? "", desc: "" };
   const usedBy = detail?.usedBy ?? [];
   const warnings = validation?.warnings ?? [];
+  const includeErrors = fieldMessages(validation, "source.includeRegex");
+  const excludeErrors = fieldMessages(validation, "source.excludeRegex");
 
   return (
-    <div className="mx-auto max-w-6xl px-8 py-8">
+    <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
       <PageHeader
         icon={<Icon name="layers" className="size-4" />}
         title={t("代理组")}
         subtitle={t("代理组独立于策略管理：按正则筛选节点并决定组内选路方式。策略的路由规则和默认出口直接引用这里的代理组。")}
+        actions={
+          <button type="button" onClick={newGroup} className={primaryBtnCls}>
+            <Icon name="plus" className="size-3.5" />
+            {t("新建代理组")}
+          </button>
+        }
       />
 
       {error && (
@@ -287,59 +594,72 @@ export function Groups() {
 
       <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
         {/* Group list */}
-        <aside className="space-y-2 lg:sticky lg:top-6 lg:self-start">
+        <aside className="min-w-0 space-y-2 lg:sticky lg:top-6 lg:self-start">
           <div className="flex items-center justify-between px-1">
             <span className="text-[12px] font-medium text-muted">{t("代理组库")}</span>
-            <button
-              type="button"
-              onClick={newGroup}
-              className={cn(smallBtnCls, smBtn)}
-              title={t("新建代理组")}
-            >
-              <Icon name="plus" className="size-3" />
-              {t("新建")}
-            </button>
+            <span className="font-mono text-[11px] text-faint tabular-nums">{list.length}</span>
           </div>
-          <div className="max-h-[calc(100dvh-12rem)] space-y-2 overflow-y-auto pr-1">
-            {list.map((g) => {
-              const selected = !isNew && g.id === selectedID;
-              return (
-                <button
-                  key={g.id}
-                  type="button"
-                  onClick={() => void switchGroup(g.id)}
-                  aria-current={selected ? "true" : undefined}
-                  className={cn(
-                    "relative w-full overflow-hidden rounded-[var(--radius-card)] border p-3 text-left shadow-card transition-[border-color,background-color] duration-150",
-                    selected
-                      ? "border-accent/50 bg-accent/[0.07]"
-                      : "border-line bg-panel/80 hover:border-accent/30 hover:bg-panel",
-                  )}
-                >
-                  {selected && (
-                    <span className="absolute top-3 bottom-3 left-0 w-[3px] rounded-r-full bg-accent shadow-[0_0_8px_var(--color-accent)]" />
-                  )}
-                  <div className="flex items-center gap-2">
-                    <span className="truncate text-[13px] font-semibold text-fg">{g.name}</span>
-                    {g.builtin && <Badge tone={g.edited ? "warn" : "neutral"}>{g.edited ? t("已修改") : t("内置")}</Badge>}
-                    {!g.builtin && <Badge>{t("自定义")}</Badge>}
-                  </div>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-faint">
-                    <span>{t(MODE_META[g.mode]?.label ?? g.mode)}</span>
-                    <span>·</span>
-                    <span className={g.memberCount === 0 ? "text-warn" : "text-muted"}>
-                      {t("{n} 个节点", { n: g.memberCount })}
-                    </span>
-                    {g.usedBy.length > 0 && (
-                      <>
-                        <span>·</span>
-                        <span className="text-accent">{t("被 {n} 个策略引用", { n: g.usedBy.length })}</span>
-                      </>
+          <div className="relative">
+            <Icon
+              name="search"
+              className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
+            />
+            <input
+              value={listQuery}
+              onChange={(e) => setListQuery(e.target.value)}
+              placeholder={t("搜索代理组…")}
+              aria-label={t("搜索代理组…")}
+              className={cn(inputCls, "h-8 py-0 pr-2 pl-8 text-[12px]")}
+            />
+          </div>
+          <div className="max-h-[calc(100dvh-16rem)] space-y-2 overflow-y-auto pr-1">
+            {filteredList.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-line px-3 py-5 text-center text-[12px] text-muted">
+                {t("没有匹配的代理组")}
+              </p>
+            ) : (
+              filteredList.map((g) => {
+                const selected = !isNew && g.id === selectedID;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => void switchGroup(g.id)}
+                    aria-current={selected ? "true" : undefined}
+                    className={cn(
+                      "relative w-full overflow-hidden rounded-[var(--radius-card)] border p-3 text-left shadow-card transition-[border-color,background-color] duration-150",
+                      selected
+                        ? "border-accent/50 bg-accent/[0.07]"
+                        : "border-line bg-panel/80 hover:border-accent/30 hover:bg-panel",
                     )}
-                  </div>
-                </button>
-              );
-            })}
+                  >
+                    {selected && (
+                      <span className="absolute top-3 bottom-3 left-0 w-[3px] rounded-r-full bg-accent shadow-[0_0_8px_var(--color-accent)]" />
+                    )}
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-[13px] font-semibold text-fg">{g.name}</span>
+                      {g.builtin && (
+                        <Badge tone={g.edited ? "warn" : "neutral"}>{g.edited ? t("已修改") : t("内置")}</Badge>
+                      )}
+                      {!g.builtin && <Badge>{t("自定义")}</Badge>}
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-faint">
+                      <span>{t(MODE_META[g.mode]?.label ?? g.mode)}</span>
+                      <span>·</span>
+                      <span className={g.memberCount === 0 ? "text-warn" : "text-muted"}>
+                        {t("{n} 个节点", { n: g.memberCount })}
+                      </span>
+                      {g.usedBy.length > 0 && (
+                        <>
+                          <span>·</span>
+                          <span className="text-accent">{t("被 {n} 个策略引用", { n: g.usedBy.length })}</span>
+                        </>
+                      )}
+                    </div>
+                  </button>
+                );
+              })
+            )}
           </div>
           <p className="flex items-start gap-1.5 px-1 pt-1 text-[11px] leading-relaxed text-faint">
             <Icon name="info" className="mt-0.5 size-3.5 shrink-0" />
@@ -355,22 +675,25 @@ export function Groups() {
           </div>
         ) : (
           <div className="min-w-0 space-y-4">
-            <section className="rounded-[var(--radius-card)] border border-line bg-panel/85 p-4 shadow-card backdrop-blur-sm">
+            <section className="sticky top-0 z-20 min-w-0 rounded-[var(--radius-card)] border border-line bg-panel/95 p-4 shadow-card backdrop-blur">
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   value={draft.name}
                   onChange={(e) => patch({ name: e.target.value })}
                   placeholder={t("代理组名称")}
                   aria-label={t("代理组名称")}
-                  className={cn(inputCls, "max-w-60 text-[15px] font-semibold")}
+                  className={cn(inputCls, "min-w-0 flex-1 basis-48 text-[15px] font-semibold")}
                 />
                 {detail?.builtin ? (
-                  <Badge>{t("内置代理组")}{detail.edited ? t("（已修改）") : ""}</Badge>
+                  <Badge>
+                    {t("内置代理组")}
+                    {detail.edited ? t("（已修改）") : ""}
+                  </Badge>
                 ) : (
                   <Badge>{isNew ? t("新建代理组") : t("自定义代理组")}</Badge>
                 )}
-                <Badge tone={preview.length === 0 ? "warn" : "ok"} className="ml-auto">
-                  {t("命中 {n} 个节点", { n: preview.length })}
+                <Badge tone={preview.length === 0 ? "warn" : "ok"}>
+                  {t("命中 {n} / {total}", { n: preview.length, total: enabledNodes.length })}
                 </Badge>
                 {dirty && (
                   <span className="flex items-center gap-1.5 text-[12px] text-warn">
@@ -383,6 +706,7 @@ export function Groups() {
                   disabled={busy || !dirty}
                   onClick={() => void save()}
                   className={primaryBtnCls}
+                  title={t("保存（⌘S / Ctrl+S）")}
                 >
                   {busy ? <Spinner className="border-white/40 border-t-white" /> : <Icon name="check" className="size-3.5" />}
                   {busy ? t("处理中…") : t("保存")}
@@ -391,12 +715,22 @@ export function Groups() {
               <FieldErrors v={validation} field="name" />
 
               <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
-                <button type="button" disabled={busy || isNew} onClick={() => void copyGroup()} className={cn(smallBtnCls, smBtn)}>
+                <button
+                  type="button"
+                  disabled={busy || isNew}
+                  onClick={() => void copyGroup()}
+                  className={cn(smallBtnCls, smBtn)}
+                >
                   <Icon name="copy" className="size-3" />
                   {t("复制为新组")}
                 </button>
                 {canRestore && (
-                  <button type="button" disabled={busy} onClick={() => void restoreBuiltin()} className={cn(smallBtnCls, smBtn)}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void restoreBuiltin()}
+                    className={cn(smallBtnCls, smBtn)}
+                  >
                     <Icon name="refresh" className="size-3" />
                     {t("恢复默认")}
                   </button>
@@ -407,12 +741,25 @@ export function Groups() {
                     disabled={busy || usedBy.length > 0}
                     title={usedBy.length > 0 ? t("代理组正被策略引用，无法删除") : undefined}
                     onClick={() => void deleteGroup()}
-                    className={cn(dangerBtnCls, smBtn, "ml-auto")}
+                    className={cn(dangerBtnCls, smBtn)}
                   >
                     <Icon name="trash" className="size-3" />
                     {t("删除代理组")}
                   </button>
                 )}
+                <span className="ml-auto flex items-center gap-1.5 text-[11px] text-faint">
+                  {dirty ? (
+                    <>
+                      <span className="size-1.5 rounded-full bg-warn" />
+                      {t("有未保存的修改")}
+                    </>
+                  ) : (
+                    <>
+                      <Icon name="check" className="size-3 text-ok" />
+                      {t("所有修改已保存")}
+                    </>
+                  )}
+                </span>
               </div>
               {usedBy.length > 0 && (
                 <div className="mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-line bg-panel-2/40 px-3 py-2 text-[12px] text-muted">
@@ -426,39 +773,66 @@ export function Groups() {
               )}
             </section>
 
-            <section className="rounded-[var(--radius-card)] border border-line bg-panel/85 p-4 shadow-card backdrop-blur-sm">
-              <div className="mb-2 text-[13px] font-semibold text-fg">{t("组内选路方式")}</div>
-              <Segmented
-                value={draft.mode}
-                ariaLabel={t("组内选路方式")}
-                onChange={(mode) => patch({ mode })}
-                options={MODE_ORDER.map((mode) => ({
-                  id: mode,
-                  label: MODE_META[mode] ? t(MODE_META[mode].label) : mode,
-                }))}
-              />
-              <p className="mt-2 flex items-start gap-1.5 text-[12px] leading-relaxed text-muted">
-                <Icon name="info" className="mt-0.5 size-3.5 shrink-0 text-faint" />
-                {t(modeMeta.desc)}
-              </p>
+            <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel/85 p-4 shadow-card backdrop-blur-sm">
+              <div className="mb-3">
+                <div className="text-[13px] font-semibold text-fg">{t("组内选路方式")}</div>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                  {t("决定组内多个节点如何被选中，切换后会立即同步到引用它的策略。")}
+                </p>
+              </div>
+              <div role="radiogroup" aria-label={t("组内选路方式")} className="grid gap-2 sm:grid-cols-2">
+                {MODE_ORDER.map((mode) => {
+                  const active = draft.mode === mode;
+                  const meta = MODE_META[mode];
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => patch({ mode })}
+                      className={cn(
+                        "flex items-start gap-2.5 rounded-xl border p-3 text-left transition-[border-color,background-color,box-shadow] duration-150",
+                        active
+                          ? "border-accent/50 bg-accent/[0.07] shadow-[0_0_0_3px_var(--focus-ring)]"
+                          : "border-line bg-panel-2/30 hover:border-line-strong hover:bg-panel-2/50",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "grid size-7 shrink-0 place-items-center rounded-lg border",
+                          active ? "border-accent/30 bg-accent/10 text-accent" : "border-line bg-panel text-muted",
+                        )}
+                      >
+                        <Icon name={MODE_ICONS[mode] ?? "sliders"} className="size-3.5" />
+                      </span>
+                      <span className="min-w-0">
+                        <span className={cn("block text-[13px] font-medium", active ? "text-fg" : "text-muted")}>
+                          {t(meta?.label ?? mode)}
+                        </span>
+                        <span className="mt-0.5 block text-[11px] leading-relaxed text-muted">
+                          {t(meta?.desc ?? "")}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
               <FieldErrors v={validation} field="mode" />
 
               {draft.mode === "select" && preview.length > 0 && (
-                <div className="mt-4 max-w-xs">
+                <div className="mt-4 max-w-sm">
                   <FormLabel>{t("默认选中节点")}</FormLabel>
-                  <Select
+                  <NodePicker
                     value={draft.defaultNodeId ?? ""}
-                    aria-label={t("默认选中节点")}
-                    onChange={(e) => patch({ defaultNodeId: e.target.value })}
-                    className="w-full"
-                  >
-                    <option value="">{t("组内第一个节点")}</option>
-                    {preview.map((n) => (
-                      <option key={n.id} value={n.id}>
-                        {n.name}
-                      </option>
-                    ))}
-                  </Select>
+                    options={[
+                      { id: "", name: t("组内第一个节点（默认）") },
+                      ...preview.map((n) => ({ id: n.id, name: n.name })),
+                    ]}
+                    onChange={(id) => patch({ defaultNodeId: id })}
+                    leadingDot={false}
+                    ariaLabel={t("默认选中节点")}
+                  />
                   <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
                     {t("没有手动指定节点时使用它；在总览页手动切换后会记住你的选择。")}
                   </p>
@@ -467,7 +841,7 @@ export function Groups() {
 
               {draft.mode !== "select" && (
                 <div className="mt-4 grid gap-3.5 rounded-xl border border-line bg-panel-2/30 p-3.5 sm:grid-cols-2">
-                  <div className="sm:col-span-2">
+                  <div className="min-w-0 sm:col-span-2">
                     <FormLabel>{t("测试地址")}</FormLabel>
                     <input
                       value={draft.options?.url ?? ""}
@@ -477,7 +851,7 @@ export function Groups() {
                     />
                     <FieldErrors v={validation} field="options.url" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <FormLabel>{t("测试间隔（秒）")}</FormLabel>
                     <input
                       type="number"
@@ -488,7 +862,7 @@ export function Groups() {
                     />
                     <FieldErrors v={validation} field="options.intervalSec" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <FormLabel>{t("单次超时（毫秒）")}</FormLabel>
                     <input
                       type="number"
@@ -500,7 +874,7 @@ export function Groups() {
                     <FieldErrors v={validation} field="options.timeoutMs" />
                   </div>
                   {draft.mode === "url-test" && (
-                    <div>
+                    <div className="min-w-0">
                       <FormLabel>{t("容差（毫秒）")}</FormLabel>
                       <input
                         type="number"
@@ -516,7 +890,7 @@ export function Groups() {
               )}
             </section>
 
-            <section className="rounded-[var(--radius-card)] border border-line bg-panel/85 p-4 shadow-card backdrop-blur-sm">
+            <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel/85 p-4 shadow-card backdrop-blur-sm">
               <div className="mb-3 flex items-center gap-2">
                 <span className="grid size-7 place-items-center rounded-lg border border-accent/25 bg-accent/10 text-accent">
                   <Icon name="search" className="size-3.5" />
@@ -529,28 +903,30 @@ export function Groups() {
                 </div>
               </div>
 
-              <div className="grid gap-3.5 sm:grid-cols-2">
-                <div>
-                  <FormLabel>{t("包含正则（每行一个，任一命中；留空表示全部节点）")}</FormLabel>
-                  <textarea
-                    rows={4}
-                    value={(draft.source?.includeRegex ?? []).join("\n")}
-                    onChange={(e) => patchSource({ includeRegex: linesValues(e.target.value) })}
-                    placeholder={"香港|HK\n日本|Japan"}
-                    className={cn(inputCls, "resize-y font-mono text-[12px]")}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="min-w-0">
+                  <FormLabel>{t("包含规则（任一命中；留空表示全部节点）")}</FormLabel>
+                  <RegexListEditor
+                    values={draft.source?.includeRegex ?? []}
+                    onChange={(includeRegex) => patchSource({ includeRegex })}
+                    placeholder="香港|HK"
+                    addLabel={t("添加规则")}
+                    presets={REGION_PRESETS}
+                    errors={includeErrors}
+                    ariaLabel={t("包含规则")}
                   />
-                  <FieldErrors v={validation} field="source.includeRegex" />
                 </div>
-                <div>
-                  <FormLabel>{t("排除正则（每行一个，命中则排除）")}</FormLabel>
-                  <textarea
-                    rows={4}
-                    value={(draft.source?.excludeRegex ?? []).join("\n")}
-                    onChange={(e) => patchSource({ excludeRegex: linesValues(e.target.value) })}
-                    placeholder={"过期|剩余流量|官网"}
-                    className={cn(inputCls, "resize-y font-mono text-[12px]")}
+                <div className="min-w-0">
+                  <FormLabel>{t("排除规则（命中则排除）")}</FormLabel>
+                  <RegexListEditor
+                    values={draft.source?.excludeRegex ?? []}
+                    onChange={(excludeRegex) => patchSource({ excludeRegex })}
+                    placeholder="过期|剩余流量|官网"
+                    addLabel={t("添加规则")}
+                    presets={EXCLUDE_PRESETS}
+                    errors={excludeErrors}
+                    ariaLabel={t("排除规则")}
                   />
-                  <FieldErrors v={validation} field="source.excludeRegex" />
                 </div>
               </div>
 
@@ -616,58 +992,48 @@ export function Groups() {
                     return (
                       <span
                         key={id}
-                        className="inline-flex items-center gap-1 rounded-full border border-accent/40 bg-accent/10 py-0.5 pr-1 pl-2.5 text-[12px] text-fg"
+                        className="inline-flex max-w-full items-center gap-1 rounded-full border border-accent/40 bg-accent/10 py-0.5 pr-1 pl-2.5 text-[12px] text-fg"
                       >
-                        {n?.name ?? id}
+                        <span className="truncate">{n?.name ?? id}</span>
                         <button
                           type="button"
                           aria-label={t("移除")}
                           onClick={() =>
                             patchSource({ nodeIds: (draft.source?.nodeIds ?? []).filter((x) => x !== id) })
                           }
-                          className="rounded-full p-0.5 text-muted transition-colors hover:text-danger"
+                          className="shrink-0 rounded-full p-0.5 text-muted transition-colors hover:text-danger"
                         >
                           <Icon name="x" className="size-3" />
                         </button>
                       </span>
                     );
                   })}
-                  {addable.length > 0 && (
-                    <Select
-                      value=""
-                      aria-label={t("添加节点")}
-                      onChange={(e) => {
-                        if (e.target.value) {
-                          patchSource({ nodeIds: [...(draft.source?.nodeIds ?? []), e.target.value] });
-                        }
-                      }}
-                      className="w-48"
-                    >
-                      <option value="">{t("选择要补充的节点…")}</option>
-                      {addable.map((n) => (
-                        <option key={n.id} value={n.id}>
-                          {n.name}
-                        </option>
-                      ))}
-                    </Select>
-                  )}
+                  <ManualNodePicker
+                    addable={addable}
+                    onAdd={(id) =>
+                      patchSource({ nodeIds: [...(draft.source?.nodeIds ?? []), id] })
+                    }
+                  />
                 </div>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
+                  {t("手动补充的节点不受正则、订阅和协议筛选影响。")}
+                </p>
               </div>
             </section>
 
-            <section className="rounded-[var(--radius-card)] border border-line bg-panel/85 p-4 shadow-card backdrop-blur-sm">
-              <div className="mb-3 flex items-center gap-2">
+            <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel/85 p-4 shadow-card backdrop-blur-sm">
+              <div className="mb-3 flex flex-wrap items-center gap-2">
                 <span className="grid size-7 place-items-center rounded-lg border border-cyan/25 bg-cyan/10 text-cyan">
                   <Icon name="globe" className="size-3.5" />
                 </span>
-                <div className="flex-1">
+                <div className="min-w-0 flex-1">
                   <div className="text-[13px] font-semibold text-fg">{t("命中预览")}</div>
                   <p className="mt-0.5 text-[11px] text-muted">
                     {t("实时计算当前正则与筛选条件匹配到的启用节点。")}
                   </p>
                 </div>
                 <Badge tone={preview.length === 0 ? "warn" : "ok"}>
-                  {t("{n} 个节点", { n: preview.length })}
+                  {t("命中 {n} / {total}", { n: preview.length, total: enabledNodes.length })}
                 </Badge>
               </div>
 
@@ -686,27 +1052,50 @@ export function Groups() {
                   {t("当前没有匹配到任何启用的节点。调整包含正则，或先在「节点」页启用节点。")}
                 </p>
               ) : (
-                <div className="max-h-72 space-y-1 overflow-y-auto pr-1">
-                  {preview.map((n) => (
-                    <div
-                      key={n.id}
-                      className="flex items-center gap-2.5 rounded-lg border border-line bg-bg/30 px-3 py-1.5 text-[12px]"
-                    >
-                      <span className="min-w-0 flex-1 truncate font-medium text-fg">{n.name}</span>
-                      <Badge tone="cyan" className="shrink-0 rounded-md">
-                        {protocolLabel(n.protocol)}
-                      </Badge>
-                      <span className="hidden shrink-0 font-mono text-[11px] text-faint sm:inline">
-                        {n.server}:{n.port}
-                      </span>
-                      {n.subscriptionId && subName.get(n.subscriptionId) && (
-                        <span className="hidden max-w-28 shrink-0 truncate text-[11px] text-muted md:inline">
-                          {subName.get(n.subscriptionId)}
-                        </span>
-                      )}
+                <>
+                  {preview.length > 8 && (
+                    <div className="relative mb-2">
+                      <Icon
+                        name="search"
+                        className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
+                      />
+                      <input
+                        value={previewQuery}
+                        onChange={(e) => setPreviewQuery(e.target.value)}
+                        placeholder={t("在命中节点中搜索…")}
+                        aria-label={t("在命中节点中搜索…")}
+                        className={cn(inputCls, "h-8 py-0 pr-2 pl-8 text-[12px]")}
+                      />
                     </div>
-                  ))}
-                </div>
+                  )}
+                  {filteredPreview.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-line px-3 py-4 text-center text-[12px] text-muted">
+                      {t("没有匹配的节点")}
+                    </p>
+                  ) : (
+                    <div className="max-h-72 space-y-1 overflow-y-auto pr-1">
+                      {filteredPreview.map((n) => (
+                        <div
+                          key={n.id}
+                          className="flex items-center gap-2.5 rounded-lg border border-line bg-bg/30 px-3 py-1.5 text-[12px]"
+                        >
+                          <span className="min-w-0 flex-1 truncate font-medium text-fg">{n.name}</span>
+                          <Badge tone="cyan" className="shrink-0 rounded-md">
+                            {protocolLabel(n.protocol)}
+                          </Badge>
+                          <span className="hidden shrink-0 font-mono text-[11px] text-faint sm:inline">
+                            {n.server}:{n.port}
+                          </span>
+                          {n.subscriptionId && subName.get(n.subscriptionId) && (
+                            <span className="hidden max-w-28 shrink-0 truncate text-[11px] text-muted md:inline">
+                              {subName.get(n.subscriptionId)}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
             </section>
           </div>

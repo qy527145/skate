@@ -33,6 +33,10 @@ type Options struct {
 	Kernel string
 	// TUN enables a TUN inbound that captures all system traffic.
 	TUN bool
+	// AllowLan binds the user-facing mixed listener on all interfaces so
+	// other devices on the LAN can use this proxy. The probe listener stays
+	// on loopback regardless.
+	AllowLan bool
 	// GeoDir holds the bundled geodata files used to generate .srs rule sets
 	// for sing-box. RuleSetDir is where generated .srs files are cached.
 	GeoDir     string
@@ -72,6 +76,7 @@ type Result struct {
 	TestURL      string
 	Kernel       string
 	TUN          bool
+	AllowLan     bool
 	Warnings     []string
 }
 
@@ -312,10 +317,15 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 		}
 	}
 	res.TUN = opts.TUN
+	res.AllowLan = opts.AllowLan
+	bindAddress := "127.0.0.1"
+	if opts.AllowLan {
+		bindAddress = "*"
+	}
 	cfg := yamlConfig{
 		MixedPort:          opts.MixedPort,
-		AllowLan:           false,
-		BindAddress:        "127.0.0.1",
+		AllowLan:           opts.AllowLan,
+		BindAddress:        bindAddress,
 		Mode:               "rule",
 		LogLevel:           opts.LogLevel,
 		ExternalController: opts.Controller,

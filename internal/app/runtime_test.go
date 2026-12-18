@@ -398,3 +398,95 @@ func TestCanceledProbeLeavesResultsUntouched(t *testing.T) {
 		t.Fatalf("kernel should stay stopped: %+v", st)
 	}
 }
+
+func TestRuntimeSetAllowLanAndMixedPort(t *testing.T) {
+	core, _ := newRuntimeTestCore(t)
+	rt := NewRuntimeService(core)
+	st, err := rt.Start(strategy.BuiltinGlobalID, false)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if st.AllowLan {
+		t.Fatalf("allowLan should default to false: %+v", st)
+	}
+	port := st.MixedPort
+	if body, err := requestThroughProxy(port, "http://target.invalid/"); err != nil || !strings.HasPrefix(body, "via ") {
+		t.Fatalf("before allow-lan = %q, %v", body, err)
+	}
+
+	st, err = rt.SetAllowLan(true)
+	if err != nil {
+		t.Fatalf("set allow lan: %v", err)
+	}
+	if !st.Running || !st.AllowLan {
+		t.Fatalf("allow-lan status = %+v", st)
+	}
+	core.rtm.mu.Lock()
+	plan := core.rtm.plan
+	core.rtm.mu.Unlock()
+	if plan == nil || !plan.AllowLan {
+		t.Fatalf("plan = %+v", plan)
+	}
+	if body, err := requestThroughProxy(port, "http://target.invalid/"); err != nil || !strings.HasPrefix(body, "via ") {
+		t.Fatalf("after allow-lan = %q, %v", body, err)
+	}
+	st, err = rt.SetAllowLan(false)
+	if err != nil || st.AllowLan {
+		t.Fatalf("disable allow-lan: status=%+v err=%v", st, err)
+	}
+
+	newPort := freePortForTest(t)
+	if newPort == port {
+		t.Fatalf("free port equals current port %d", port)
+	}
+	st, err = rt.SetMixedPort(newPort)
+	if err != nil {
+		t.Fatalf("set mixed port: %v", err)
+	}
+	if !st.Running || st.MixedPort != newPort {
+		t.Fatalf("port status = %+v, want port %d", st, newPort)
+	}
+	if body, err := requestThroughProxy(newPort, "http://target.invalid/"); err != nil || !strings.HasPrefix(body, "via ") {
+		t.Fatalf("through new port = %q, %v", body, err)
+	}
+	if c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 200*time.Millisecond); err == nil {
+		c.Close()
+		t.Fatalf("old port %d still accepting connections", port)
+	}
+	if got := core.getSetting(settingMixedPort, ""); got != fmt.Sprint(newPort) {
+		t.Fatalf("persisted mixedPort = %q, want %d", got, newPort)
+	}
+
+	// An occupied port must fail without stopping the running proxy.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	busyPort := ln.Addr().(*net.TCPAddr).Port
+	defer ln.Close()
+	if _, err := rt.SetMixedPort(busyPort); err == nil {
+		t.Fatalf("expected occupied port %d to fail", busyPort)
+	}
+	st = rt.Status()
+	if !st.Running || st.MixedPort != newPort {
+		t.Fatalf("status after failed port change = %+v", st)
+	}
+	if body, err := requestThroughProxy(newPort, "http://target.invalid/"); err != nil || !strings.HasPrefix(body, "via ") {
+		t.Fatalf("after failed port change = %q, %v", body, err)
+	}
+
+	if _, err := rt.Stop(); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	nextPort := freePortForTest(t)
+	st, err = rt.SetMixedPort(nextPort)
+	if err != nil || st.Running {
+		t.Fatalf("set port while stopped: status=%+v err=%v", st, err)
+	}
+	if got := core.getSetting(settingMixedPort, ""); got != fmt.Sprint(nextPort) {
+		t.Fatalf("persisted mixedPort while stopped = %q, want %d", got, nextPort)
+	}
+	if _, err := rt.SetMixedPort(70000); err == nil {
+		t.Fatalf("expected invalid port error")
+	}
+}

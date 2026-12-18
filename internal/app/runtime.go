@@ -36,6 +36,7 @@ const (
 	settingDNSFallback    = "dnsFallback"
 	settingKernel         = "kernel"
 	settingTunMode        = "tunMode"
+	settingAllowLan       = "allowLan"
 
 	backendEmbedded = "embedded"
 	backendHelper   = "helper"
@@ -74,6 +75,7 @@ type RuntimeStatus struct {
 	Kernel               string      `json:"kernel,omitempty"`
 	KernelVersion        string      `json:"kernelVersion,omitempty"`
 	TUN                  bool        `json:"tun"`
+	AllowLan             bool        `json:"allowLan"`
 	StartedAt            int64       `json:"startedAt,omitempty"`
 	LastError            string      `json:"lastError,omitempty"`
 	Groups               []GroupView `json:"groups,omitempty"`
@@ -209,6 +211,10 @@ func (c *Core) tunSetting() bool {
 	return c.getSetting(settingTunMode, "0") == "1"
 }
 
+func (c *Core) allowLanSetting() bool {
+	return c.getSetting(settingAllowLan, "0") == "1"
+}
+
 func (r *runtimeManager) desiredBackend() string {
 	if r.core.tunSetting() && !IsElevated() {
 		return backendHelper
@@ -323,6 +329,7 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 		Selections: sel,
 		Kernel:     kernel,
 		TUN:        r.core.tunSetting(),
+		AllowLan:   r.core.allowLanSetting(),
 		GeoDir:     filepath.Join(base, "singbox", "geo"),
 		RuleSetDir: filepath.Join(base, "singbox", "rulesets"),
 	})
@@ -393,7 +400,12 @@ func (r *runtimeManager) start(strategyID string, systemProxy bool) (RuntimeStat
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
 	defer r.core.notifyState()
+	return r.startLocked(strategyID, systemProxy, 0)
+}
 
+// startLocked starts the proxy while the caller holds opMu. preferredPort <= 0
+// reads the configured mixed port.
+func (r *runtimeManager) startLocked(strategyID string, systemProxy bool, preferredPort int) (RuntimeStatus, error) {
 	r.mu.Lock()
 	already := r.running
 	r.mu.Unlock()
@@ -405,7 +417,10 @@ func (r *runtimeManager) start(strategyID string, systemProxy bool) (RuntimeStat
 		r.setError(err)
 		return r.status(), err
 	}
-	preferred := parsePortSetting(r.core, settingMixedPort, mihomo.DefaultMixedPort)
+	preferred := preferredPort
+	if preferred <= 0 {
+		preferred = parsePortSetting(r.core, settingMixedPort, mihomo.DefaultMixedPort)
+	}
 	mixedPort, err := mihomo.FreePort(preferred)
 	if err != nil {
 		r.setError(err)
@@ -443,7 +458,11 @@ func (r *runtimeManager) start(strategyID string, systemProxy bool) (RuntimeStat
 	_ = r.core.setSetting(settingActiveStrategy, strategyID)
 	_ = r.core.setSetting(settingSystemProxy, boolString(systemProxy))
 	if r.core.logs != nil {
-		r.core.logs.app("info", "代理已启动：策略「%s」，混合端口 127.0.0.1:%d，TUN=%v，系统代理=%v", st.Name, mixedPort, plan.TUN, systemProxy)
+		listenAddr := "127.0.0.1"
+		if plan.AllowLan {
+			listenAddr = "0.0.0.0"
+		}
+		r.core.logs.app("info", "代理已启动：策略「%s」，混合端口 %s:%d，TUN=%v，局域网可见=%v，系统代理=%v", st.Name, listenAddr, mixedPort, plan.TUN, plan.AllowLan, systemProxy)
 	}
 
 	if systemProxy {
@@ -860,6 +879,108 @@ func (r *runtimeManager) setTun(enabled bool) (RuntimeStatus, error) {
 	return r.status(), nil
 }
 
+// setAllowLan persists the LAN visibility setting and hot reloads the running
+// kernel so the mixed listener rebinds to all interfaces (or loopback).
+func (r *runtimeManager) setAllowLan(enabled bool) (RuntimeStatus, error) {
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	defer r.core.notifyState()
+
+	prev := r.core.allowLanSetting()
+	if err := r.core.setSetting(settingAllowLan, boolString(enabled)); err != nil {
+		return r.status(), err
+	}
+	r.mu.Lock()
+	running := r.running && !r.probeOnly && r.plan != nil
+	r.mu.Unlock()
+	if running {
+		if err := r.reloadRunningLocked(); err != nil {
+			_ = r.core.setSetting(settingAllowLan, boolString(prev))
+			r.setError(err)
+			return r.status(), err
+		}
+		if r.core.logs != nil {
+			r.core.logs.app("info", "局域网可见已%s", map[bool]string{true: "开启", false: "关闭"}[enabled])
+		}
+	}
+	return r.status(), nil
+}
+
+// setMixedPort persists the mixed port and, when the proxy is running,
+// restarts the kernel on the new port while preserving the system proxy
+// state. If the new port is unavailable or the kernel fails to start, the
+// previous port is restored.
+func (r *runtimeManager) setMixedPort(port int) (RuntimeStatus, error) {
+	if port <= 0 || port > 65535 {
+		return r.status(), fmt.Errorf("端口无效：%d", port)
+	}
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	defer r.core.notifyState()
+
+	r.mu.Lock()
+	running := r.running
+	probeOnly := r.probeOnly
+	strategyID := r.strategyID
+	plan := r.plan
+	sysEnabled := r.sysEnabled
+	r.mu.Unlock()
+
+	oldPort := parsePortSetting(r.core, settingMixedPort, mihomo.DefaultMixedPort)
+	if !running || probeOnly || plan == nil {
+		if err := r.core.setSetting(settingMixedPort, strconv.Itoa(port)); err != nil {
+			return r.status(), err
+		}
+		if r.core.logs != nil {
+			r.core.logs.app("info", "混合端口已设为 %d（下次开启代理时生效）", port)
+		}
+		return r.status(), nil
+	}
+	if plan.MixedPort == port {
+		if err := r.core.setSetting(settingMixedPort, strconv.Itoa(port)); err != nil {
+			return r.status(), err
+		}
+		return r.status(), nil
+	}
+	if free, err := mihomo.FreePort(port); err != nil {
+		return r.status(), err
+	} else if free != port {
+		return r.status(), fmt.Errorf("端口 %d 已被占用，请换一个端口", port)
+	}
+	if err := r.core.setSetting(settingMixedPort, strconv.Itoa(port)); err != nil {
+		return r.status(), err
+	}
+	if strategyID == "" {
+		strategyID = r.core.activeStrategyID()
+	}
+	if sysEnabled {
+		if err := r.disableSystemProxyLocked(); err != nil {
+			_ = r.core.setSetting(settingMixedPort, strconv.Itoa(oldPort))
+			return r.status(), err
+		}
+	}
+	r.stopKernelLocked()
+	st, err := r.startLocked(strategyID, sysEnabled, port)
+	if err == nil && st.MixedPort != port {
+		err = fmt.Errorf("端口 %d 已被占用，请换一个端口", port)
+		_ = r.disableSystemProxyLocked()
+		r.stopKernelLocked()
+	}
+	if err == nil {
+		if r.core.logs != nil {
+			r.core.logs.app("info", "混合端口已切换为 %d", port)
+		}
+		return st, nil
+	}
+	// Roll back to the previous port so a failed change never leaves the
+	// proxy stopped.
+	_ = r.core.setSetting(settingMixedPort, strconv.Itoa(oldPort))
+	if _, restoreErr := r.startLocked(strategyID, sysEnabled, oldPort); restoreErr != nil {
+		return r.status(), fmt.Errorf("修改端口失败：%v（恢复原端口也失败：%v）", err, restoreErr)
+	}
+	return r.status(), fmt.Errorf("修改端口失败：%w", err)
+}
+
 // shutdown stops everything on application exit.
 func (r *runtimeManager) shutdown() {
 	r.opMu.Lock()
@@ -905,8 +1026,10 @@ func (r *runtimeManager) status() RuntimeStatus {
 		kernelName = rtKernel
 	}
 	tunActive := r.core.tunSetting()
+	allowLan := r.core.allowLanSetting()
 	if running && plan != nil {
 		tunActive = plan.TUN
+		allowLan = plan.AllowLan
 	}
 	st := RuntimeStatus{
 		Running:              running,
@@ -919,6 +1042,7 @@ func (r *runtimeManager) status() RuntimeStatus {
 		Kernel:               kernelName,
 		KernelVersion:        kernelVersion,
 		TUN:                  tunActive,
+		AllowLan:             allowLan,
 		StartedAt:            startedAt,
 		LastError:            lastError,
 	}
@@ -1085,6 +1209,17 @@ func (s *RuntimeService) SetSystemProxy(enabled bool) (RuntimeStatus, error) {
 // SetTun turns TUN mode on or off, applying it immediately when running.
 func (s *RuntimeService) SetTun(enabled bool) (RuntimeStatus, error) {
 	return s.core.rtm.setTun(enabled)
+}
+
+// SetAllowLan exposes or hides the mixed listener on the LAN, applying the
+// change immediately when the proxy is running.
+func (s *RuntimeService) SetAllowLan(enabled bool) (RuntimeStatus, error) {
+	return s.core.rtm.setAllowLan(enabled)
+}
+
+// SetMixedPort stores the mixed port and restarts a running kernel on it.
+func (s *RuntimeService) SetMixedPort(port int) (RuntimeStatus, error) {
+	return s.core.rtm.setMixedPort(port)
 }
 
 // SelectGroup switches a select group to the given kernel proxy name.

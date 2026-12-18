@@ -161,6 +161,49 @@ export function Select({
   );
 }
 
+export function PortInput({
+  value,
+  onChange,
+  disabled,
+  ariaLabel,
+  placeholder,
+  className,
+  prefix = "127.0.0.1:",
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  ariaLabel?: string;
+  placeholder?: string;
+  className?: string;
+  prefix?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex h-[38px] w-full min-w-0 items-stretch overflow-hidden rounded-lg border border-line-strong bg-bg/50 transition-[border-color,box-shadow,background-color] duration-150 focus-within:border-accent focus-within:bg-bg focus-within:shadow-[0_0_0_3px_var(--focus-ring)]",
+        disabled && "opacity-50",
+        className,
+      )}
+    >
+      <span className="flex shrink-0 select-none items-center border-r border-line bg-panel-2/60 px-3 font-mono text-[12px] text-muted">
+        {prefix}
+      </span>
+      <input
+        value={value}
+        disabled={disabled}
+        inputMode="numeric"
+        autoComplete="off"
+        spellCheck={false}
+        aria-label={ariaLabel}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+        className="min-w-0 flex-1 bg-transparent px-3 font-mono text-[13px] tabular-nums text-fg outline-none placeholder:text-faint disabled:cursor-not-allowed"
+      />
+    </div>
+  );
+}
+
 export function Field({
   label,
   hint,
@@ -173,7 +216,7 @@ export function Field({
   className?: string;
 }) {
   return (
-    <label className={cn("block", className)}>
+    <label className={cn("block min-w-0", className)}>
       <span className="mb-1.5 block text-[12px] font-medium text-muted">{label}</span>
       {children}
       {hint && <span className="mt-1.5 block text-[11px] leading-relaxed text-faint">{hint}</span>}
@@ -187,12 +230,14 @@ export function Segmented<T extends string>({
   onChange,
   className,
   ariaLabel,
+  fill,
 }: {
   value: T;
   options: { id: T; label: ReactNode; disabled?: boolean }[];
   onChange: (v: T) => void;
   className?: string;
   ariaLabel?: string;
+  fill?: boolean;
 }) {
   return (
     <div
@@ -214,6 +259,7 @@ export function Segmented<T extends string>({
             onClick={() => onChange(o.id)}
             className={cn(
               "inline-flex h-7 items-center gap-1.5 rounded-lg px-3 text-[12px] font-medium transition-[background-color,color,box-shadow] duration-150 disabled:cursor-not-allowed disabled:opacity-40",
+              fill && "flex-1 justify-center",
               active
                 ? "bg-panel text-fg shadow-[0_1px_2px_rgba(0,0,0,0.18)] ring-1 ring-line-strong"
                 : "text-muted hover:text-fg",
