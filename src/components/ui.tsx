@@ -149,7 +149,7 @@ export function Select({
     <span className={cn("relative inline-flex", className)}>
       <select
         {...props}
-        className="h-8 w-full appearance-none rounded-lg border border-line-strong bg-bg/50 py-0 pr-8 pl-2.5 text-[13px] text-fg outline-none transition-[border-color,box-shadow] duration-150 hover:border-line-strong focus:border-accent focus:shadow-[0_0_0_3px_var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-50"
+        className="h-9 w-full appearance-none rounded-lg border border-line-strong bg-bg/50 py-0 pr-8 pl-2.5 text-[13px] text-fg outline-none transition-[border-color,box-shadow] duration-150 hover:border-line-strong focus:border-accent focus:shadow-[0_0_0_3px_var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-50"
       >
         {children}
       </select>
@@ -181,14 +181,12 @@ export function PortInput({
   return (
     <div
       className={cn(
-        "flex h-[38px] w-full min-w-0 items-stretch overflow-hidden rounded-lg border border-line-strong bg-bg/50 transition-[border-color,box-shadow,background-color] duration-150 focus-within:border-accent focus-within:bg-bg focus-within:shadow-[0_0_0_3px_var(--focus-ring)]",
+        "flex h-9 w-full min-w-0 items-center overflow-hidden rounded-lg border border-line-strong bg-bg/50 transition-[border-color,box-shadow,background-color] duration-150 focus-within:border-accent focus-within:bg-bg focus-within:shadow-[0_0_0_3px_var(--focus-ring)]",
         disabled && "opacity-50",
         className,
       )}
     >
-      <span className="flex shrink-0 select-none items-center border-r border-line bg-panel-2/60 px-3 font-mono text-[12px] text-muted">
-        {prefix}
-      </span>
+      <span className="shrink-0 select-none pl-3 font-mono text-[12px] text-faint">{prefix}</span>
       <input
         value={value}
         disabled={disabled}
@@ -198,7 +196,7 @@ export function PortInput({
         aria-label={ariaLabel}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
-        className="min-w-0 flex-1 bg-transparent px-3 font-mono text-[13px] tabular-nums text-fg outline-none placeholder:text-faint disabled:cursor-not-allowed"
+        className="min-w-0 flex-1 bg-transparent py-0 pr-3 pl-1.5 font-mono text-[13px] tabular-nums text-fg outline-none placeholder:text-faint disabled:cursor-not-allowed"
       />
     </div>
   );

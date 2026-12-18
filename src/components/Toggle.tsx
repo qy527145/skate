@@ -28,7 +28,7 @@ export function Toggle({
     >
       <span
         aria-hidden="true"
-        style={{ transform: checked ? "translateX(20px)" : "translateX(0)" }}
+        style={{ transform: checked ? "translateX(18px)" : "translateX(0)" }}
         className="pointer-events-none block size-[18px] rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.4),0_0_0_0.5px_rgba(0,0,0,0.08)] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]"
       />
     </button>

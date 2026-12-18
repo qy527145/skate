@@ -373,6 +373,7 @@ export function Settings() {
   );
 
   const cardIcon = (name: IconName) => <Icon name={name} className="size-4" />;
+  const listenHost = form.allowLan ? status?.lanIp || "0.0.0.0" : "127.0.0.1";
 
   return (
     <div className="mx-auto w-full max-w-4xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
@@ -418,13 +419,21 @@ export function Settings() {
             <div className="grid gap-4 sm:grid-cols-2">
               <Field
                 label={t("本地混合端口")}
-                hint={t("修改后立即生效；代理运行中会重启内核并保留系统代理状态。")}
+                hint={
+                  form.allowLan
+                    ? t("局域网可见：其他设备可通过 {host}:{port} 使用代理。", {
+                        host: listenHost,
+                        port: form.mixedPort || "7890",
+                      })
+                    : t("修改后立即生效；代理运行中会重启内核并保留系统代理状态。")
+                }
               >
                 <PortInput
                   value={form.mixedPort}
                   onChange={(value) => setForm((f) => ({ ...f, mixedPort: value }))}
                   ariaLabel={t("本地混合端口")}
                   placeholder="7890"
+                  prefix={`${listenHost}:`}
                 />
               </Field>
               <Field label={t("日志级别")} hint={t("仅影响诊断输出，默认 info 即可。")}>

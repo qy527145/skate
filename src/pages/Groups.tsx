@@ -12,7 +12,7 @@ import {
 } from "../mygo";
 import { PageHeader } from "../components/Card";
 import { Icon, type IconName } from "../components/Icon";
-import { NodePicker } from "../components/NodePicker";
+import { NodeList } from "../components/NodeList";
 import {
   Alert,
   Badge,
@@ -592,7 +592,7 @@ export function Groups() {
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
+      <div className="grid grid-cols-[200px_minmax(0,1fr)] gap-3 sm:grid-cols-[230px_minmax(0,1fr)] sm:gap-4 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]">
         {/* Group list */}
         <aside className="min-w-0 space-y-2 lg:sticky lg:top-6 lg:self-start">
           <div className="flex items-center justify-between px-1">
@@ -637,7 +637,7 @@ export function Groups() {
                       <span className="absolute top-3 bottom-3 left-0 w-[3px] rounded-r-full bg-accent shadow-[0_0_8px_var(--color-accent)]" />
                     )}
                     <div className="flex items-center gap-2">
-                      <span className="truncate text-[13px] font-semibold text-fg">{g.name}</span>
+                      <span className="min-w-0 truncate text-[13px] font-semibold text-fg">{g.name}</span>
                       {g.builtin && (
                         <Badge tone={g.edited ? "warn" : "neutral"}>{g.edited ? t("已修改") : t("内置")}</Badge>
                       )}
@@ -821,17 +821,29 @@ export function Groups() {
               <FieldErrors v={validation} field="mode" />
 
               {draft.mode === "select" && preview.length > 0 && (
-                <div className="mt-4 max-w-sm">
-                  <FormLabel>{t("默认选中节点")}</FormLabel>
-                  <NodePicker
+                <div className="mt-4">
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[12px] font-medium text-muted">{t("默认选中节点")}</span>
+                    <span className="text-[11px] text-faint">{t("点击列表中的节点即可设为默认")}</span>
+                  </div>
+                  <NodeList
+                    className="max-w-xl"
                     value={draft.defaultNodeId ?? ""}
                     options={[
                       { id: "", name: t("组内第一个节点（默认）") },
-                      ...preview.map((n) => ({ id: n.id, name: n.name })),
+                      ...preview.map((n) => ({
+                        id: n.id,
+                        name: n.name,
+                        meta: (
+                          <Badge tone="cyan" className="shrink-0 rounded-md">
+                            {protocolLabel(n.protocol)}
+                          </Badge>
+                        ),
+                      })),
                     ]}
                     onChange={(id) => patch({ defaultNodeId: id })}
-                    leadingDot={false}
                     ariaLabel={t("默认选中节点")}
+                    maxHeightClassName="max-h-56"
                   />
                   <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
                     {t("没有手动指定节点时使用它；在总览页手动切换后会记住你的选择。")}

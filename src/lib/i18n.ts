@@ -563,6 +563,11 @@ const EN: Record<string, string> = {
   "引用 {groups} 个代理组 · {rules} 条规则": "{groups} groups · {rules} rules",
   "策略只负责路由规则与默认出口；代理组在「代理组」页独立管理，规则里可以直接选择任一代理组作为出口。": "Strategies only define routing rules and the final exit; proxy groups are managed on the Groups page and any group can be picked as a rule exit.",
   "规则从上到下依次匹配，命中第一条后按它的动作转发；可拖动左侧 ⋮⋮ 调整顺序。出口可选择任意代理组。": "Rules match from top to bottom; the first match applies. Drag ⋮⋮ on the left to reorder. Any proxy group can be the exit.",
+  // Inline node list and LAN host hints
+  "其他设备可用 {host}:{port} 连接": "Other devices can connect via {host}:{port}",
+  "点击节点即可切换": "Click a node to switch",
+  "点击列表中的节点即可设为默认": "Click a node in the list to set it as default",
+  "局域网可见：其他设备可通过 {host}:{port} 使用代理。": "LAN visible: other devices can use the proxy at {host}:{port}.",
 };
 
 export function translate(lang: Lang, zh: string, params?: Record<string, string | number>): string {

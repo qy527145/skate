@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -76,6 +77,7 @@ type RuntimeStatus struct {
 	KernelVersion        string      `json:"kernelVersion,omitempty"`
 	TUN                  bool        `json:"tun"`
 	AllowLan             bool        `json:"allowLan"`
+	LanIP                string      `json:"lanIp,omitempty"`
 	StartedAt            int64       `json:"startedAt,omitempty"`
 	LastError            string      `json:"lastError,omitempty"`
 	Groups               []GroupView `json:"groups,omitempty"`
@@ -213,6 +215,21 @@ func (c *Core) tunSetting() bool {
 
 func (c *Core) allowLanSetting() bool {
 	return c.getSetting(settingAllowLan, "0") == "1"
+}
+
+// lanIPv4 returns this machine's primary LAN IPv4 address, or "" when it
+// cannot be determined. The UDP dial does not send any packets; it only asks
+// the OS which source address would be used.
+func lanIPv4() string {
+	conn, err := net.DialTimeout("udp4", "8.8.8.8:80", 150*time.Millisecond)
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+	if addr, ok := conn.LocalAddr().(*net.UDPAddr); ok && addr.IP != nil && !addr.IP.IsLoopback() {
+		return addr.IP.String()
+	}
+	return ""
 }
 
 func (r *runtimeManager) desiredBackend() string {
@@ -1031,6 +1048,7 @@ func (r *runtimeManager) status() RuntimeStatus {
 		tunActive = plan.TUN
 		allowLan = plan.AllowLan
 	}
+	lanIP := lanIPv4()
 	st := RuntimeStatus{
 		Running:              running,
 		Phase:                phase,
@@ -1043,6 +1061,7 @@ func (r *runtimeManager) status() RuntimeStatus {
 		KernelVersion:        kernelVersion,
 		TUN:                  tunActive,
 		AllowLan:             allowLan,
+		LanIP:                lanIP,
 		StartedAt:            startedAt,
 		LastError:            lastError,
 	}

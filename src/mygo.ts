@@ -344,6 +344,7 @@ export interface RuntimeStatus {
   kernelVersion?: string;
   tun: boolean;
   allowLan: boolean;
+  lanIp?: string;
   startedAt?: number;
   lastError?: string;
   groups?: GroupView[];

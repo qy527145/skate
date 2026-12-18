@@ -14,7 +14,7 @@ import {
 } from "../mygo";
 import { Card, PageHeader } from "../components/Card";
 import { Modal } from "../components/Modal";
-import { NodePicker } from "../components/NodePicker";
+import { NodeList } from "../components/NodeList";
 import { Toggle } from "../components/Toggle";
 import { Icon } from "../components/Icon";
 import {
@@ -75,46 +75,58 @@ function GroupRow({
 }) {
   const members = group.members ?? [];
   const isSelect = group.type === "select";
-  const options = members.map((m) => ({
-    id: m.nodeId,
-    name: m.name,
-    meta: <DelayBadge test={tests[m.nodeId]?.delay} />,
-  }));
-  return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-2.5 py-3 first:pt-0 last:pb-0">
-      <div className="min-w-0 flex-1 basis-40">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="truncate text-[13px] font-medium text-fg">{group.name}</span>
-          <Badge tone={isSelect ? "accent" : "cyan"}>{t(GROUP_TYPE_LABEL[group.type] ?? group.type)}</Badge>
-          <span className="text-[11px] text-faint">{t("{n} 个节点", { n: members.length })}</span>
-        </div>
-        {!isSelect && (
+  if (!isSelect) {
+    return (
+      <li className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0">
+        <div className="min-w-0 flex-1 basis-40">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="truncate text-[13px] font-medium text-fg">{group.name}</span>
+            <Badge tone="cyan">{t(GROUP_TYPE_LABEL[group.type] ?? group.type)}</Badge>
+            <span className="text-[11px] text-faint">{t("{n} 个节点", { n: members.length })}</span>
+          </div>
           <p className="mt-1 truncate text-[11px] text-muted">
             {t("当前")} <span className="font-medium text-fg">{group.now || "—"}</span>
           </p>
-        )}
-      </div>
-      {isSelect ? (
-        members.length > 0 ? (
-          <NodePicker
-            value={group.nowNodeId ?? ""}
-            options={options}
-            onChange={(nodeID) => onSelect(group.id, nodeID)}
-            disabled={busy}
-            pending={pendingNodeId}
-            ariaLabel={t("切换「{name}」的节点", { name: group.name })}
-            className="w-full sm:w-64"
-          />
-        ) : (
-          <Badge tone="warn">{t("组内没有可用节点")}</Badge>
-        )
-      ) : (
+        </div>
         <Badge
           tone="neutral"
           className="max-w-full truncate rounded-lg px-2.5 py-1 font-mono text-[12px] sm:max-w-64"
         >
           {group.now || "—"}
         </Badge>
+      </li>
+    );
+  }
+  const options = members.map((m) => ({
+    id: m.nodeId,
+    name: m.name,
+    meta: <DelayBadge test={tests[m.nodeId]?.delay} />,
+  }));
+  return (
+    <li className="py-3 first:pt-0 last:pb-0">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="truncate text-[13px] font-medium text-fg">{group.name}</span>
+        <Badge tone="accent">{t("手动选择")}</Badge>
+        <span className="text-[11px] text-faint">{t("{n} 个节点", { n: members.length })}</span>
+        <span className="ml-auto text-[11px] text-muted">{t("点击节点即可切换")}</span>
+      </div>
+      {members.length > 0 ? (
+        <NodeList
+          className="mt-2"
+          value={group.nowNodeId ?? ""}
+          options={options}
+          onChange={(nodeID) => {
+            onSelect(group.id, nodeID);
+          }}
+          disabled={busy}
+          pending={pendingNodeId}
+          ariaLabel={t("切换「{name}」的节点", { name: group.name })}
+          maxHeightClassName="max-h-48"
+        />
+      ) : (
+        <div className="mt-2">
+          <Badge tone="warn">{t("组内没有可用节点")}</Badge>
+        </div>
       )}
     </li>
   );
@@ -341,6 +353,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
   const tunChecked = running ? (status?.tun ?? false) : prefLoaded && prefTun;
   const allowLanChecked = status?.allowLan ?? (prefLoaded && prefAllowLan);
   const currentPort = running && status?.mixedPort ? status.mixedPort : prefPort;
+  const listenHost = allowLanChecked ? status?.lanIp || "0.0.0.0" : "127.0.0.1";
   const enabledSubs = subs.filter((s) => s.enabled).length;
 
   const loadOfflineGroups = useCallback(async (strategyID: string) => {
@@ -631,9 +644,9 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                           running ? "text-fg" : "text-muted",
                         )}
                       >
-                        127.0.0.1:{currentPort}
+                        {listenHost}:{currentPort}
                       </span>
-                      <CopyButton text={`127.0.0.1:${currentPort}`} label={t("复制端口")} />
+                      <CopyButton text={`${listenHost}:${currentPort}`} label={t("复制端口")} />
                       <IconButton icon="edit" label={t("修改端口")} size="sm" onClick={openPortModal} />
                       <span>{running ? t("本地混合端口") : t("本地混合端口（下次启动使用）")}</span>
                       {allowLanChecked && <Badge tone="cyan">{t("局域网可见")}</Badge>}
@@ -742,7 +755,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                   <div className="min-w-0">
                     <div className="text-[13px] font-medium text-fg">{t("混合端口")}</div>
                     <div className="mt-0.5 truncate font-mono text-[12px] text-muted tabular-nums">
-                      127.0.0.1:{currentPort}
+                      {listenHost}:{currentPort}
                     </div>
                   </div>
                 </div>
@@ -751,7 +764,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                     <Icon name="edit" className="size-3" />
                     {t("修改端口")}
                   </button>
-                  <CopyButton text={`127.0.0.1:${currentPort}`} label={t("复制端口")} />
+                  <CopyButton text={`${listenHost}:${currentPort}`} label={t("复制端口")} />
                 </div>
               </div>
 
@@ -779,7 +792,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                 </div>
                 <div className="text-[11px] text-faint">
                   {allowLanChecked
-                    ? t("监听 0.0.0.0:{port}", { port: currentPort })
+                    ? t("其他设备可用 {host}:{port} 连接", { host: listenHost, port: currentPort })
                     : t("仅监听本机 127.0.0.1")}
                 </div>
               </div>
