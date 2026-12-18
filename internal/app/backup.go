@@ -11,9 +11,10 @@ import (
 	"github.com/egoist/mygo"
 
 	"skate/internal/model"
+	"skate/internal/strategy"
 )
 
-const backupVersion = 1
+const backupVersion = 2
 
 // BackupData is the portable snapshot written by export and accepted by
 // import. Node credentials and subscription URLs are only present when the
@@ -23,11 +24,23 @@ type BackupData struct {
 	App           string                       `json:"app"`
 	ExportedAt    int64                        `json:"exportedAt"`
 	IncludeNodes  bool                         `json:"includeNodes"`
+	Groups        []BackupGroup                `json:"groups,omitempty"`
 	Strategies    []BackupStrategy             `json:"strategies"`
 	Selections    map[string]map[string]string `json:"selections,omitempty"`
 	Settings      map[string]string            `json:"settings,omitempty"`
 	Subscriptions []BackupSubscription         `json:"subscriptions,omitempty"`
 	Nodes         []BackupNode                 `json:"nodes,omitempty"`
+}
+
+// BackupGroup is one proxy group row in a backup. Pristine built-ins are
+// omitted because the app recreates them on startup.
+type BackupGroup struct {
+	ID       string      `json:"id"`
+	Group    model.Group `json:"group"`
+	Builtin  bool        `json:"builtin"`
+	Edited   bool        `json:"edited"`
+	BasedOn  string      `json:"basedOn,omitempty"`
+	Position int         `json:"position"`
 }
 
 // BackupStrategy is one strategy row in a backup.
@@ -67,6 +80,7 @@ type BackupNode struct {
 
 // ImportResult summarizes what an import changed.
 type ImportResult struct {
+	Groups        int `json:"groups"`
 	Strategies    int `json:"strategies"`
 	Selections    int `json:"selections"`
 	Settings      int `json:"settings"`
@@ -95,6 +109,37 @@ func (s *DataService) Export(includeNodes bool) (string, error) {
 		Selections:   map[string]map[string]string{},
 		Settings:     map[string]string{},
 		Strategies:   []BackupStrategy{},
+	}
+
+	groupRows, err := st.DB().Query(`SELECT id, builtin, edited, based_on, position, data FROM proxy_groups ORDER BY position, id`)
+	if err != nil {
+		return "", fmt.Errorf("读取代理组失败：%w", err)
+	}
+	for groupRows.Next() {
+		var b BackupGroup
+		var builtin, edited int
+		var raw string
+		if err := groupRows.Scan(&b.ID, &builtin, &edited, &b.BasedOn, &b.Position, &raw); err != nil {
+			groupRows.Close()
+			return "", err
+		}
+		b.Builtin = builtin != 0
+		b.Edited = edited != 0
+		if b.Builtin && !b.Edited {
+			continue // pristine builtins are recreated by the app
+		}
+		if err := json.Unmarshal([]byte(raw), &b.Group); err != nil {
+			groupRows.Close()
+			return "", fmt.Errorf("代理组 %q 数据损坏：%w", b.ID, err)
+		}
+		if b.Group.ID == "" {
+			b.Group.ID = b.ID
+		}
+		data.Groups = append(data.Groups, b)
+	}
+	groupRows.Close()
+	if err := groupRows.Err(); err != nil {
+		return "", err
 	}
 
 	rows, err := st.DB().Query(`SELECT id, builtin, edited, based_on, position, data FROM strategies ORDER BY position, id`)
@@ -233,7 +278,7 @@ func (s *DataService) Import(payload string) (ImportResult, error) {
 	if data.Version <= 0 || data.Version > backupVersion {
 		return ImportResult{}, fmt.Errorf("不支持的备份版本：%d", data.Version)
 	}
-	if len(data.Strategies) == 0 && len(data.Settings) == 0 && len(data.Nodes) == 0 && len(data.Subscriptions) == 0 {
+	if len(data.Groups) == 0 && len(data.Strategies) == 0 && len(data.Settings) == 0 && len(data.Nodes) == 0 && len(data.Subscriptions) == 0 {
 		return ImportResult{}, errors.New("备份文件里没有可导入的内容")
 	}
 	st, err := s.core.db()
@@ -248,6 +293,35 @@ func (s *DataService) Import(payload string) (ImportResult, error) {
 
 	now := time.Now().Unix()
 	var res ImportResult
+	for _, b := range data.Groups {
+		id := strings.TrimSpace(b.ID)
+		if id == "" {
+			id = strings.TrimSpace(b.Group.ID)
+		}
+		if id == "" {
+			continue
+		}
+		g := b.Group.Clone()
+		g.ID = id
+		if strings.TrimSpace(g.Name) == "" {
+			g.Name = "导入代理组"
+		}
+		raw, err := json.Marshal(g)
+		if err != nil {
+			return ImportResult{}, err
+		}
+		edited := 0
+		if b.Edited || !b.Builtin {
+			edited = 1
+		}
+		if _, err := tx.Exec(`INSERT INTO proxy_groups(id,name,builtin,edited,based_on,position,data,created_at,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?)
+			ON CONFLICT(id) DO UPDATE SET name=excluded.name, builtin=excluded.builtin, edited=excluded.edited, based_on=excluded.based_on, position=excluded.position, data=excluded.data, updated_at=excluded.updated_at`,
+			id, g.Name, boolInt(b.Builtin), edited, b.BasedOn, b.Position, string(raw), now, now); err != nil {
+			return ImportResult{}, err
+		}
+		res.Groups++
+	}
 	for _, b := range data.Strategies {
 		id := strings.TrimSpace(b.ID)
 		if id == "" {
@@ -264,6 +338,32 @@ func (s *DataService) Import(payload string) (ImportResult, error) {
 		stModel.ID = id
 		stModel.Name = name
 		stModel.Builtin = b.Builtin
+		// Older backups embed group definitions in strategies; move them into
+		// the independent group library and strip them from the strategy.
+		for _, g := range stModel.Groups {
+			g = g.Clone()
+			strategy.NormalizeGroup(&g)
+			if g.ID == "" {
+				continue
+			}
+			var exists int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM proxy_groups WHERE id=?`, g.ID).Scan(&exists); err != nil {
+				return ImportResult{}, err
+			}
+			if exists > 0 {
+				continue
+			}
+			rawG, err := json.Marshal(g)
+			if err != nil {
+				return ImportResult{}, err
+			}
+			if _, err := tx.Exec(`INSERT INTO proxy_groups(id,name,builtin,edited,based_on,position,data,created_at,updated_at)
+				VALUES(?,?,?,0,'',0,?,?,?)`, g.ID, g.Name, boolInt(strategy.IsBuiltinGroup(g.ID)), string(rawG), now, now); err != nil {
+				return ImportResult{}, err
+			}
+			res.Groups++
+		}
+		stModel.Groups = nil
 		raw, err := json.Marshal(stModel)
 		if err != nil {
 			return ImportResult{}, err

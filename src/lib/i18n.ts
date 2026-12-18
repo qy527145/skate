@@ -51,6 +51,8 @@ const EN: Record<string, string> = {
     "This platform does not support automatic system proxy setup. Enter the local port above in system settings.",
   "在「策略」页编辑代理组与路由规则，切换后立即生效。":
     "Edit proxy groups and routing rules on the Strategies page; changes apply immediately.",
+  "在「代理组」页管理出口，在「策略」页编辑路由规则，切换后立即生效。":
+    "Manage exits on the Groups page and routing rules on the Strategies page; changes apply immediately.",
   "实时流量": "Live traffic",
   "每秒钟更新，蓝色为下行，绿色虚线为上行。": "Updates every second: blue is download, green dashed is upload.",
   "开启代理后显示实时速率。": "Live rates appear when the proxy is running.",
@@ -182,6 +184,10 @@ const EN: Record<string, string> = {
   "合并并覆盖同 ID 的策略与节点。": "Merges and replaces strategies/nodes with the same ID.",
   "完整备份会包含节点凭据与订阅地址，请妥善保管。继续导出吗？":
     "A full backup contains node credentials and subscription URLs. Continue?",
+  "导入会覆盖同 ID 的代理组、策略与节点并合并其他配置，继续吗？":
+    "Import overwrites groups, strategies and nodes with the same ID and merges other settings. Continue?",
+  "导入完成：代理组 {groups}、策略 {strategies}、设置 {settings}、订阅 {subscriptions}、节点 {nodes}":
+    "Import complete: {groups} groups, {strategies} strategies, {settings} settings, {subscriptions} subscriptions, {nodes} nodes",
   "导入会覆盖同 ID 的策略与节点并合并其他配置，继续吗？":
     "Importing replaces strategies/nodes with the same ID and merges other settings. Continue?",
   "已导出到 {path}": "Exported to {path}",
@@ -529,6 +535,72 @@ const RULE_TEXT_EXACT: Record<string, string> = {
   "直连": "Direct",
   "拒绝": "Reject",
   "未设置": "Not set",
+  "引用 {groups} 个代理组 · {rules} 条规则": "{groups} groups · {rules} rules",
+  "新建": "New",
+  "新建代理组": "New group",
+  "新代理组": "New group",
+  "新代理组 {n}": "New group {n}",
+  "有尚未保存的修改，确定放弃并新建吗？": "You have unsaved changes. Discard them and create a new group?",
+  "没有手动指定节点时使用它；在总览页手动切换后会记住你的选择。":
+    "Used when no node has been picked manually; switching on the Overview page remembers your choice.",
+  // Proxy groups library
+  "主导航": "Primary navigation",
+  "本地代理控制台": "Local proxy console",
+  "代理运行中": "Proxy running",
+  "代理未运行": "Proxy stopped",
+  "数据仅保存在本机": "Data stays on this device",
+  "前往总览": "Go to Overview",
+  "前往策略页": "Go to Strategies",
+  "{n} 个组": "{n} groups",
+  "{n} 个节点": "{n} nodes",
+  "代理组库": "Group library",
+  "代理组：": "Proxy group: ",
+  "内置代理组": "Built-in group",
+  "自定义代理组": "Custom group",
+  "已修改": "Modified",
+  "删除代理组": "Delete group",
+  "复制为新组": "Duplicate group",
+  "管理代理组": "Manage groups",
+  "代理组正被策略引用，无法删除": "This group is referenced by a strategy and cannot be deleted",
+  "代理组独立于策略管理：按正则筛选节点并决定组内选路方式。策略的路由规则和默认出口直接引用这里的代理组。":
+    "Groups are managed independently of strategies: filter nodes by regex and choose how the group picks a member. Strategy rules and the final exit reference groups from here.",
+  "内置按地区预设的正则组，可以直接复制后改成自己的筛选规则。":
+    "Region presets use built-in regex patterns; copy one and customize it for your own filters.",
+  "组内选路方式": "Group selection mode",
+  "命中预览": "Matched nodes",
+  "命中 {n} 个节点": "{n} matched nodes",
+  "节点筛选": "Node filters",
+  "包含正则任一命中即加入；排除正则命中则剔除；手动补充的节点始终保留。":
+    "Any matching include regex adds a node; matching exclude regex removes it; manually added nodes are always kept.",
+  "实时计算当前正则与筛选条件匹配到的启用节点。":
+    "Shows enabled nodes matching the current regex and filters in real time.",
+  "当前没有匹配到任何启用的节点。调整包含正则，或先在「节点」页启用节点。":
+    "No enabled nodes match yet. Adjust the include regex, or enable nodes on the Nodes page.",
+  "添加节点": "Add node",
+  "被 {n} 个策略引用": "Used by {n} strategies",
+  "被这些策略引用：": "Referenced by:",
+  "确定删除这个自定义代理组吗？此操作不可撤销。": "Delete this custom proxy group? This cannot be undone.",
+  "确定把内置代理组恢复为默认内容吗？你的修改将丢失。":
+    "Restore this built-in group to its default definition? Your changes will be lost.",
+  "还没有可用的代理组，请先到「代理组」页创建。": "No proxy groups yet. Create one on the Groups page first.",
+  "策略只负责路由规则与默认出口；代理组在「代理组」页独立管理，规则里可以直接选择任一代理组作为出口。":
+    "Strategies only define routing rules and the final exit. Groups are managed on the Groups page and can be picked as an exit in any rule.",
+  "规则从上到下依次匹配，命中第一条后按它的动作转发；可拖动左侧 ⋮⋮ 调整顺序。出口可选择任意代理组。":
+    "Rules are evaluated top to bottom; the first match decides forwarding. Drag the handle to reorder. Any proxy group can be the exit.",
+  // Dashboard & settings strings added in the UI refresh
+  "点击电源按钮可停止代理。": "Click the power button to stop the proxy.",
+  "点击电源按钮开启代理。": "Click the power button to start the proxy.",
+  "复制端口": "Copy port",
+  "开启代理时同时设置系统代理。": "Also set the system proxy when starting the proxy.",
+  "接管全部系统流量，切换会重启内核。": "Captures all system traffic; toggling restarts the core.",
+  "全选": "Select all",
+  "取消全选": "Clear selection",
+  "添加子条件": "Add sub-condition",
+  "添加规则": "Add rule",
+  "实时日志流": "Live log stream",
+  "经本地代理拉取": "Fetch through local proxy",
+  "会先拉取并解析预览，确认无误后再保存。": "Fetches and parses a preview first; save after confirming.",
+  "仅影响诊断输出，默认 info 即可。": "Only affects diagnostics output; info is fine by default.",
 };
 
 const RULE_TEXT_PATTERNS: [RegExp, (...args: string[]) => string][] = [

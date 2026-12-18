@@ -60,17 +60,23 @@ func TestRuleTestDraftAndResolve(t *testing.T) {
 	core, _ := newRuntimeTestCore(t)
 	svc := NewRuleTestService(core)
 
+	g := NewGroupsService(core).Save(model.Group{
+		Name:   "出口",
+		Mode:   model.GroupModeSelect,
+		Source: model.GroupSource{IncludeRegex: []string{".*"}},
+	})
+	if !g.OK {
+		t.Fatalf("save group: %s", g.Error)
+	}
+	gid := g.Detail.Group.ID
 	draft := model.Strategy{
 		ID:   "custom:draft",
 		Name: "草稿",
-		Groups: []model.Group{
-			{ID: "g1", Name: "出口", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
-		},
 		Rules: []model.Rule{
 			{ID: "r_lan", Enabled: true, Match: model.Match{Type: model.MatchGeoIP, Value: "lan"}, Action: model.Action{Type: model.ActionDirect}},
-			{ID: "r_test", Enabled: true, Match: model.Match{Type: model.MatchDomainSuffix, Values: []string{"Example.COM"}}, Action: model.Action{Type: model.ActionProxy, GroupID: "g1"}},
+			{ID: "r_test", Enabled: true, Match: model.Match{Type: model.MatchDomainSuffix, Values: []string{"Example.COM"}}, Action: model.Action{Type: model.ActionProxy, GroupID: gid}},
 		},
-		Final: model.Action{Type: model.ActionProxy, GroupID: "g1"},
+		Final: model.Action{Type: model.ActionProxy, GroupID: gid},
 	}
 	res, err := svc.Test(context.Background(), RuleTestRequest{Input: "https://a.example.com:8443/x", Strategy: &draft, StrategyID: strategy.BuiltinRuleID})
 	if err != nil {
@@ -109,17 +115,22 @@ func TestRuleTestDraftAndResolve(t *testing.T) {
 func TestRuleTestGeoRulesUseBundledData(t *testing.T) {
 	core, _ := newRuntimeTestCore(t)
 	svc := NewRuleTestService(core)
+	g := NewGroupsService(core).Save(model.Group{
+		Name:   "地理出口",
+		Mode:   model.GroupModeSelect,
+		Source: model.GroupSource{IncludeRegex: []string{".*"}},
+	})
+	if !g.OK {
+		t.Fatalf("save group: %s", g.Error)
+	}
 	draft := model.Strategy{
 		ID:   "custom:geo",
 		Name: "地理",
-		Groups: []model.Group{
-			{ID: "g1", Name: "代理", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
-		},
 		Rules: []model.Rule{
 			{ID: "r_site", Enabled: true, Match: model.Match{Type: model.MatchGeoSite, Value: "cn"}, Action: model.Action{Type: model.ActionDirect}},
 			{ID: "r_ip", Enabled: true, Match: model.Match{Type: model.MatchGeoIP, Value: "cn"}, Action: model.Action{Type: model.ActionDirect}},
 		},
-		Final: model.Action{Type: model.ActionProxy, GroupID: "g1"},
+		Final: model.Action{Type: model.ActionProxy, GroupID: g.Detail.Group.ID},
 	}
 	res, err := svc.Test(context.Background(), RuleTestRequest{Input: "www.qq.com", Strategy: &draft})
 	if err != nil {
@@ -186,19 +197,25 @@ func TestRuleTestExitWithRunningKernel(t *testing.T) {
 	svc := NewRuleTestService(core)
 
 	// Build and activate a strategy with a select group and a url-test group.
+	groups := NewGroupsService(core)
+	selGroup := groups.Save(model.Group{Name: "手动", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}})
+	if !selGroup.OK {
+		t.Fatalf("save select group: %s", selGroup.Error)
+	}
+	autoGroup := groups.Save(model.Group{Name: "自动", Mode: model.GroupModeURLTest, Source: model.GroupSource{IncludeRegex: []string{".*"}}})
+	if !autoGroup.OK {
+		t.Fatalf("save auto group: %s", autoGroup.Error)
+	}
+	gSel, gAuto := selGroup.Detail.Group.ID, autoGroup.Detail.Group.ID
 	cp, err := strats.Copy(strategy.BuiltinGlobalID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := cp.Strategy
-	s.Groups = []model.Group{
-		{ID: "g_sel", Name: "手动", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
-		{ID: "g_auto", Name: "自动", Mode: model.GroupModeURLTest, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
-	}
 	s.Rules = []model.Rule{
-		{ID: "r_a", Enabled: true, Match: model.Match{Type: model.MatchDomainSuffix, Values: []string{"a.test"}}, Action: model.Action{Type: model.ActionProxy, GroupID: "g_auto"}},
+		{ID: "r_a", Enabled: true, Match: model.Match{Type: model.MatchDomainSuffix, Values: []string{"a.test"}}, Action: model.Action{Type: model.ActionProxy, GroupID: gAuto}},
 	}
-	s.Final = model.Action{Type: model.ActionProxy, GroupID: "g_sel"}
+	s.Final = model.Action{Type: model.ActionProxy, GroupID: gSel}
 	res := strats.Save(s)
 	if !res.OK {
 		t.Fatalf("save: %+v", res)
@@ -218,7 +235,7 @@ func TestRuleTestExitWithRunningKernel(t *testing.T) {
 	}
 
 	// Offline selection persists; running kernel follows it.
-	if err := strats.SelectNode(id, "g_sel", idB); err != nil {
+	if err := strats.SelectNode(id, gSel, idB); err != nil {
 		t.Fatalf("select node: %v", err)
 	}
 
@@ -244,7 +261,7 @@ func TestRuleTestExitWithRunningKernel(t *testing.T) {
 	if out.Evaluation.HitRuleID != "r_a" {
 		t.Fatalf("hit = %+v", out.Evaluation.Steps)
 	}
-	if out.Exit.GroupID != "g_auto" || out.Exit.NodeID == "" || out.Exit.NodeSource != "auto" {
+	if out.Exit.GroupID != gAuto || out.Exit.NodeID == "" || out.Exit.NodeSource != "auto" {
 		t.Fatalf("url-test live exit = %+v", out.Exit)
 	}
 	if !strings.Contains(out.Exit.Note, "运行时") {

@@ -84,6 +84,19 @@ export interface Group {
   defaultNodeId?: string;
 }
 
+/**
+ * GroupDetail is a full proxy group with live validation, matched nodes and
+ * the strategies that reference it.
+ */
+export interface GroupDetail {
+  group: Group;
+  builtin: boolean;
+  edited: boolean;
+  basedOn?: string;
+  validation: GroupValidation;
+  usedBy: GroupUsage[];
+}
+
 /** GroupMember maps a group member node to its kernel proxy name. */
 export interface GroupMember {
   nodeId: string;
@@ -102,12 +115,49 @@ export interface GroupPreview {
   nodes: Node[];
 }
 
+/**
+ * GroupSaveResult is returned by Save so the caller always receives the
+ * validation result even when the save was refused.
+ */
+export interface GroupSaveResult {
+  ok: boolean;
+  detail: GroupDetail;
+  error?: string;
+}
+
 export interface GroupSource {
   includeRegex?: string[];
   excludeRegex?: string[];
   subscriptionIds?: string[];
   protocols?: string[];
   nodeIds?: string[];
+}
+
+/** GroupSummary is the list view of one proxy group in the global library. */
+export interface GroupSummary {
+  id: string;
+  name: string;
+  mode: string;
+  builtin: boolean;
+  edited: boolean;
+  basedOn?: string;
+  memberCount: number;
+  usedBy: GroupUsage[];
+  updatedAt: number;
+}
+
+/** GroupUsage names one strategy that references a group. */
+export interface GroupUsage {
+  strategyId: string;
+  strategyName: string;
+  active: boolean;
+}
+
+export interface GroupValidation {
+  valid: boolean;
+  errors: FieldError[];
+  warnings?: FieldError[];
+  preview: Node[];
 }
 
 /** GroupView describes one proxy group of the running strategy. */
@@ -123,6 +173,7 @@ export interface GroupView {
 
 /** ImportResult summarizes what an import changed. */
 export interface ImportResult {
+  groups: number;
   strategies: number;
   selections: number;
   settings: number;
@@ -617,6 +668,30 @@ export const StrategiesService = {
    * returns located errors plus group previews.
    */
   validate: bind<[Strategy], Validation>("StrategiesService.Validate", (st: Strategy) => [st]),
+} as const;
+
+/** GroupsService exposes the independent proxy group library to the UI. */
+export const GroupsService = {
+  /** Copy duplicates a group into a new editable custom group. */
+  copy: bind<[string], GroupDetail>("GroupsService.Copy", (id: string) => [id]),
+  /**
+   * Delete removes a custom group. Groups referenced by any strategy cannot be
+   * deleted until those references are changed.
+   */
+  delete: bind<[string], void>("GroupsService.Delete", (id: string) => [id]),
+  /** Get returns one group with validation, matched nodes and usage. */
+  get: bind<[string], GroupDetail>("GroupsService.Get", (id: string) => [id]),
+  /** List returns every proxy group in display order. */
+  list: bind<[], GroupSummary[]>("GroupsService.List", () => []),
+  /** RestoreBuiltin resets a built-in group to its factory definition. */
+  restoreBuiltin: bind<[string], GroupDetail>("GroupsService.RestoreBuiltin", (id: string) => [id]),
+  /**
+   * Save normalizes, validates and stores a proxy group. Invalid documents are
+   * rejected. Saving a group used by the running strategy hot reloads the kernel.
+   */
+  save: bind<[Group], GroupSaveResult>("GroupsService.Save", (g: Group) => [g]),
+  /** Validate checks an unsaved group draft and returns its matched nodes. */
+  validate: bind<[Group], GroupValidation>("GroupsService.Validate", (g: Group) => [g]),
 } as const;
 
 /**

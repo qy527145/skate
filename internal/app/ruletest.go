@@ -78,6 +78,9 @@ func (s *RuleTestService) Test(ctx context.Context, req RuleTestRequest) (RuleTe
 	strategyID := strings.TrimSpace(req.StrategyID)
 	if draft {
 		st = req.Strategy.Clone()
+		if h, err := s.core.hydrateStrategy(st); err == nil {
+			st = h
+		}
 		if strategyID == "" {
 			strategyID = st.ID
 		}

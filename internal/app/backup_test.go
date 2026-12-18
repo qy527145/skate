@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"skate/internal/model"
 	"skate/internal/strategy"
 )
 
@@ -32,6 +33,16 @@ func TestBackupExportImportRoundTrip(t *testing.T) {
 	if err := ss.Set("dnsPreset", "anti-poison"); err != nil {
 		t.Fatal(err)
 	}
+	groups := NewGroupsService(core)
+	customGroup := groups.Save(model.Group{
+		Name:   "备份出口",
+		Mode:   model.GroupModeSelect,
+		Source: model.GroupSource{IncludeRegex: []string{".*"}},
+	})
+	if !customGroup.OK {
+		t.Fatalf("save group: %s", customGroup.Error)
+	}
+	groupID := customGroup.Detail.Group.ID
 	strats := NewStrategiesService(core)
 	detail, err := strats.Copy(strategy.BuiltinRuleID)
 	if err != nil {
@@ -39,6 +50,11 @@ func TestBackupExportImportRoundTrip(t *testing.T) {
 	}
 	cp := detail.Strategy
 	cp.Name = "我的自定义策略"
+	cp.Rules = append(cp.Rules, model.Rule{
+		ID: "r_backup", Enabled: true,
+		Match:  model.Match{Type: model.MatchDomainSuffix, Values: []string{"backup.test"}},
+		Action: model.Action{Type: model.ActionProxy, GroupID: groupID},
+	})
 	res := strats.Save(cp)
 	if !res.OK {
 		t.Fatalf("save: %s", res.Error)
@@ -55,7 +71,7 @@ func TestBackupExportImportRoundTrip(t *testing.T) {
 	if nodeID == "" {
 		t.Fatal("missing subscription node")
 	}
-	if err := strats.SelectNode(customID, strategy.BuiltinProxyGroupID, nodeID); err != nil {
+	if err := strats.SelectNode(customID, groupID, nodeID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -86,6 +102,18 @@ func TestBackupExportImportRoundTrip(t *testing.T) {
 	if !foundCustom {
 		t.Fatalf("custom strategy missing in export: %+v", lightData.Strategies)
 	}
+	foundGroup := false
+	for _, b := range lightData.Groups {
+		if b.ID == groupID {
+			foundGroup = true
+		}
+		if b.Builtin && !b.Edited {
+			t.Fatalf("pristine builtin group should be skipped: %+v", b.ID)
+		}
+	}
+	if !foundGroup {
+		t.Fatalf("custom group missing in export: %+v", lightData.Groups)
+	}
 
 	full, err := data.Export(true)
 	if err != nil {
@@ -109,8 +137,12 @@ func TestBackupExportImportRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res2.Strategies == 0 || res2.Nodes == 0 || res2.Subscriptions != 1 || res2.Settings == 0 {
+	if res2.Strategies == 0 || res2.Groups == 0 || res2.Nodes == 0 || res2.Subscriptions != 1 || res2.Settings == 0 {
 		t.Fatalf("import result = %+v", res2)
+	}
+	restoredGroup, err := NewGroupsService(core2).Get(groupID)
+	if err != nil || restoredGroup.Group.Name != "备份出口" {
+		t.Fatalf("group not restored: %+v, %v", restoredGroup.Group, err)
 	}
 	list, err := NewStrategiesService(core2).List()
 	if err != nil {
@@ -137,7 +169,7 @@ func TestBackupExportImportRoundTrip(t *testing.T) {
 		t.Fatalf("subs restored = %+v", subs2)
 	}
 	sel, _ := core2.loadSelections(customID)
-	if sel[strategy.BuiltinProxyGroupID] != nodeID {
+	if sel[groupID] != nodeID {
 		t.Fatalf("selection not restored: %+v", sel)
 	}
 

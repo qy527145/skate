@@ -71,93 +71,40 @@ func Validate(s model.Strategy, nodes []node.Node) Validation {
 		g := s.Groups[i]
 		base := fmt.Sprintf("groups[%d]", i)
 		id := strings.TrimSpace(g.ID)
-		if id == "" {
-			add("group", i, "", base+".id", "id", "代理组缺少 ID")
-		} else if groupIDs[id] {
-			add("group", i, id, base+".id", "id", "代理组 ID 重复")
-		} else {
-			groupIDs[id] = true
-		}
-
-		name := strings.TrimSpace(g.Name)
-		if name == "" {
-			add("group", i, id, base+".name", "name", "代理组名称不能为空")
-		} else {
-			key := strings.ToLower(name)
-			if reservedGroupNames[key] {
-				add("group", i, id, base+".name", "name", fmt.Sprintf("代理组名称「%s」与内核保留名冲突，请换一个名称", name))
+		if id != "" {
+			if groupIDs[id] {
+				add("group", i, id, base+".id", "id", "代理组 ID 重复")
+			} else {
+				groupIDs[id] = true
 			}
+		}
+		name := strings.TrimSpace(g.Name)
+		if name != "" {
+			key := strings.ToLower(name)
 			if prev, dup := nameSeen[key]; dup {
 				add("group", i, id, base+".name", "name", fmt.Sprintf("代理组名称「%s」与第 %d 个组重名，请保持唯一", name, prev+1))
 			} else {
 				nameSeen[key] = i
 			}
 		}
-
-		mode := strings.ToLower(strings.TrimSpace(g.Mode))
-		switch mode {
-		case model.GroupModeSelect, model.GroupModeURLTest, model.GroupModeFallback, model.GroupModeLoadBalance:
-		default:
-			add("group", i, id, base+".mode", "mode", fmt.Sprintf("不支持的组模式「%s」", g.Mode))
-		}
-		if g.Options.IntervalSec < 0 {
-			add("group", i, id, base+".options.intervalSec", "options.intervalSec", "测试间隔不能为负数")
-		}
-		if g.Options.ToleranceMs < 0 {
-			add("group", i, id, base+".options.toleranceMs", "options.toleranceMs", "容差不能为负数")
-		}
-		if g.Options.TimeoutMs < 0 {
-			add("group", i, id, base+".options.timeoutMs", "options.timeoutMs", "超时时间不能为负数")
-		}
-		if u := strings.TrimSpace(g.Options.URL); u != "" {
-			if err := validateTestURL(u); err != nil {
-				add("group", i, id, base+".options.url", "options.url", err.Error())
+		issues, warns, members := checkGroup(g, nodes, true, fmt.Sprintf("第 %d 个组", i+1))
+		for _, is := range issues {
+			path := base
+			if is.path != "" {
+				path = base + "." + is.path
 			}
+			add("group", i, id, path, is.field, is.message)
 		}
-
-		regexOK := true
-		for j, p := range g.Source.IncludeRegex {
-			field := fmt.Sprintf("source.includeRegex[%d]", j)
-			if strings.TrimSpace(p) == "" {
-				add("group", i, id, base+"."+field, field, "包含正则不能为空")
-				regexOK = false
-				continue
+		for _, w := range warns {
+			path := base
+			if w.path != "" {
+				path = base + "." + w.path
 			}
-			if _, err := CompileRegex(p); err != nil {
-				add("group", i, id, base+"."+field, field, "包含正则无效："+err.Error())
-				regexOK = false
-			}
-		}
-		for j, p := range g.Source.ExcludeRegex {
-			field := fmt.Sprintf("source.excludeRegex[%d]", j)
-			if strings.TrimSpace(p) == "" {
-				add("group", i, id, base+"."+field, field, "排除正则不能为空")
-				regexOK = false
-				continue
-			}
-			if _, err := CompileRegex(p); err != nil {
-				add("group", i, id, base+"."+field, field, "排除正则无效："+err.Error())
-				regexOK = false
-			}
-		}
-
-		var members []node.Node
-		if regexOK {
-			if m, err := ResolveGroup(g, nodes); err == nil {
-				members = m
-			}
-		}
-		if members == nil {
-			members = []node.Node{}
+			v.Warnings = append(v.Warnings, FieldError{
+				Path: path, Section: "group", ItemID: id, Index: i, Field: w.field, Message: w.message,
+			})
 		}
 		v.Groups = append(v.Groups, GroupPreview{GroupID: id, Nodes: members})
-		if regexOK && len(members) == 0 {
-			label := name
-			if label == "" {
-				label = fmt.Sprintf("第 %d 个组", i+1)
-			}
-			add("group", i, id, base, "source", fmt.Sprintf("代理组「%s」没有匹配到任何启用的节点，请调整包含正则或先启用节点", label))
-		}
 	}
 
 	seenRuleIDs := map[string]bool{}
@@ -188,6 +135,132 @@ func Validate(s model.Strategy, nodes []node.Node) Validation {
 		add("final", -1, "", path, field, message)
 	})
 
+	v.Valid = len(v.Errors) == 0
+	return v
+}
+
+type groupIssue struct {
+	path    string
+	field   string
+	message string
+}
+
+// checkGroup validates one group definition and resolves its members.
+// emptyIsError controls whether empty membership is an error (a strategy that
+// references the group cannot be applied) or a warning (the group library
+// keeps presets that may match nodes later).
+func checkGroup(g model.Group, nodes []node.Node, emptyIsError bool, fallbackLabel string) (issues []groupIssue, warnings []groupIssue, members []node.Node) {
+	add := func(path, field, message string) {
+		issues = append(issues, groupIssue{path: path, field: field, message: message})
+	}
+	if strings.TrimSpace(g.ID) == "" {
+		add("id", "id", "代理组缺少 ID")
+	}
+	name := strings.TrimSpace(g.Name)
+	if name == "" {
+		add("name", "name", "代理组名称不能为空")
+	} else if reservedGroupNames[strings.ToLower(name)] {
+		add("name", "name", fmt.Sprintf("代理组名称「%s」与内核保留名冲突，请换一个名称", name))
+	}
+	mode := strings.ToLower(strings.TrimSpace(g.Mode))
+	switch mode {
+	case model.GroupModeSelect, model.GroupModeURLTest, model.GroupModeFallback, model.GroupModeLoadBalance:
+	default:
+		add("mode", "mode", fmt.Sprintf("不支持的组模式「%s」", g.Mode))
+	}
+	if g.Options.IntervalSec < 0 {
+		add("options.intervalSec", "options.intervalSec", "测试间隔不能为负数")
+	}
+	if g.Options.ToleranceMs < 0 {
+		add("options.toleranceMs", "options.toleranceMs", "容差不能为负数")
+	}
+	if g.Options.TimeoutMs < 0 {
+		add("options.timeoutMs", "options.timeoutMs", "超时时间不能为负数")
+	}
+	if u := strings.TrimSpace(g.Options.URL); u != "" {
+		if err := validateTestURL(u); err != nil {
+			add("options.url", "options.url", err.Error())
+		}
+	}
+	regexOK := true
+	for j, p := range g.Source.IncludeRegex {
+		field := fmt.Sprintf("source.includeRegex[%d]", j)
+		if strings.TrimSpace(p) == "" {
+			add(field, field, "包含正则不能为空")
+			regexOK = false
+			continue
+		}
+		if _, err := CompileRegex(p); err != nil {
+			add(field, field, "包含正则无效："+err.Error())
+			regexOK = false
+		}
+	}
+	for j, p := range g.Source.ExcludeRegex {
+		field := fmt.Sprintf("source.excludeRegex[%d]", j)
+		if strings.TrimSpace(p) == "" {
+			add(field, field, "排除正则不能为空")
+			regexOK = false
+			continue
+		}
+		if _, err := CompileRegex(p); err != nil {
+			add(field, field, "排除正则无效："+err.Error())
+			regexOK = false
+		}
+	}
+	if regexOK {
+		if m, err := ResolveGroup(g, nodes); err == nil {
+			members = m
+		}
+	}
+	if members == nil {
+		members = []node.Node{}
+	}
+	if regexOK && len(members) == 0 {
+		label := name
+		if label == "" {
+			label = fallbackLabel
+		}
+		issue := groupIssue{field: "source", message: fmt.Sprintf("代理组「%s」没有匹配到任何启用的节点，请调整包含正则或先启用节点", label)}
+		if emptyIsError {
+			issues = append(issues, issue)
+		} else {
+			warnings = append(warnings, issue)
+		}
+	}
+	return issues, warnings, members
+}
+
+// GroupValidation is the result of validating one group from the group
+// library.
+type GroupValidation struct {
+	Valid    bool         `json:"valid"`
+	Errors   []FieldError `json:"errors"`
+	Warnings []FieldError `json:"warnings,omitempty"`
+	Preview  []node.Node  `json:"preview"`
+}
+
+// ValidateGroup checks a single group definition against the current nodes.
+// Empty membership is a warning here; a strategy referencing the group
+// reports it as an error.
+func ValidateGroup(g model.Group, nodes []node.Node) GroupValidation {
+	v := GroupValidation{Errors: []FieldError{}, Preview: []node.Node{}}
+	id := strings.TrimSpace(g.ID)
+	issues, warns, members := checkGroup(g, nodes, false, "该代理组")
+	for _, is := range issues {
+		path := is.path
+		if path == "" {
+			path = "source"
+		}
+		v.Errors = append(v.Errors, FieldError{Path: path, Section: "group", ItemID: id, Index: -1, Field: is.field, Message: is.message})
+	}
+	for _, w := range warns {
+		path := w.path
+		if path == "" {
+			path = "source"
+		}
+		v.Warnings = append(v.Warnings, FieldError{Path: path, Section: "group", ItemID: id, Index: -1, Field: w.field, Message: w.message})
+	}
+	v.Preview = members
 	v.Valid = len(v.Errors) == 0
 	return v
 }
@@ -392,33 +465,7 @@ func Normalize(s *model.Strategy) {
 		s.Rules = []model.Rule{}
 	}
 	for i := range s.Groups {
-		g := &s.Groups[i]
-		g.ID = strings.TrimSpace(g.ID)
-		g.Name = strings.TrimSpace(g.Name)
-		g.Mode = strings.ToLower(strings.TrimSpace(g.Mode))
-		g.Source.IncludeRegex = TrimAll(g.Source.IncludeRegex)
-		g.Source.ExcludeRegex = TrimAll(g.Source.ExcludeRegex)
-		g.Source.SubscriptionIDs = TrimAll(g.Source.SubscriptionIDs)
-		g.Source.NodeIDs = TrimAll(g.Source.NodeIDs)
-		g.Source.Protocols = lowerAll(TrimAll(g.Source.Protocols))
-		g.Options.URL = strings.TrimSpace(g.Options.URL)
-		switch g.Mode {
-		case model.GroupModeURLTest, model.GroupModeFallback, model.GroupModeLoadBalance:
-			if g.Options.URL == "" {
-				g.Options.URL = DefaultTestURL
-			}
-			if g.Options.IntervalSec <= 0 {
-				g.Options.IntervalSec = DefaultIntervalSec
-			}
-			if g.Options.TimeoutMs <= 0 {
-				g.Options.TimeoutMs = DefaultTimeoutMs
-			}
-			if g.Mode == model.GroupModeURLTest && g.Options.ToleranceMs <= 0 {
-				g.Options.ToleranceMs = DefaultToleranceMs
-			}
-		default:
-			g.Options = model.GroupOptions{}
-		}
+		NormalizeGroup(&s.Groups[i])
 	}
 	for i := range s.Rules {
 		normalizeRule(&s.Rules[i])
@@ -427,6 +474,37 @@ func Normalize(s *model.Strategy) {
 	s.Final.GroupID = strings.TrimSpace(s.Final.GroupID)
 	if s.Final.Type != model.ActionProxy {
 		s.Final.GroupID = ""
+	}
+}
+
+// NormalizeGroup trims whitespace, canonicalizes fields and fills default
+// group options in place.
+func NormalizeGroup(g *model.Group) {
+	g.ID = strings.TrimSpace(g.ID)
+	g.Name = strings.TrimSpace(g.Name)
+	g.Mode = strings.ToLower(strings.TrimSpace(g.Mode))
+	g.Source.IncludeRegex = TrimAll(g.Source.IncludeRegex)
+	g.Source.ExcludeRegex = TrimAll(g.Source.ExcludeRegex)
+	g.Source.SubscriptionIDs = TrimAll(g.Source.SubscriptionIDs)
+	g.Source.NodeIDs = TrimAll(g.Source.NodeIDs)
+	g.Source.Protocols = lowerAll(TrimAll(g.Source.Protocols))
+	g.Options.URL = strings.TrimSpace(g.Options.URL)
+	switch g.Mode {
+	case model.GroupModeURLTest, model.GroupModeFallback, model.GroupModeLoadBalance:
+		if g.Options.URL == "" {
+			g.Options.URL = DefaultTestURL
+		}
+		if g.Options.IntervalSec <= 0 {
+			g.Options.IntervalSec = DefaultIntervalSec
+		}
+		if g.Options.TimeoutMs <= 0 {
+			g.Options.TimeoutMs = DefaultTimeoutMs
+		}
+		if g.Mode == model.GroupModeURLTest && g.Options.ToleranceMs <= 0 {
+			g.Options.ToleranceMs = DefaultToleranceMs
+		}
+	default:
+		g.Options = model.GroupOptions{}
 	}
 }
 

@@ -1,15 +1,10 @@
-import type { Action, Group, Match } from "../mygo";
-import { MATCH_TYPES, convertMatchType, emptyMatch, matchTypeMeta } from "../lib/strategy";
+import type { Action, Match } from "../mygo";
+import { MATCH_TYPES, convertMatchType, emptyMatch, matchTypeMeta, type GroupRef } from "../lib/strategy";
 import { t } from "../lib/i18n";
+import { Icon } from "./Icon";
+import { Select, cn, dangerBtnCls, inputCls, primaryBtnCls, smBtn, smallBtnCls } from "./ui";
 
-export const inputCls =
-  "w-full rounded-lg border border-line bg-panel-2 px-2.5 py-1.5 text-[13px] outline-none transition-colors placeholder:text-muted/70 focus:border-accent";
-export const smallBtnCls =
-  "rounded-lg border border-line bg-panel-2 px-2 py-1 text-[12px] text-muted transition-colors hover:text-fg disabled:cursor-not-allowed disabled:opacity-40";
-export const primaryBtnCls =
-  "rounded-lg bg-accent px-3 py-1.5 text-[13px] font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50";
-export const dangerBtnCls =
-  "rounded-lg border border-red-500/30 px-2 py-1 text-[12px] text-red-600 transition-colors hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-40 dark:text-red-400";
+export { dangerBtnCls, inputCls, primaryBtnCls, smallBtnCls };
 
 function linesValues(text: string): string[] {
   return text.split(/\r?\n/);
@@ -35,18 +30,18 @@ export function MatchEditor({
   return (
     <div className="space-y-2.5">
       <div className="flex flex-wrap items-center gap-2">
-        <label className="text-[12px] text-muted">{t("条件类型")}</label>
-        <select
+        <label className="text-[12px] font-medium text-muted">{t("条件类型")}</label>
+        <Select
           value={match.type}
           onChange={(e) => onChange(convertMatchType(match, e.target.value))}
-          className="rounded-lg border border-line bg-panel-2 px-2 py-1 text-[13px] outline-none focus:border-accent"
+          className="w-44"
         >
           {types.map((mt) => (
             <option key={mt.type} value={mt.type}>
               {t(mt.label)}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
 
       {meta.kind === "values" && (
@@ -56,16 +51,16 @@ export function MatchEditor({
             value={(match.values ?? []).join("\n")}
             onChange={(e) => setValues(linesValues(e.target.value))}
             placeholder={meta.placeholder}
-            className={`${inputCls} resize-y font-mono text-[12px]`}
+            className={cn(inputCls, "resize-y font-mono text-[12px]")}
           />
-          {meta.hint && <p className="mt-1 text-[11px] text-muted">{t(meta.hint)}</p>}
+          {meta.hint && <p className="mt-1.5 text-[11px] leading-relaxed text-faint">{t(meta.hint)}</p>}
           {match.type === "ip_cidr" && (
-            <label className="mt-1.5 flex items-center gap-2 text-[12px] text-muted">
+            <label className="mt-2 flex items-center gap-2 text-[12px] text-muted">
               <input
                 type="checkbox"
                 checked={!!match.noResolve}
                 onChange={(e) => onChange({ ...match, noResolve: e.target.checked })}
-                className="accent-[var(--color-accent)]"
+                className="size-3.5 accent-[var(--color-accent)]"
               />
               {t("不解析域名后匹配（no-resolve，避免触发 DNS 解析）")}
             </label>
@@ -79,28 +74,32 @@ export function MatchEditor({
             value={match.value ?? ""}
             onChange={(e) => onChange({ ...match, value: e.target.value })}
             placeholder={meta.placeholder}
-            className={`${inputCls} font-mono`}
+            className={cn(inputCls, "font-mono")}
           />
-          {meta.hint && <p className="mt-1 text-[11px] text-muted">{t(meta.hint)}</p>}
+          {meta.hint && <p className="mt-1.5 text-[11px] leading-relaxed text-faint">{t(meta.hint)}</p>}
         </div>
       )}
 
       {meta.kind === "network" && (
-        <div className="flex gap-2">
+        <div className="flex gap-1.5">
           {["tcp", "udp"].map((proto) => {
             const checked = (match.values ?? []).includes(proto);
             return (
               <button
                 key={proto}
                 type="button"
+                aria-pressed={checked}
                 onClick={() => {
                   const cur = match.values ?? [];
                   const next = checked ? cur.filter((v) => v !== proto) : [...cur, proto];
                   setValues(next);
                 }}
-                className={`rounded-lg border px-3 py-1 text-[12px] font-medium ${
-                  checked ? "border-accent bg-accent/10 text-accent" : "border-line bg-panel-2 text-muted"
-                }`}
+                className={cn(
+                  "rounded-lg border px-3 py-1.5 text-[12px] font-medium transition-colors",
+                  checked
+                    ? "border-accent/50 bg-accent/10 text-accent"
+                    : "border-line-strong bg-panel-2/50 text-muted hover:text-fg",
+                )}
               >
                 {proto.toUpperCase()}
               </button>
@@ -110,8 +109,8 @@ export function MatchEditor({
       )}
 
       {meta.kind === "logical" && (
-        <div className="space-y-2 rounded-lg border border-line bg-panel-2/40 p-2.5">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="space-y-2.5 rounded-xl border border-line bg-panel-2/40 p-3">
+          <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-line bg-panel/70 p-0.5">
             {(
               [
                 ["and", t("AND 同时满足")],
@@ -122,30 +121,37 @@ export function MatchEditor({
               <button
                 key={op}
                 type="button"
+                aria-pressed={(match.op ?? "and") === op}
                 onClick={() => {
                   const rules = match.rules ?? [];
                   onChange({
                     ...match,
                     op,
-                    rules: op === "not" ? rules.slice(0, 1) : rules.length < 2 ? [...rules, emptyMatch("domain_suffix")] : rules,
+                    rules:
+                      op === "not"
+                        ? rules.slice(0, 1)
+                        : rules.length < 2
+                          ? [...rules, emptyMatch("domain_suffix")]
+                          : rules,
                   });
                 }}
-                className={`rounded-md px-2.5 py-1 text-[12px] font-medium ${
-                  (match.op ?? "and") === op ? "bg-panel text-fg shadow-sm" : "text-muted hover:text-fg"
-                }`}
+                className={cn(
+                  "rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors",
+                  (match.op ?? "and") === op ? "bg-panel text-fg shadow-sm ring-1 ring-line-strong" : "text-muted hover:text-fg",
+                )}
               >
                 {label}
               </button>
             ))}
           </div>
           {(match.rules ?? []).map((sub, i) => (
-            <div key={i} className="rounded-lg border border-line bg-panel p-2.5">
-              <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-[11px] text-muted">{t("子条件 {n}", { n: i + 1 })}</span>
+            <div key={i} className="rounded-xl border border-line bg-panel p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[11px] font-medium text-muted">{t("子条件 {n}", { n: i + 1 })}</span>
                 <button
                   type="button"
                   onClick={() => onChange({ ...match, rules: (match.rules ?? []).filter((_, j) => j !== i) })}
-                  className={smallBtnCls}
+                  className={cn(smallBtnCls, smBtn)}
                 >
                   {t("移除")}
                 </button>
@@ -165,13 +171,14 @@ export function MatchEditor({
             <button
               type="button"
               onClick={() => onChange({ ...match, rules: [...(match.rules ?? []), emptyMatch("domain_suffix")] })}
-              className={smallBtnCls}
+              className={cn(smallBtnCls, smBtn)}
             >
-              {t("+ 添加子条件")}
+              <Icon name="plus" className="size-3" />
+              {t("添加子条件")}
             </button>
           )}
           {(match.op ?? "and") === "and" && (match.rules ?? []).length < 2 && (
-            <p className="text-[11px] text-amber-600 dark:text-amber-400">{t("AND 至少需要两个子条件。")}</p>
+            <p className="text-[11px] text-warn">{t("AND 至少需要两个子条件。")}</p>
           )}
         </div>
       )}
@@ -189,7 +196,7 @@ export function ActionEditor({
   error,
 }: {
   action: Action;
-  groups: Group[];
+  groups: GroupRef[];
   allowReject: boolean;
   onChange: (a: Action) => void;
   error?: string;
@@ -204,30 +211,41 @@ export function ActionEditor({
   const groupExists = groups.some((g) => g.id === action.groupId);
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-[12px] text-muted">{t("动作")}</span>
-        {options.map((o) => (
-          <button
-            key={o.type}
-            type="button"
-            onClick={() =>
-              onChange({
-                type: o.type,
-                groupId: o.type === "proxy" ? (groups.find((g) => g.id === action.groupId)?.id ?? groups[0]?.id ?? "") : "",
-              })
-            }
-            className={`rounded-lg border px-2.5 py-1 text-[12px] font-medium ${
-              action.type === o.type ? "border-accent bg-accent/10 text-accent" : "border-line bg-panel-2 text-muted"
-            }`}
-          >
-            {o.label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[12px] font-medium text-muted">{t("动作")}</span>
+        <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-line bg-panel-2/60 p-0.5">
+          {options.map((o) => (
+            <button
+              key={o.type}
+              type="button"
+              aria-pressed={action.type === o.type}
+              onClick={() =>
+                onChange({
+                  type: o.type,
+                  groupId:
+                    o.type === "proxy"
+                      ? (groups.find((g) => g.id === action.groupId)?.id ?? groups[0]?.id ?? "")
+                      : "",
+                })
+              }
+              className={cn(
+                "rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors",
+                action.type === o.type
+                  ? o.type === "reject"
+                    ? "bg-danger/10 text-danger shadow-sm ring-1 ring-danger/30"
+                    : "bg-panel text-fg shadow-sm ring-1 ring-line-strong"
+                  : "text-muted hover:text-fg",
+              )}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
         {action.type === "proxy" && (
-          <select
+          <Select
             value={groupExists ? action.groupId : ""}
             onChange={(e) => onChange({ ...action, groupId: e.target.value })}
-            className="ml-1 rounded-lg border border-line bg-panel-2 px-2 py-1 text-[13px] outline-none focus:border-accent"
+            className="w-44"
           >
             {!groupExists && <option value="">{t("请选择代理组")}</option>}
             {groups.map((g) => (
@@ -235,14 +253,13 @@ export function ActionEditor({
                 {g.name || t("未命名组")}
               </option>
             ))}
-          </select>
+          </Select>
         )}
       </div>
       {action.type === "proxy" && groups.length === 0 && (
-        <p className="text-[11px] text-amber-600 dark:text-amber-400">{t("当前策略还没有代理组，请先在「代理组」中新建。")}</p>
+        <p className="text-[11px] text-warn">{t("还没有可用的代理组，请先到「代理组」页创建。")}</p>
       )}
-      {error && <p className="text-[11px] text-red-600 dark:text-red-400">{error}</p>}
+      {error && <p className="text-[11px] text-danger">{error}</p>}
     </div>
   );
 }
-

@@ -30,6 +30,7 @@ func main() {
 	mygo.Bind(app.NewRuntimeService(core))
 	mygo.Bind(app.NewProbeService(core))
 	mygo.Bind(app.NewStrategiesService(core))
+	mygo.Bind(app.NewGroupsService(core))
 	mygo.Bind(app.NewRuleTestService(core))
 	mygo.Bind(app.NewDataService(core))
 	mygo.Bind(app.NewDesktopService())

@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { t } from "../lib/i18n";
+import { Icon } from "./Icon";
 
 export function Modal({
   title,
@@ -52,7 +53,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-6"
+      className="animate-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6 backdrop-blur-sm"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -63,23 +64,25 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl"
+        className="animate-modal-in flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line-strong bg-panel shadow-pop outline-none"
       >
-        <header className="flex items-center justify-between border-b border-line px-5 py-3.5">
-          <h2 className="text-[15px] font-semibold">{title}</h2>
+        <header className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+          <h2 className="text-[15px] font-semibold tracking-tight text-fg">{title}</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label={t("关闭")}
-            className="grid size-7 place-items-center rounded-lg text-muted hover:bg-panel-2 hover:text-fg"
+            className="grid size-7 place-items-center rounded-lg text-muted transition-colors hover:bg-panel-2 hover:text-fg"
           >
-            <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8">
-              <path d="M6 6l12 12M18 6 6 18" strokeLinecap="round" />
-            </svg>
+            <Icon name="x" className="size-4" />
           </button>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
-        {footer && <footer className="flex justify-end gap-2 border-t border-line px-5 py-3">{footer}</footer>}
+        {footer && (
+          <footer className="flex flex-wrap justify-end gap-2 border-t border-line bg-panel-2/30 px-5 py-3">
+            {footer}
+          </footer>
+        )}
       </div>
     </div>
   );

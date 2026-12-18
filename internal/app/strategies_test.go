@@ -31,13 +31,18 @@ func TestStrategiesSeededAndListed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !d.Validation.Valid || len(d.Validation.Groups) != 3 {
+	// Strategies reference groups from the independent library; only the
+	// groups actually used by rules or final are hydrated.
+	if !d.Validation.Valid || len(d.Validation.Groups) != 1 || d.Validation.Groups[0].GroupID != strategy.BuiltinAutoGroupID {
 		t.Fatalf("detail validation = %+v", d.Validation)
 	}
 	for _, g := range d.Validation.Groups {
 		if len(g.Nodes) != 2 {
 			t.Fatalf("preview %q nodes = %d", g.GroupID, len(g.Nodes))
 		}
+	}
+	if len(d.Strategy.Groups) != 1 {
+		t.Fatalf("hydrated groups = %+v", d.Strategy.Groups)
 	}
 	// Reopening does not duplicate builtins and keeps the active choice.
 	if _, err := svc.SetActive(strategy.BuiltinGlobalID); err != nil {
@@ -60,9 +65,6 @@ func TestStrategySaveInvalidReportsLocatedErrors(t *testing.T) {
 	svc := NewStrategiesService(core)
 	bad := model.Strategy{
 		Name: "坏策略",
-		Groups: []model.Group{
-			{Name: "空组", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^不存在"}}},
-		},
 		Rules: []model.Rule{
 			{Enabled: true, Match: model.Match{Type: model.MatchDomainSuffix, Values: []string{"ok.com", "bad domain"}}, Action: model.Action{Type: model.ActionDirect}},
 			{Enabled: true, Match: model.Match{Type: model.MatchDomain, Values: []string{"x.com"}}, Action: model.Action{Type: model.ActionProxy, GroupID: "missing"}},
@@ -76,21 +78,29 @@ func TestStrategySaveInvalidReportsLocatedErrors(t *testing.T) {
 	if res.Detail.Validation.Valid {
 		t.Fatal("detail should be invalid")
 	}
-	foundGroup, foundRule := false, false
+	foundRule := false
 	for _, e := range res.Detail.Validation.Errors {
-		if e.Section == "group" && e.Index == 0 && e.Field == "source" {
-			foundGroup = true
-		}
 		if e.Section == "rule" && e.Index == 0 && strings.HasPrefix(e.Path, "rules[0].match.values[1]") {
 			foundRule = true
 		}
 	}
-	if !foundGroup || !foundRule {
+	if !foundRule {
 		t.Fatalf("located errors = %+v", res.Detail.Validation.Errors)
 	}
 	// Nothing persisted.
 	if _, err := svc.Get(res.Detail.Strategy.ID); err == nil {
 		t.Fatal("invalid strategy was persisted")
+	}
+
+	// Embedded groups are ignored; strategies can only reference the group
+	// library.
+	withGroup := bad
+	withGroup.Name = "带内嵌组"
+	withGroup.Groups = []model.Group{{ID: "g_inline", Name: "内嵌组", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}}}
+	withGroup.Rules = nil
+	withGroup.Final = model.Action{Type: model.ActionProxy, GroupID: "g_inline"}
+	if r := svc.Save(withGroup); r.OK {
+		t.Fatalf("inline group reference accepted: %+v", r)
 	}
 }
 
@@ -175,21 +185,28 @@ func TestStrategyActivateHotReloadsAndSelectsNode(t *testing.T) {
 	rtm := NewRuntimeService(core)
 	svc := NewStrategiesService(core)
 
-	// Build a custom strategy routing a.test via group A (node A only).
+	// Create two groups in the independent library, then a custom strategy
+	// routing a.test via group A (node A only).
+	groups := NewGroupsService(core)
+	groupA := groups.Save(model.Group{Name: "A 出口", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"A$"}}})
+	if !groupA.OK {
+		t.Fatalf("save group A: %+v", groupA)
+	}
+	groupB := groups.Save(model.Group{Name: "B 出口", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"B$"}}})
+	if !groupB.OK {
+		t.Fatalf("save group B: %+v", groupB)
+	}
+	gidA, gidB := groupA.Detail.Group.ID, groupB.Detail.Group.ID
 	cp, err := svc.Copy(strategy.BuiltinGlobalID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := cp.Strategy
 	s.Name = "分流"
-	s.Groups = []model.Group{
-		{ID: "g_a", Name: "A 出口", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"A$"}}},
-		{ID: "g_b", Name: "B 出口", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"B$"}}},
-	}
 	s.Rules = []model.Rule{
-		{ID: "r1", Enabled: true, Match: model.Match{Type: model.MatchDomainSuffix, Values: []string{"a.test"}}, Action: model.Action{Type: model.ActionProxy, GroupID: "g_a"}},
+		{ID: "r1", Enabled: true, Match: model.Match{Type: model.MatchDomainSuffix, Values: []string{"a.test"}}, Action: model.Action{Type: model.ActionProxy, GroupID: gidA}},
 	}
-	s.Final = model.Action{Type: model.ActionProxy, GroupID: "g_b"}
+	s.Final = model.Action{Type: model.ActionProxy, GroupID: gidB}
 	res := svc.Save(s)
 	if !res.OK {
 		t.Fatalf("save: %+v", res)
@@ -226,7 +243,7 @@ func TestStrategyActivateHotReloadsAndSelectsNode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("set active custom: %v", err)
 	}
-	if len(st.Groups) != 2 || st.Groups[0].ID != "g_a" || st.Groups[0].NowNodeID == "" {
+	if len(st.Groups) != 2 || st.Groups[0].ID != gidA || st.Groups[0].NowNodeID == "" {
 		t.Fatalf("groups = %+v", st.Groups)
 	}
 	if st.Groups[0].Now != "节点 A" || len(st.Groups[0].Members) != 1 {
@@ -243,17 +260,17 @@ func TestStrategyActivateHotReloadsAndSelectsNode(t *testing.T) {
 			idB = n.ID
 		}
 	}
-	if err := svc.SelectNode(customID, "g_b", idB); err != nil {
+	if err := svc.SelectNode(customID, gidB, idB); err != nil {
 		t.Fatalf("select node: %v", err)
 	}
-	if err := svc.SelectNode(customID, "g_b", idA); err == nil {
+	if err := svc.SelectNode(customID, gidB, idA); err == nil {
 		t.Fatal("node outside group accepted")
 	}
 	d, err := svc.Get(customID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Selections["g_b"] != idB {
+	if d.Selections[gidB] != idB {
 		t.Fatalf("selections = %+v", d.Selections)
 	}
 
@@ -262,7 +279,7 @@ func TestStrategyActivateHotReloadsAndSelectsNode(t *testing.T) {
 	s.Rules = append(s.Rules, model.Rule{
 		ID: "r2", Enabled: true,
 		Match:  model.Match{Type: model.MatchDomainSuffix, Values: []string{"b.test"}},
-		Action: model.Action{Type: model.ActionProxy, GroupID: "g_a"},
+		Action: model.Action{Type: model.ActionProxy, GroupID: gidA},
 	})
 	res = svc.Save(s)
 	if !res.OK {

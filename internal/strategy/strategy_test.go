@@ -284,3 +284,100 @@ func TestApplySelections(t *testing.T) {
 		t.Fatalf("unknown selection = %+v", got)
 	}
 }
+
+func TestBuiltinGroups(t *testing.T) {
+	gs := BuiltinGroups()
+	if len(gs) != 12 {
+		t.Fatalf("builtin groups = %d", len(gs))
+	}
+	seen := map[string]bool{}
+	for _, g := range gs {
+		if g.ID == "" || g.Name == "" || seen[g.ID] {
+			t.Fatalf("bad builtin group: %+v", g)
+		}
+		seen[g.ID] = true
+		if v := ValidateGroup(g, testNodes()); !v.Valid {
+			t.Fatalf("builtin group %s invalid: %+v", g.ID, v.Errors)
+		}
+	}
+	// Copies must be independent.
+	a, _ := BuiltinGroup(BuiltinHKGroupID)
+	a.Name = "changed"
+	b, _ := BuiltinGroup(BuiltinHKGroupID)
+	if b.Name == "changed" {
+		t.Fatal("BuiltinGroup returned shared state")
+	}
+	if _, ok := BuiltinGroup("nope"); ok {
+		t.Fatal("unknown builtin group accepted")
+	}
+
+	nodes := []node.Node{
+		{ID: "hk1", Name: "香港 01", Enabled: true},
+		{ID: "hk2", Name: "HK-02", Enabled: true},
+		{ID: "tw1", Name: "台湾 01", Enabled: true},
+		{ID: "jp1", Name: "日本 东京 01", Enabled: true},
+		{ID: "jp2", Name: "🇯🇵 Tokyo", Enabled: true},
+		{ID: "sg1", Name: "Singapore 01", Enabled: true},
+		{ID: "us1", Name: "美国 洛杉矶", Enabled: true},
+		{ID: "us2", Name: "US 01", Enabled: true},
+		{ID: "kr1", Name: "韩国 首尔", Enabled: true},
+		{ID: "uk1", Name: "英国 伦敦", Enabled: true},
+		{ID: "de1", Name: "德国 法兰克福", Enabled: true},
+	}
+	regionIDs := []string{
+		BuiltinHKGroupID, BuiltinTWGroupID, BuiltinJPGroupID, BuiltinSGGroupID,
+		BuiltinUSGroupID, BuiltinKRGroupID, BuiltinUKGroupID, BuiltinDEGroupID,
+	}
+	for _, n := range nodes {
+		matched := ""
+		for _, id := range regionIDs {
+			g, _ := BuiltinGroup(id)
+			members, err := ResolveGroup(g, []node.Node{n})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(members) == 0 {
+				continue
+			}
+			if matched != "" {
+				t.Fatalf("node %q matched both %s and %s", n.Name, matched, id)
+			}
+			matched = id
+		}
+		want := map[string]string{
+			"hk1": BuiltinHKGroupID, "hk2": BuiltinHKGroupID, "tw1": BuiltinTWGroupID,
+			"jp1": BuiltinJPGroupID, "jp2": BuiltinJPGroupID, "sg1": BuiltinSGGroupID,
+			"us1": BuiltinUSGroupID, "us2": BuiltinUSGroupID, "kr1": BuiltinKRGroupID,
+			"uk1": BuiltinUKGroupID, "de1": BuiltinDEGroupID,
+		}[n.ID]
+		if matched != want {
+			t.Fatalf("node %q matched %q, want %q", n.Name, matched, want)
+		}
+	}
+}
+
+func TestHydrateAndUsedGroupIDs(t *testing.T) {
+	lib := []model.Group{
+		{ID: "g1", Name: "一", Mode: model.GroupModeSelect},
+		{ID: "g2", Name: "二", Mode: model.GroupModeSelect},
+		{ID: "g3", Name: "三", Mode: model.GroupModeSelect},
+	}
+	s := model.Strategy{
+		Rules: []model.Rule{
+			{ID: "r1", Enabled: true, Action: model.Action{Type: model.ActionProxy, GroupID: "g2"}},
+			{ID: "r2", Enabled: false, Action: model.Action{Type: model.ActionProxy, GroupID: "g3"}},
+		},
+		Final: model.Action{Type: model.ActionProxy, GroupID: "g1"},
+	}
+	got := Hydrate(s, lib)
+	if len(got.Groups) != 2 || got.Groups[0].ID != "g1" || got.Groups[1].ID != "g2" {
+		t.Fatalf("hydrated groups = %+v", got.Groups)
+	}
+	if len(s.Groups) != 0 {
+		t.Fatal("Hydrate mutated input")
+	}
+	used := UsedGroupIDs(s)
+	if len(used) != 3 || used[0] != "g2" || used[1] != "g3" || used[2] != "g1" {
+		t.Fatalf("used = %+v", used)
+	}
+}

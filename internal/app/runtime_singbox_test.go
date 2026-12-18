@@ -190,21 +190,19 @@ func TestSingBoxRejectsLoadBalanceStrategy(t *testing.T) {
 	if err := core.setSetting(settingKernel, compiler.KernelSingBox); err != nil {
 		t.Fatal(err)
 	}
-	ss := NewStrategiesService(core)
-	detail, err := ss.Copy(strategy.BuiltinGlobalID)
+	groups := NewGroupsService(core)
+	detail, err := groups.Get(strategy.BuiltinAllGroupID)
 	if err != nil {
-		t.Fatalf("copy builtin: %v", err)
+		t.Fatalf("get builtin group: %v", err)
 	}
-	doc := detail.Strategy
-	for i := range doc.Groups {
-		doc.Groups[i].Mode = "load-balance"
-	}
-	res := ss.Save(doc)
+	doc := detail.Group
+	doc.Mode = "load-balance"
+	res := groups.Save(doc)
 	if !res.OK {
-		t.Fatalf("save custom strategy: %s", res.Error)
+		t.Fatalf("save load-balance group: %s", res.Error)
 	}
 	rt := NewRuntimeService(core)
-	if _, err := rt.Start(doc.ID, false); err == nil || !strings.Contains(err.Error(), "负载均衡") {
+	if _, err := rt.Start(strategy.BuiltinGlobalID, false); err == nil || !strings.Contains(err.Error(), "负载均衡") {
 		t.Fatalf("start load-balance strategy err = %v", err)
 	}
 	if st := rt.Status(); st.Running {
@@ -283,19 +281,25 @@ func TestSingBoxConsistencyWithRuleEngine(t *testing.T) {
 	}
 
 	ss := NewStrategiesService(core)
+	groups := NewGroupsService(core)
+	hitGroup := groups.Save(model.Group{Name: "命中组", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^$"}, NodeIDs: []string{hitID}}})
+	if !hitGroup.OK {
+		t.Fatalf("save hit group: %s", hitGroup.Error)
+	}
+	missGroup := groups.Save(model.Group{Name: "未命中组", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^$"}, NodeIDs: []string{missID}}})
+	if !missGroup.OK {
+		t.Fatalf("save miss group: %s", missGroup.Error)
+	}
+	gHit, gMiss := hitGroup.Detail.Group.ID, missGroup.Detail.Group.ID
 	geo := core.geoMatcher()
 	for _, tc := range cases {
 		doc := model.Strategy{
 			Name: tc.name,
-			Groups: []model.Group{
-				{ID: "g_hit", Name: "命中组", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^$"}, NodeIDs: []string{hitID}}},
-				{ID: "g_miss", Name: "未命中组", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^$"}, NodeIDs: []string{missID}}},
-			},
 			Rules: []model.Rule{{
 				ID: "r1", Enabled: true, Match: tc.match,
-				Action: model.Action{Type: model.ActionProxy, GroupID: "g_hit"},
+				Action: model.Action{Type: model.ActionProxy, GroupID: gHit},
 			}},
-			Final: model.Action{Type: model.ActionProxy, GroupID: "g_miss"},
+			Final: model.Action{Type: model.ActionProxy, GroupID: gMiss},
 		}
 		saved := ss.Save(doc)
 		if !saved.OK {

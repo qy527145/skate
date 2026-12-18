@@ -20,20 +20,20 @@ export function formatMbps(mbps: number) {
 }
 
 export function latencyClass(error: string | undefined, value: number | undefined) {
-  if (error) return "bg-red-500/12 text-red-600 dark:text-red-400";
-  if (value == null || value <= 0) return "bg-panel-2 text-muted";
-  if (value < 150) return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400";
-  if (value < 400) return "bg-amber-500/15 text-amber-700 dark:text-amber-400";
-  return "bg-orange-500/15 text-orange-700 dark:text-orange-400";
+  if (error) return "border-danger/25 bg-danger/10 text-danger";
+  if (value == null || value <= 0) return "border-line bg-panel-2 text-muted";
+  if (value < 150) return "border-ok/25 bg-ok/10 text-ok";
+  if (value < 400) return "border-warn/25 bg-warn/10 text-warn";
+  return "border-orange-500/25 bg-orange-500/10 text-orange-500";
 }
 
 export function speedClass(error: string | undefined, value: number | undefined) {
-  if (error) return "bg-red-500/12 text-red-600 dark:text-red-400";
-  if (value == null || value <= 0) return "bg-panel-2 text-muted";
-  if (value >= 20) return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400";
-  if (value >= 5) return "bg-sky-500/15 text-sky-700 dark:text-sky-400";
-  if (value >= 1) return "bg-amber-500/15 text-amber-700 dark:text-amber-400";
-  return "bg-orange-500/15 text-orange-700 dark:text-orange-400";
+  if (error) return "border-danger/25 bg-danger/10 text-danger";
+  if (value == null || value <= 0) return "border-line bg-panel-2 text-muted";
+  if (value >= 20) return "border-ok/25 bg-ok/10 text-ok";
+  if (value >= 5) return "border-cyan/25 bg-cyan/10 text-cyan";
+  if (value >= 1) return "border-warn/25 bg-warn/10 text-warn";
+  return "border-orange-500/25 bg-orange-500/10 text-orange-500";
 }
 
 export function formatTime(unixSeconds?: number) {

@@ -1,4 +1,4 @@
-import type { Action, Group, Match, Rule } from "../mygo";
+import type { Action, Match, Rule } from "../mygo";
 import { t } from "./i18n";
 
 export const MODE_META: Record<string, { label: string; desc: string }> = {
@@ -55,7 +55,9 @@ export function protocolLabel(proto: string): string {
   return PROTOCOLS.find((p) => p.id === proto)?.label ?? proto;
 }
 
-export function actionLabel(action: Action, groups: Group[]): string {
+export type GroupRef = { id: string; name: string };
+
+export function actionLabel(action: Action, groups: GroupRef[]): string {
   switch (action.type) {
     case "proxy": {
       const g = groups.find((x) => x.id === action.groupId);
@@ -118,7 +120,7 @@ export function describeMatch(m: Match, depth = 0): string {
   }
 }
 
-export function describeRule(rule: Rule, groups: Group[]): string {
+export function describeRule(rule: Rule, groups: GroupRef[]): string {
   return `${describeMatch(rule.match)} → ${actionLabel(rule.action, groups)}`;
 }
 

@@ -77,7 +77,10 @@ func (c *Core) ensureStrategies() error {
 	defer tx.Rollback()
 	now := time.Now().Unix()
 	for i, s := range strategy.Builtins() {
-		data, err := json.Marshal(s)
+		// Groups live in the independent group library; strategies only
+		// reference them and are hydrated on read.
+		stored := storedStrategy(s)
+		data, err := json.Marshal(stored)
 		if err != nil {
 			return err
 		}
@@ -155,7 +158,15 @@ func (c *Core) loadStrategyRow(id string) (strategyRow, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return strategyRow{}, fmt.Errorf("策略不存在：%s", id)
 	}
-	return row, err
+	if err != nil {
+		return strategyRow{}, err
+	}
+	lib, err := c.groupLibrary()
+	if err != nil {
+		return strategyRow{}, err
+	}
+	row.Data = strategy.Hydrate(row.Data, lib)
+	return row, nil
 }
 
 func (c *Core) loadStrategyRows() ([]strategyRow, error) {
@@ -167,16 +178,27 @@ func (c *Core) loadStrategyRows() ([]strategyRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []strategyRow
 	for rows.Next() {
 		row, err := scanStrategyRow(rows)
 		if err != nil {
+			rows.Close()
 			return nil, err
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	lib, err := c.groupLibrary()
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Data = strategy.Hydrate(out[i].Data, lib)
+	}
+	return out, nil
 }
 
 func (c *Core) loadSelections(strategyID string) (map[string]string, error) {
@@ -251,7 +273,10 @@ func newShortID(prefix string) string {
 }
 
 func (c *Core) buildStrategyDetail(s model.Strategy, active, edited bool, selections map[string]string) StrategyDetail {
-	st := s.Clone()
+	st, err := c.hydrateStrategy(s)
+	if err != nil {
+		st = s.Clone()
+	}
 	strategy.Normalize(&st)
 	nodes, _ := NewNodesService(c).ListNodes()
 	if selections == nil {
@@ -313,7 +338,10 @@ func (s *StrategiesService) Get(id string) (StrategyDetail, error) {
 // Validate checks an unsaved strategy draft against the current nodes and
 // returns located errors plus group previews.
 func (s *StrategiesService) Validate(st model.Strategy) strategy.Validation {
-	cp := st.Clone()
+	cp, err := s.core.hydrateStrategy(st)
+	if err != nil {
+		cp = st.Clone()
+	}
 	strategy.Normalize(&cp)
 	nodes, _ := NewNodesService(s.core).ListNodes()
 	return strategy.Validate(cp, nodes)
@@ -323,7 +351,10 @@ func (s *StrategiesService) Validate(st model.Strategy) strategy.Validation {
 // rejected with located errors. Saving the active strategy while the proxy
 // is running hot reloads the kernel.
 func (s *StrategiesService) Save(st model.Strategy) SaveResult {
-	cp := st.Clone()
+	cp, err := s.core.hydrateStrategy(st)
+	if err != nil {
+		cp = st.Clone()
+	}
 	strategy.Normalize(&cp)
 	assignStrategyIDs(&cp)
 
@@ -364,7 +395,7 @@ func (s *StrategiesService) Save(st model.Strategy) SaveResult {
 			pos = 10
 		}
 		if _, err := stDB.DB().Exec(`INSERT INTO strategies(id,name,builtin,edited,based_on,position,data,created_at,updated_at)
-			VALUES(?,?,0,0,?,?,?,?,?)`, cp.ID, cp.Name, cp.BasedOn, pos, mustJSON(cp), now, now); err != nil {
+			VALUES(?,?,0,0,?,?,?,?,?)`, cp.ID, cp.Name, cp.BasedOn, pos, mustJSON(storedStrategy(cp)), now, now); err != nil {
 			return SaveResult{Error: err.Error(), Detail: detail}
 		}
 	} else {
@@ -373,7 +404,7 @@ func (s *StrategiesService) Save(st model.Strategy) SaveResult {
 			edited = true
 		}
 		if _, err := stDB.DB().Exec(`UPDATE strategies SET name=?, edited=?, data=?, updated_at=? WHERE id=?`,
-			cp.Name, boolInt(edited), mustJSON(cp), now, cp.ID); err != nil {
+			cp.Name, boolInt(edited), mustJSON(storedStrategy(cp)), now, cp.ID); err != nil {
 			return SaveResult{Error: err.Error(), Detail: detail}
 		}
 	}
@@ -407,7 +438,7 @@ func (s *StrategiesService) restoreStrategyRow(id string, existing *strategyRow,
 		return
 	}
 	_, _ = stDB.DB().Exec(`UPDATE strategies SET name=?, edited=?, data=?, updated_at=? WHERE id=?`,
-		existing.Data.Name, boolInt(existing.Edited), mustJSON(existing.Data), existing.UpdatedAt, id)
+		existing.Data.Name, boolInt(existing.Edited), mustJSON(storedStrategy(existing.Data)), existing.UpdatedAt, id)
 }
 
 func firstValidationMessage(v strategy.Validation) string {
@@ -455,7 +486,7 @@ func (s *StrategiesService) Copy(id string) (StrategyDetail, error) {
 		pos = 10
 	}
 	if _, err := stDB.DB().Exec(`INSERT INTO strategies(id,name,builtin,edited,based_on,position,data,created_at,updated_at)
-		VALUES(?,?,0,0,?,?,?,?,?)`, cp.ID, cp.Name, cp.BasedOn, pos, mustJSON(cp), now, now); err != nil {
+		VALUES(?,?,0,0,?,?,?,?,?)`, cp.ID, cp.Name, cp.BasedOn, pos, mustJSON(storedStrategy(cp)), now, now); err != nil {
 		return StrategyDetail{}, err
 	}
 	s.core.notifyState()
@@ -481,7 +512,7 @@ func (s *StrategiesService) RestoreBuiltin(id string) (StrategyDetail, error) {
 	}
 	now := time.Now().Unix()
 	if _, err := stDB.DB().Exec(`UPDATE strategies SET name=?, edited=0, data=?, updated_at=? WHERE id=?`,
-		tpl.Name, mustJSON(tpl), now, id); err != nil {
+		tpl.Name, mustJSON(storedStrategy(tpl)), now, id); err != nil {
 		return StrategyDetail{}, err
 	}
 	if id == s.core.activeStrategyID() && s.core.rtm.status().Running {

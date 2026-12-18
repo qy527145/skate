@@ -1,10 +1,8 @@
 import { useState } from "react";
-import {
-  NodesService,
-  type PreviewResult,
-  type SubscriptionInfo,
-} from "../mygo";
+import { NodesService, type PreviewResult, type SubscriptionInfo } from "../mygo";
 import { Modal } from "./Modal";
+import { Icon } from "./Icon";
+import { Alert, Badge, Field, Segmented, cn, inputCls, primaryBtnCls, smallBtnCls } from "./ui";
 import { t as tr, useT } from "../lib/i18n";
 
 type Tab = "subscription" | "links";
@@ -30,9 +28,14 @@ function InfoLine({ info }: { info: SubscriptionInfo }) {
   if (!info.total && !info.expire) return null;
   const used = info.upload + info.download;
   return (
-    <p className="mt-2 text-xs text-muted">
-      {tr("流量")} {formatBytes(used)} / {formatBytes(info.total)} · {tr("到期")} {formatExpire(info.expire)}
-    </p>
+    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
+      <span>
+        {tr("流量")} <span className="font-mono text-fg tabular-nums">{formatBytes(used)} / {formatBytes(info.total)}</span>
+      </span>
+      <span>
+        {tr("到期")} <span className="font-mono text-fg tabular-nums">{formatExpire(info.expire)}</span>
+      </span>
+    </div>
   );
 }
 
@@ -96,8 +99,7 @@ export function ImportDialog({
     }
   };
 
-  const canPreview =
-    tab === "subscription" ? subUrl.trim().length > 0 : links.trim().length > 0;
+  const canPreview = tab === "subscription" ? subUrl.trim().length > 0 : links.trim().length > 0;
 
   return (
     <Modal
@@ -105,60 +107,45 @@ export function ImportDialog({
       onClose={onClose}
       footer={
         <>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg px-3 py-1.5 text-[13px] text-muted hover:bg-panel-2 hover:text-fg"
-          >
+          <button type="button" onClick={onClose} className={smallBtnCls}>
             {t("取消")}
           </button>
           <button
             type="button"
             disabled={!preview || preview.nodes.length === 0 || busy}
             onClick={() => void save()}
-            className="rounded-lg bg-accent px-3.5 py-1.5 text-[13px] font-medium text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className={primaryBtnCls}
           >
             {busy ? t("处理中…") : t("导入 {n} 个节点", { n: preview?.nodes.length ?? 0 })}
           </button>
         </>
       }
     >
-      <div className="mb-4 flex gap-1 rounded-lg bg-panel-2 p-1 text-[13px]">
-        {(
-          [
-            ["subscription", t("订阅链接")],
-            ["links", t("节点链接")],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => {
-              setTab(id);
-              resetPreview();
-            }}
-            className={`flex-1 rounded-md px-3 py-1.5 transition-colors ${
-              tab === id ? "bg-panel font-medium shadow-sm" : "text-muted hover:text-fg"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <Segmented
+        className="mb-4 flex w-full"
+        value={tab}
+        ariaLabel={t("导入节点")}
+        onChange={(id) => {
+          setTab(id);
+          resetPreview();
+        }}
+        options={[
+          { id: "subscription", label: t("订阅链接") },
+          { id: "links", label: t("节点链接") },
+        ]}
+      />
 
       {tab === "subscription" ? (
-        <div className="space-y-3">
-          <label className="block">
-            <span className="mb-1 block text-xs text-muted">{t("名称（可选）")}</span>
+        <div className="space-y-3.5">
+          <Field label={t("名称（可选）")}>
             <input
               value={subName}
               onChange={(e) => setSubName(e.target.value)}
               placeholder={t("例如：机场 A")}
-              className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-[13px] outline-none focus:border-accent"
+              className={inputCls}
             />
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-xs text-muted">{t("订阅 URL")}</span>
+          </Field>
+          <Field label={t("订阅 URL")} hint={t("会先拉取并解析预览，确认无误后再保存。")}>
             <input
               value={subUrl}
               onChange={(e) => {
@@ -166,81 +153,84 @@ export function ImportDialog({
                 resetPreview();
               }}
               placeholder="https://example.com/api/v1/client/subscribe?token=..."
-              className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-[12px] outline-none focus:border-accent"
+              className={cn(inputCls, "font-mono text-[12px]")}
             />
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-xs text-muted">{t("User-Agent（可选，默认 clash.meta）")}</span>
+          </Field>
+          <Field label={t("User-Agent（可选，默认 clash.meta）")}>
             <input
               value={ua}
               onChange={(e) => setUa(e.target.value)}
               placeholder="clash.meta"
-              className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-[12px] outline-none focus:border-accent"
+              className={cn(inputCls, "font-mono text-[12px]")}
             />
-          </label>
-          <label className="flex items-center gap-2 text-xs text-muted">
+          </Field>
+          <label className="flex items-center gap-2 text-[12px] text-muted">
             <input
               type="checkbox"
               checked={useProxy}
               onChange={(e) => setUseProxy(e.target.checked)}
-              className="accent-[var(--color-accent)]"
+              className="size-3.5 accent-[var(--color-accent)]"
             />
             {t("经本地代理拉取（需先开启代理）")}
           </label>
         </div>
       ) : (
-        <label className="block">
-          <span className="mb-1 block text-xs text-muted">
-            {t("每行一条分享链接，支持 ss / vmess / vless / trojan / hysteria2 / tuic / anytls / socks / http")}
-          </span>
+        <Field
+          label={t("每行一条分享链接，支持 ss / vmess / vless / trojan / hysteria2 / tuic / anytls / socks / http")}
+        >
           <textarea
             value={links}
             onChange={(e) => {
               setLinks(e.target.value);
               resetPreview();
             }}
-            rows={7}
+            rows={8}
             placeholder={"vless://...\ntrojan://...\nss://..."}
-            className="w-full resize-y rounded-lg border border-line bg-bg px-3 py-2 font-mono text-[12px] leading-relaxed outline-none focus:border-accent"
+            className={cn(inputCls, "resize-y font-mono text-[12px] leading-relaxed")}
           />
-        </label>
+        </Field>
       )}
 
-      <div className="mt-4 flex items-center gap-3">
+      <div className="mt-4 flex flex-wrap items-center gap-3">
         <button
           type="button"
           disabled={!canPreview || busy}
           onClick={() => void preview_()}
-          className="rounded-lg border border-line bg-panel-2 px-3 py-1.5 text-[13px] font-medium hover:border-accent disabled:cursor-not-allowed disabled:opacity-40"
+          className={smallBtnCls}
         >
+          <Icon name="search" className="size-3.5" />
           {busy ? t("解析中…") : t("解析预览")}
         </button>
         {preview && (
-          <span className="text-xs text-muted">
+          <span className="text-[12px] text-muted">
             {t("格式：{format} · 识别 {n} 个节点", { format: preview.format, n: preview.nodes.length })}
-            {preview.errors.length > 0 && ` · ${preview.errors.length} ${t("条无效")}`}
           </span>
+        )}
+        {preview && preview.errors.length > 0 && (
+          <Badge tone="warn">
+            {preview.errors.length} {t("条无效")}
+          </Badge>
         )}
       </div>
 
       {error && (
-        <p className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-[13px] text-red-600 dark:text-red-400">
-          {error}
-        </p>
+        <div className="mt-3">
+          <Alert tone="danger">{error}</Alert>
+        </div>
       )}
 
       {preview && (
         <div className="mt-4">
           <InfoLine info={preview.info} />
           {preview.nodes.length > 0 && (
-            <ul className="mt-3 max-h-52 divide-y divide-line overflow-y-auto rounded-lg border border-line">
+            <ul className="mt-3 max-h-56 divide-y divide-line overflow-y-auto rounded-xl border border-line bg-bg/30">
               {preview.nodes.map((n, i) => (
-                <li key={`${n.fingerprint ?? n.name}-${i}`} className="flex items-center gap-2 px-3 py-2 text-[13px]">
-                  <span className="rounded bg-panel-2 px-1.5 py-0.5 font-mono text-[11px] text-muted">
+                <li key={`${n.fingerprint ?? n.name}-${i}`} className="flex items-center gap-2.5 px-3 py-2 text-[13px]">
+                  <span className="shrink-0 rounded-md border border-line bg-panel-2 px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted">
                     {n.protocol}
                   </span>
-                  <span className="min-w-0 flex-1 truncate">{n.name}</span>
-                  <span className="font-mono text-[11px] text-muted">
+                  <span className="min-w-0 flex-1 truncate text-fg">{n.name}</span>
+                  <span className="shrink-0 font-mono text-[11px] text-muted">
                     {n.server}:{n.port}
                   </span>
                 </li>
@@ -248,16 +238,14 @@ export function ImportDialog({
             </ul>
           )}
           {preview.errors.length > 0 && (
-            <ul className="mt-2 space-y-1 text-xs text-red-600 dark:text-red-400">
+            <ul className="mt-2 space-y-1 text-[12px] text-danger">
               {preview.errors.slice(0, 5).map((e, i) => (
                 <li key={i}>
                   {tr("第 {n} 条：{error}", { n: e.Index + 1, error: e.Reason })}
                   {e.Raw ? ` (${e.Raw})` : ""}
                 </li>
               ))}
-              {preview.errors.length > 5 && (
-                <li>{tr("…还有 {n} 条无效", { n: preview.errors.length - 5 })}</li>
-              )}
+              {preview.errors.length > 5 && <li>{tr("…还有 {n} 条无效", { n: preview.errors.length - 5 })}</li>}
             </ul>
           )}
         </div>

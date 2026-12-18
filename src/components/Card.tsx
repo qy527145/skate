@@ -1,30 +1,77 @@
 import type { ReactNode } from "react";
+import { cn } from "./ui";
 
 export function Card({
   title,
   subtitle,
+  icon,
+  actions,
   children,
   className = "",
+  bodyClassName = "",
 }: {
   title?: string;
   subtitle?: string;
+  icon?: ReactNode;
+  actions?: ReactNode;
   children: ReactNode;
   className?: string;
+  bodyClassName?: string;
 }) {
+  const hasHeader = Boolean(title || subtitle || actions || icon);
   return (
-    <section className={`rounded-[var(--radius-card)] border border-line bg-panel p-4 ${className}`}>
-      {title && <h2 className="text-[15px] font-semibold">{title}</h2>}
-      {subtitle && <p className="mt-1 text-xs text-muted">{subtitle}</p>}
-      {children}
+    <section
+      className={cn(
+        "relative rounded-[var(--radius-card)] border border-line bg-panel/85 shadow-card backdrop-blur-sm",
+        className,
+      )}
+    >
+      {hasHeader && (
+        <header className="flex items-start gap-3 px-5 pt-4">
+          {icon && (
+            <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg border border-accent/20 bg-accent/10 text-accent">
+              {icon}
+            </span>
+          )}
+          <div className="min-w-0 flex-1">
+            {title && <h2 className="text-[14px] font-semibold tracking-tight text-fg text-balance">{title}</h2>}
+            {subtitle && <p className="mt-0.5 text-[12px] leading-relaxed text-muted text-pretty">{subtitle}</p>}
+          </div>
+          {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+        </header>
+      )}
+      <div className={cn(hasHeader ? "px-5 pt-4 pb-5" : "p-5", bodyClassName)}>{children}</div>
     </section>
   );
 }
 
-export function PageHeader({ title, subtitle }: { title: string; subtitle?: string }) {
+export function PageHeader({
+  title,
+  subtitle,
+  icon,
+  actions,
+}: {
+  title: string;
+  subtitle?: string;
+  icon?: ReactNode;
+  actions?: ReactNode;
+}) {
   return (
-    <header className="mb-5">
-      <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-      {subtitle && <p className="mt-1 text-[13px] text-muted">{subtitle}</p>}
+    <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div className="min-w-0">
+        <h1 className="flex items-center gap-2.5 text-[22px] leading-tight font-semibold tracking-tight text-fg text-balance">
+          {icon && (
+            <span className="grid size-8 shrink-0 place-items-center rounded-xl border border-accent/25 bg-accent/10 text-accent">
+              {icon}
+            </span>
+          )}
+          {title}
+        </h1>
+        {subtitle && (
+          <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-muted text-pretty">{subtitle}</p>
+        )}
+      </div>
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </header>
   );
 }

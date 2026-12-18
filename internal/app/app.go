@@ -95,6 +95,9 @@ func (c *Core) Open() error {
 	sys := c.sys
 	c.mu.Unlock()
 
+	if err := c.ensureGroups(); err != nil {
+		return fmt.Errorf("初始化代理组数据失败：%w", err)
+	}
 	if err := c.ensureStrategies(); err != nil {
 		return fmt.Errorf("初始化策略数据失败：%w", err)
 	}

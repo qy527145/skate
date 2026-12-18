@@ -2,27 +2,26 @@ import { useState } from "react";
 import { Sidebar, type PageId } from "./components/Sidebar";
 import { Dashboard } from "./pages/Dashboard";
 import { Nodes } from "./pages/Nodes";
+import { Groups } from "./pages/Groups";
 import { Strategies } from "./pages/Strategies";
 import { Settings } from "./pages/Settings";
 import { useInitI18n, useT } from "./lib/i18n";
-
-const pages: Record<PageId, () => React.ReactElement> = {
-  dashboard: Dashboard,
-  nodes: Nodes,
-  strategies: Strategies,
-  settings: Settings,
-};
 
 export function App() {
   useInitI18n();
   useT();
   const [page, setPage] = useState<PageId>("dashboard");
-  const Page = pages[page];
   return (
-    <div className="flex h-screen w-screen">
+    <div className="flex h-dvh w-screen">
       <Sidebar page={page} onNavigate={setPage} />
       <main className="min-w-0 flex-1 overflow-y-auto">
-        <Page />
+        <div key={page} className="animate-fade-up min-h-full">
+          {page === "dashboard" && <Dashboard onNavigate={setPage} />}
+          {page === "nodes" && <Nodes />}
+          {page === "groups" && <Groups />}
+          {page === "strategies" && <Strategies onNavigate={setPage} />}
+          {page === "settings" && <Settings />}
+        </div>
       </main>
     </div>
   );
