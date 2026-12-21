@@ -139,10 +139,22 @@ func Run(specPath string) error {
 		log.Printf("收到退出信号，停止内核")
 	}
 	_ = ln.Close()
-	cmdMu.Lock()
-	state.close()
-	chownTree(spec.HomeDir, spec.ParentUID, spec.ParentGID)
-	cmdMu.Unlock()
+	// Do not let a stuck control handler keep the process (and its sockets or
+	// TUN routes) alive forever: wait briefly for the lock, then exit anyway
+	// and let the OS reclaim everything.
+	cleanupDone := make(chan struct{})
+	go func() {
+		cmdMu.Lock()
+		state.close()
+		chownTree(spec.HomeDir, spec.ParentUID, spec.ParentGID)
+		cmdMu.Unlock()
+		close(cleanupDone)
+	}()
+	select {
+	case <-cleanupDone:
+	case <-time.After(3 * time.Second):
+		log.Printf("等待控制命令结束超时，继续退出")
+	}
 
 	if reason == "reexec" {
 		// Replace this process image (keeping its root privileges, PID and
@@ -192,9 +204,7 @@ func serveControl(ln net.Listener, state *hostState, spec Spec, stopCh chan<- st
 		}
 		go func(c net.Conn) {
 			defer func() { _ = c.Close() }()
-			cmdMu.Lock()
-			defer cmdMu.Unlock()
-			_ = c.SetDeadline(time.Now().Add(90 * time.Second))
+			_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 			var req controlRequest
 			if err := json.NewDecoder(c).Decode(&req); err != nil {
 				writeControlResponse(c, err)
@@ -204,6 +214,11 @@ func serveControl(ln net.Listener, state *hostState, spec Spec, stopCh chan<- st
 				writeControlResponse(c, errors.New("控制请求认证失败"))
 				return
 			}
+			// Serialize command execution, but never hold the lock while
+			// reading a request from a possibly stalled client.
+			cmdMu.Lock()
+			defer cmdMu.Unlock()
+			_ = c.SetDeadline(time.Now().Add(90 * time.Second))
 			switch req.Cmd {
 			case "ping":
 				writeControlResponse(c, nil)
@@ -265,7 +280,7 @@ func watchParent(pid int, gone chan<- struct{}) {
 	if pid <= 1 {
 		return
 	}
-	ticker := time.NewTicker(2 * time.Second)
+	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	for range ticker.C {
 		if !processAlive(pid) {

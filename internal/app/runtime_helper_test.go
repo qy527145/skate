@@ -310,3 +310,35 @@ func TestHelperStopReleasesPortWithActiveConnection(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+// A helper left running by a crashed/force-quit session must be terminated
+// when a new helper runtime is created for the same data directory, so stale
+// sockets and TUN state do not block the next start.
+func TestNewHelperRuntimeTerminatesStaleHelper(t *testing.T) {
+	if !singbox.ClashAPIEnabled {
+		t.Skip("sing-box Clash API requires -tags with_clash_api")
+	}
+	tmp := t.TempDir()
+	controller := fmt.Sprintf("127.0.0.1:%d", freePortForTest(t))
+	h1, err := newHelperRuntime(compiler.KernelSingBox, filepath.Join(tmp, compiler.KernelSingBox), controller, "secret", tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h1.launch = testHelperLauncher(t)
+	h1.launchTimeout = 20 * time.Second
+	cfg := testHelperConfig(t, compiler.KernelSingBox, controller, "secret", freePortForTest(t))
+	if err := h1.Start(cfg); err != nil {
+		t.Fatalf("start first helper: %v", err)
+	}
+	proc := h1.proc
+	// A second runtime for the same directory kills the stale helper first.
+	if _, err := newHelperRuntime(compiler.KernelSingBox, filepath.Join(tmp, compiler.KernelSingBox), controller, "secret", tmp); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-proc.Done():
+	case <-time.After(5 * time.Second):
+		_ = h1.Terminate()
+		t.Fatalf("stale helper did not exit")
+	}
+}

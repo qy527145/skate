@@ -76,6 +76,11 @@ func newHelperRuntime(kernel, homeDir, controllerAddr, secret, dataDir string) (
 	if kernel == compiler.KernelSingBox {
 		ext = ".json"
 	}
+	specPath := filepath.Join(dir, "kernel-"+kernel+"-spec.json")
+	// A helper left behind by a crashed or force-quit previous session may
+	// still hold the mixed/TUN/controller sockets. Ask it to exit before a new
+	// helper is launched.
+	terminateStaleHelper(specPath)
 	return &helperRuntime{
 		Client:         clashapi.New(controllerAddr, secret),
 		kernel:         kernel,
@@ -83,7 +88,7 @@ func newHelperRuntime(kernel, homeDir, controllerAddr, secret, dataDir string) (
 		controllerAddr: controllerAddr,
 		secret:         secret,
 		configPath:     filepath.Join(dir, "kernel-"+kernel+ext),
-		specPath:       filepath.Join(dir, "kernel-"+kernel+"-spec.json"),
+		specPath:       specPath,
 		logPath:        filepath.Join(dir, "kernel-"+kernel+"-helper.log"),
 		controlAddr:    fmt.Sprintf("127.0.0.1:%d", controlPort),
 		controlSecret:  randomSecret(),
@@ -91,6 +96,20 @@ func newHelperRuntime(kernel, homeDir, controllerAddr, secret, dataDir string) (
 		launch:         helperLauncher,
 		launchTimeout:  180 * time.Second,
 	}, nil
+}
+
+// terminateStaleHelper sends a best-effort stop command to a helper recorded
+// in an old spec file, releasing any ports or TUN state it still holds.
+func terminateStaleHelper(specPath string) {
+	raw, err := os.ReadFile(specPath)
+	if err != nil {
+		return
+	}
+	var old kernelhost.Spec
+	if err := json.Unmarshal(raw, &old); err != nil || old.ControlAddr == "" || old.ControlSecret == "" {
+		return
+	}
+	_ = kernelhost.SendControl(old.ControlAddr, old.ControlSecret, "stop", "", 500*time.Millisecond)
 }
 
 func (h *helperRuntime) Start(cfg []byte) error {
