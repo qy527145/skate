@@ -320,7 +320,7 @@ function ToggleLine({
   description,
   children,
 }: {
-  icon: "layers" | "shield" | "wifi";
+  icon: "layers" | "shield" | "wifi" | "search";
   title: string;
   description: string;
   children: React.ReactNode;
@@ -347,6 +347,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
   const { status, error, busy, traffic, samples } = runtime;
   const [prefSystemProxy, setPrefSystemProxy] = useState(false);
   const [prefTun, setPrefTun] = useState(false);
+  const [prefCapture, setPrefCapture] = useState(false);
   const [prefAllowLan, setPrefAllowLan] = useState(false);
   const [prefPort, setPrefPort] = useState(7890);
   const [prefLoaded, setPrefLoaded] = useState(false);
@@ -370,6 +371,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
       .then((all) => {
         setPrefSystemProxy(all.systemProxy === "1");
         setPrefTun(all.tunMode === "1");
+        setPrefCapture(all.captureEnabled === "1");
         setPrefAllowLan(all.allowLan === "1");
         const parsed = Number(all.mixedPort);
         setPrefPort(Number.isInteger(parsed) && parsed > 0 && parsed <= 65535 ? parsed : 7890);
@@ -405,6 +407,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
   const sysSupported = status?.systemProxySupported ?? false;
   const sysChecked = running ? (status?.systemProxy ?? false) : prefLoaded && prefSystemProxy;
   const tunChecked = running ? (status?.tun ?? false) : prefLoaded && prefTun;
+  const captureChecked = running ? (status?.captureEnabled ?? false) : prefLoaded && prefCapture;
   const allowLanChecked = status?.allowLan ?? (prefLoaded && prefAllowLan);
   const currentPort = running && status?.mixedPort ? status.mixedPort : prefPort;
   const listenHost = allowLanChecked ? status?.lanIp || "0.0.0.0" : "127.0.0.1";
@@ -497,6 +500,17 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
       const next = !prefTun;
       setPrefTun(next);
       void SettingsService.set("tunMode", next ? "1" : "0").catch(() => {});
+    }
+  };
+
+  const toggleCapture = async () => {
+    if (running) {
+      const res = await runtime.setCapture(!status?.captureEnabled);
+      if (res) setPrefCapture(!!res.captureEnabled);
+    } else {
+      const next = !prefCapture;
+      setPrefCapture(next);
+      void SettingsService.set("captureEnabled", next ? "1" : "0").catch(() => {});
     }
   };
 
@@ -779,6 +793,27 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
               <div className="flex flex-col justify-center gap-1 rounded-xl border border-line bg-bg/40 p-1.5">
                 <ToggleLine icon="layers" title={t("TUN 模式")} description={t("接管全部系统流量，切换会重启内核。")}>
                   <Toggle checked={tunChecked} disabled={busy} onChange={() => void toggleTun()} label={t("TUN 模式")} />
+                </ToggleLine>
+                <div className="h-px bg-line" />
+                <ToggleLine
+                  icon="search"
+                  title={t("抓包")}
+                  description={
+                    captureChecked
+                      ? !tunChecked
+                        ? t("需要开启 TUN 模式后才能生效。")
+                        : running && !status?.capture
+                          ? t("抓包端口未启动，已回落到默认路由。")
+                          : t("捕获流量交给本机 mitmweb 解密，再按策略路由。")
+                      : t("将命中范围的流量交给本机 mitmweb 解密，依赖 TUN 模式。")
+                  }
+                >
+                  <Toggle
+                    checked={captureChecked}
+                    disabled={busy}
+                    onChange={() => void toggleCapture()}
+                    label={t("抓包")}
+                  />
                 </ToggleLine>
                 <div className="h-px bg-line" />
                 <ToggleLine icon="shield" title={t("设为系统代理")} description={t("开启代理时同时设置系统代理。")}>

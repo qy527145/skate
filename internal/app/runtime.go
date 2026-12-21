@@ -91,6 +91,7 @@ type RuntimeStatus struct {
 	KernelVersion        string      `json:"kernelVersion,omitempty"`
 	TUN                  bool        `json:"tun"`
 	Capture              bool        `json:"capture"`
+	CaptureEnabled       bool        `json:"captureEnabled"`
 	CaptureWarning       string      `json:"captureWarning,omitempty"`
 	AllowLan             bool        `json:"allowLan"`
 	LanIP                string      `json:"lanIp,omitempty"`
@@ -1295,6 +1296,34 @@ func (r *runtimeManager) setTun(enabled bool) (RuntimeStatus, error) {
 	return r.status(), nil
 }
 
+// setCapture turns packet capture on or off, hot reloading a running kernel.
+// On reload failure the previous setting is restored.
+func (r *runtimeManager) setCapture(enabled bool) (RuntimeStatus, error) {
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	defer r.core.notifyState()
+	prev := r.core.captureEnabledSetting()
+	if err := r.core.setSetting(settingCaptureEnabled, boolString(enabled)); err != nil {
+		return r.status(), err
+	}
+	r.mu.Lock()
+	running := r.running && !r.probeOnly
+	r.mu.Unlock()
+	if !running {
+		r.setError(nil)
+		return r.status(), nil
+	}
+	if _, err := r.reloadCurrentLocked(); err != nil {
+		_ = r.core.setSetting(settingCaptureEnabled, boolString(prev))
+		r.setError(err)
+		return r.status(), err
+	}
+	if r.core.logs != nil {
+		r.core.logs.app("info", "抓包已%s", map[bool]string{true: "开启", false: "关闭"}[enabled])
+	}
+	return r.status(), nil
+}
+
 // setAllowLan persists the LAN visibility setting and hot reloads the running
 // kernel so the mixed listener rebinds to all interfaces (or loopback).
 func (r *runtimeManager) setAllowLan(enabled bool) (RuntimeStatus, error) {
@@ -1519,6 +1548,7 @@ func (r *runtimeManager) status() RuntimeStatus {
 		kernelName = rtKernel
 	}
 	tunActive := r.core.tunSetting()
+	captureEnabled := r.core.captureEnabledSetting()
 	allowLan := r.core.allowLanSetting()
 	if running && plan != nil {
 		tunActive = plan.TUN
@@ -1537,6 +1567,7 @@ func (r *runtimeManager) status() RuntimeStatus {
 		KernelVersion:        kernelVersion,
 		TUN:                  tunActive,
 		Capture:              captureActive && running,
+		CaptureEnabled:       captureEnabled,
 		CaptureWarning:       captureWarn,
 		AllowLan:             allowLan,
 		LanIP:                lanIP,
@@ -1730,6 +1761,12 @@ func (s *RuntimeService) SetSystemProxy(enabled bool) (RuntimeStatus, error) {
 // SetTun turns TUN mode on or off, applying it immediately when running.
 func (s *RuntimeService) SetTun(enabled bool) (RuntimeStatus, error) {
 	return s.core.rtm.setTun(enabled)
+}
+
+// SetCapture turns packet capture on or off, applying it immediately when
+// the proxy is running.
+func (s *RuntimeService) SetCapture(enabled bool) (RuntimeStatus, error) {
+	return s.core.rtm.setCapture(enabled)
 }
 
 // SetAllowLan exposes or hides the mixed listener on the LAN, applying the

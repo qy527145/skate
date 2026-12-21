@@ -66,6 +66,30 @@ func TestCaptureSettings(t *testing.T) {
 	}
 }
 
+func TestSetCaptureWhileStopped(t *testing.T) {
+	core := NewCore(t.TempDir())
+	if err := core.Open(); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer core.Close()
+	if st, err := core.rtm.setCapture(true); err != nil {
+		t.Fatalf("setCapture(true): %v", err)
+	} else if !st.CaptureEnabled || st.Capture {
+		t.Fatalf("status after enable = %+v", st)
+	}
+	if !core.captureEnabledSetting() {
+		t.Fatalf("captureEnabled setting not persisted")
+	}
+	if st, err := core.rtm.setCapture(false); err != nil {
+		t.Fatalf("setCapture(false): %v", err)
+	} else if st.CaptureEnabled {
+		t.Fatalf("status after disable = %+v", st)
+	}
+	if core.captureEnabledSetting() {
+		t.Fatalf("captureEnabled setting not cleared")
+	}
+}
+
 func TestResolveCaptureFallsBackWhenPortClosed(t *testing.T) {
 	// Reserve a port, then close it so capturePortListening sees it closed.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

@@ -691,6 +691,12 @@ const EN: Record<string, string> = {
     "Capture is active: captured traffic goes to 127.0.0.1:{port}; point mitmproxy's upstream at 127.0.0.1:{reentry}.",
   "抓包端口 127.0.0.1:{port} 未启动（mitmproxy 未监听），已回落到默认路由。":
     "Capture port 127.0.0.1:{port} is not listening (mitmproxy not started); traffic falls back to normal routing.",
+  "需要开启 TUN 模式后才能生效。": "Enable TUN mode to activate capture.",
+  "抓包端口未启动，已回落到默认路由。": "Capture port is not listening; traffic falls back to normal routing.",
+  "捕获流量交给本机 mitmweb 解密，再按策略路由。":
+    "Captured traffic is decrypted by local mitmweb and routed by the current strategy.",
+  "将命中范围的流量交给本机 mitmweb 解密，依赖 TUN 模式。":
+    "Send matched traffic to local mitmweb for decryption; requires TUN mode.",
 };
 
 export function translate(lang: Lang, zh: string, params?: Record<string, string | number>): string {

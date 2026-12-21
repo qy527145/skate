@@ -366,6 +366,7 @@ export interface RuntimeStatus {
   kernelVersion?: string;
   tun: boolean;
   capture: boolean;
+  captureEnabled: boolean;
   captureWarning?: string;
   allowLan: boolean;
   lanIp?: string;
@@ -650,6 +651,11 @@ export const RuntimeService = {
    * change immediately when the proxy is running.
    */
   setAllowLan: bind<[boolean], RuntimeStatus>("RuntimeService.SetAllowLan", (enabled: boolean) => [enabled]),
+  /**
+   * SetCapture turns packet capture on or off, applying it immediately when
+   * the proxy is running.
+   */
+  setCapture: bind<[boolean], RuntimeStatus>("RuntimeService.SetCapture", (enabled: boolean) => [enabled]),
   /** SetMixedPort stores the mixed port and restarts a running kernel on it. */
   setMixedPort: bind<[number], RuntimeStatus>("RuntimeService.SetMixedPort", (port: number) => [port]),
   /** SetStrategy activates a strategy by ID, hot reloading when running. */
