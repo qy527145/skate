@@ -783,6 +783,63 @@ const RULE_TEXT_EXACT: Record<string, string> = {
   "经本地代理拉取": "Fetch through local proxy",
   "会先拉取并解析预览，确认无误后再保存。": "Fetches and parses a preview first; save after confirming.",
   "仅影响诊断输出，默认 info 即可。": "Only affects diagnostics output; info is fine by default.",
+
+  // UI/UX refresh
+  "订阅和自定义链接导入的节点都在同一个节点池里；代理组按正则从这里挑选成员。":
+    "Nodes from subscriptions and share links all live in one pool; proxy groups pick members from it with regex.",
+  "节点池还是空的": "The node pool is empty",
+  "导入订阅链接或粘贴节点分享链接。导入前会先解析预览，确认后再加入节点池。":
+    "Import a subscription URL or paste share links. Preview first, then add them to the pool.",
+  "状态筛选": "Status filter",
+  "全部": "All",
+  "已启用": "Enabled",
+  "已启用 {n}": "{n} enabled",
+  "没有符合筛选条件的节点。": "No nodes match the current filter.",
+  "查看节点详情": "View node details",
+  "点击节点查看详情；右键或 ⋮ 可编辑、测试、启停或删除。批量测试作用于全部启用节点。":
+    "Click a node for details; right-click or ⋮ to edit, test, toggle or delete. Batch tests run on all enabled nodes.",
+  "删除节点": "Delete node",
+  "确定从节点池删除「{name}」吗？依赖它的代理组将不再包含该节点。":
+    "Delete \"{name}\" from the node pool? Proxy groups that rely on it will no longer include it.",
+  "删除订阅": "Delete subscription",
+  "基本信息": "Basic info",
+  "启用后配置 SNI、指纹与证书校验。": "Configure SNI, fingerprint and certificate checks when enabled.",
+  "来源": "Source",
+  "启用后参与定时刷新与一键更新。": "Include this subscription in scheduled and one-click refreshes.",
+  "用正则从节点池筛选成员，再决定组内怎么选节点。策略的规则引用这些组作为出口。":
+    "Filter members from the node pool with regex, then choose how the group selects a node. Strategy rules use these groups as exits.",
+  "代理组操作": "Group actions",
+  "默认节点": "Default node",
+  "总览页与规则测试会把它作为这个组的初始出口": "Used as the group's initial exit in Overview and rule tests",
+  "实时计算最终包含的启用节点。": "Live result of the enabled nodes this group contains.",
+  "可以用正则、订阅、协议筛选节点，也可以引用其它代理组；结果会合并去重。":
+    "Filter nodes by regex, subscription or protocol, or reference other groups; results are merged and deduplicated.",
+  "代理组描述「出口用什么节点」；策略描述「什么流量走哪个出口」。":
+    "Groups describe which node to use as an exit; strategies describe which traffic goes to which exit.",
+  "复制代理组": "Copy group",
+  "继续复制": "Copy anyway",
+  "切换代理组": "Switch group",
+  "放弃并切换": "Discard and switch",
+  "放弃并新建": "Discard and create",
+  "策略决定流量走哪个出口：规则从上到下匹配，命中的第一条决定去向；没命中就走默认出口。":
+    "Strategies decide which exit traffic uses: rules match top to bottom, the first match wins, otherwise the default exit applies.",
+  "策略库": "Strategy library",
+  "策略操作": "Strategy actions",
+  "规则操作": "Rule actions",
+  "删除规则": "Delete rule",
+  "复制策略": "Copy strategy",
+  "切换策略": "Switch strategy",
+  "想创建自定义策略？在右侧点「更多」→「复制为新策略」。":
+    "Want a custom strategy? Click More → Copy as new strategy on the right.",
+  "路由规则": "Routing rules",
+  "输入域名、网址、IP 或 IP:端口，立即查看当前编辑中的策略会命中哪条规则、走哪个出口。":
+    "Enter a domain, URL, IP or IP:port to see which rule matches and where the strategy sends it.",
+  "命中规则": "Matched rule",
+  "查看匹配过程（共 {n} 条规则）": "Show matching process ({n} rules)",
+  "点击当前节点切换": "Click the current node to switch",
+  "设置分区": "Settings sections",
+  "清空": "Clear",
+  "确定": "Confirm",
 };
 
 const RULE_TEXT_PATTERNS: [RegExp, (...args: string[]) => string][] = [

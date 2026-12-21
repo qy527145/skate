@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { NodesService, type Node as NodeModel, type NodePatch, type NodeTest, type Subscription } from "../mygo";
 import { PageHeader } from "../components/Card";
 import { EmptyState } from "../components/EmptyState";
@@ -7,16 +7,19 @@ import { ContextMenu, type MenuAction } from "../components/ContextMenu";
 import { Modal } from "../components/Modal";
 import { Toggle } from "../components/Toggle";
 import { Icon, type IconName } from "../components/Icon";
+import { useConfirm } from "../components/Confirm";
 import {
   Alert,
   Badge,
   Field,
   IconButton,
   Segmented,
+  Select,
   Spinner,
   cn,
   inputCls,
   primaryBtnCls,
+  smBtn,
   smallBtnCls,
 } from "../components/ui";
 import { t, useT } from "../lib/i18n";
@@ -31,6 +34,7 @@ const KIND_LABEL: Record<TestKind, string> = {
 };
 
 type SortKey = "default" | "delay" | "speed";
+type StatusFilter = "all" | "enabled" | "disabled";
 
 /** The primary latency shown on a row: real delay test first, then TCP. */
 function primaryDelay(test?: Record<string, NodeTest>): { ms: number; value: number; error: string; kind: "delay" | "tcping" } | null {
@@ -125,7 +129,6 @@ function RowStatus({ test }: { test?: Record<string, NodeTest> }) {
 /** Detail table for the node parameter modal. */
 function detailRows(n: NodeModel): { label: string; value: string; mask?: boolean }[] {
   const rows: { label: string; value: string; mask?: boolean }[] = [
-    { label: t("地址"), value: `${n.server}:${n.port}` },
     { label: t("协议"), value: protocolLabel(n.protocol) },
   ];
   if (n.uuid) rows.push({ label: "UUID", value: n.uuid, mask: true });
@@ -184,11 +187,15 @@ function fieldValue(n: NodeModel) {
 
 type EditForm = ReturnType<typeof fieldValue>;
 
+const TRANSPORT_TYPES = ["tcp", "ws", "grpc", "http", "h2", "quic", "httpupgrade", "xhttp"];
+
 export function Nodes() {
   const { t } = useT();
+  const confirm = useConfirm();
   const { loading, error, nodes, subscriptions, tests, task, reload, runTest, cancelTest, clearError } = useNodes();
   const [importTab, setImportTab] = useState<"subscription" | "links" | null>(null);
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<StatusFilter>("all");
   const [sortKey, setSortKey] = useState<SortKey>("default");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -209,7 +216,7 @@ export function Nodes() {
   const subName = useMemo(() => {
     const m = new Map(subscriptions.map((s) => [s.id, s.name]));
     return (id?: string) => (id ? m.get(id) ?? t("未知订阅") : t("手动导入"));
-  }, [subscriptions]);
+  }, [subscriptions, t]);
 
   const nodeName = useMemo(() => {
     const m = new Map(nodes.map((n) => [n.id, n.name]));
@@ -218,14 +225,17 @@ export function Nodes() {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return nodes;
-    return nodes.filter(
-      (n) =>
+    return nodes.filter((n) => {
+      if (filter === "enabled" && !n.enabled) return false;
+      if (filter === "disabled" && n.enabled) return false;
+      if (!q) return true;
+      return (
         n.name.toLowerCase().includes(q) ||
         n.server.toLowerCase().includes(q) ||
-        n.protocol.toLowerCase().includes(q),
-    );
-  }, [nodes, query]);
+        n.protocol.toLowerCase().includes(q)
+      );
+    });
+  }, [nodes, query, filter]);
 
   // Group by subscription; inside each group apply the chosen sort.
   const grouped = useMemo(() => {
@@ -255,6 +265,8 @@ export function Nodes() {
     [nodes, tests],
   );
 
+  const enabledCount = useMemo(() => nodes.filter((n) => n.enabled).length, [nodes]);
+
   const startTest = (kind: TestKind) => {
     setNotice(null);
     void runTest(kind, []);
@@ -269,9 +281,16 @@ export function Nodes() {
     }
   };
 
-  const removeNode = async (id: string) => {
+  const removeNode = async (n: NodeModel) => {
+    const ok = await confirm({
+      title: t("删除节点"),
+      message: t("确定从节点池删除「{name}」吗？依赖它的代理组将不再包含该节点。", { name: n.name }),
+      confirmLabel: t("删除"),
+      danger: true,
+    });
+    if (!ok) return;
     try {
-      await NodesService.deleteNode(id);
+      await NodesService.deleteNode(n.id);
       await reload();
     } catch (e) {
       setNotice(errorMessage(e));
@@ -326,7 +345,13 @@ export function Nodes() {
   };
 
   const removeSub = async (id: string, name: string) => {
-    if (!window.confirm(t("删除订阅「{name}」及其所有节点？", { name }))) return;
+    const ok = await confirm({
+      title: t("删除订阅"),
+      message: t("删除订阅「{name}」及其所有节点？", { name }),
+      confirmLabel: t("删除"),
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await NodesService.deleteSubscription(id);
       await reload();
@@ -392,6 +417,8 @@ export function Nodes() {
     }
   };
 
+  const openNodeMenu = (n: NodeModel, x: number, y: number) => setMenu({ x, y, node: n });
+
   const pct = task && task.total > 0 ? Math.min(100, (task.done / task.total) * 100) : 0;
 
   const testActions: { kind: TestKind; label: string; icon: IconName; title: string }[] = [
@@ -413,7 +440,7 @@ export function Nodes() {
         dividerBefore: true,
         onSelect: () => void toggleNode(n.id, !n.enabled),
       },
-      { id: "delete", label: t("删除"), icon: <Icon name="trash" className="size-3.5" />, danger: true, dividerBefore: true, onSelect: () => void removeNode(n.id) },
+      { id: "delete", label: t("删除"), icon: <Icon name="trash" className="size-3.5" />, danger: true, dividerBefore: true, onSelect: () => void removeNode(n) },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -424,7 +451,7 @@ export function Nodes() {
       <PageHeader
         icon={<Icon name="globe" className="size-4" />}
         title={t("节点")}
-        subtitle={t("导入订阅或单条链接，测活后选择可用节点。")}
+        subtitle={t("订阅和自定义链接导入的节点都在同一个节点池里；代理组按正则从这里挑选成员。")}
         actions={
           <>
             <button type="button" onClick={() => setImportTab("links")} className={smallBtnCls}>
@@ -456,17 +483,18 @@ export function Nodes() {
 
       {subscriptions.length > 0 && (
         <section className="mb-6">
-          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 px-0.5">
-            <h2 className="flex items-center gap-1.5 text-[14px] font-semibold tracking-tight text-fg">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-1.5 text-[13px] font-semibold text-fg">
               <Icon name="wifi" className="size-4 text-accent" />
               {t("订阅")}
+              <span className="font-normal text-faint">{subscriptions.length}</span>
             </h2>
-            <button type="button" disabled={busy} onClick={() => void refreshAll()} className={smallBtnCls}>
-              {busy ? <Spinner /> : <Icon name="refresh" className="size-3.5" />}
+            <button type="button" disabled={busy} onClick={() => void refreshAll()} className={cn(smallBtnCls, smBtn)}>
+              {busy ? <Spinner className="size-3" /> : <Icon name="refresh" className="size-3" />}
               {t("刷新全部")}
             </button>
           </div>
-          <div className="grid gap-2.5 lg:grid-cols-2">
+          <div className="grid gap-3 lg:grid-cols-2">
             {subscriptions.map((sub) => {
               const used = sub.info.upload + sub.info.download;
               const pctUsed = sub.info.total > 0 ? Math.min(100, (used / sub.info.total) * 100) : 0;
@@ -474,7 +502,7 @@ export function Nodes() {
                 <div
                   key={sub.id}
                   className={cn(
-                    "rounded-[var(--radius-card)] border border-line bg-panel/85 p-4 shadow-card backdrop-blur-sm transition-colors",
+                    "rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card transition-colors",
                     sub.enabled === false && "opacity-60",
                   )}
                 >
@@ -485,7 +513,9 @@ export function Nodes() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <h3 className="truncate text-[13px] font-semibold text-fg">{sub.name}</h3>
-                        <Badge tone="neutral">{sub.nodeCount} {t("个节点")}</Badge>
+                        <Badge tone="neutral">
+                          {sub.nodeCount} {t("个节点")}
+                        </Badge>
                         {sub.useProxy && <Badge tone="accent">{t("经代理拉取")}</Badge>}
                         {sub.enabled === false && <Badge>{t("已停用")}</Badge>}
                       </div>
@@ -522,13 +552,16 @@ export function Nodes() {
                         </span>
                         {sub.info.expire ? (
                           <span>
-                            {t("到期")} <span className="font-mono text-fg tabular-nums">{new Date(sub.info.expire * 1000).toLocaleDateString()}</span>
+                            {t("到期")}{" "}
+                            <span className="font-mono text-fg tabular-nums">
+                              {new Date(sub.info.expire * 1000).toLocaleDateString()}
+                            </span>
                           </span>
                         ) : null}
                       </div>
                       <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-panel-2">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-accent to-cyan transition-[width] duration-500 ease-out"
+                          className="h-full rounded-full bg-accent transition-[width] duration-500 ease-out"
                           style={{ width: `${pctUsed}%` }}
                         />
                       </div>
@@ -549,55 +582,77 @@ export function Nodes() {
       ) : nodes.length === 0 ? (
         <EmptyState
           icon={<Icon name="globe" className="size-5" />}
-          title={t("还没有节点")}
-          description={t("导入一个订阅链接，或粘贴节点分享链接。导入前会先解析预览，确认后再保存。")}
+          title={t("节点池还是空的")}
+          description={t("导入订阅链接或粘贴节点分享链接。导入前会先解析预览，确认后再加入节点池。")}
           actions={
-            <button type="button" onClick={() => setImportTab("subscription")} className={primaryBtnCls}>
-              <Icon name="plus" className="size-3.5" />
-              {t("导入订阅")}
-            </button>
+            <>
+              <button type="button" onClick={() => setImportTab("links")} className={smallBtnCls}>
+                <Icon name="link" className="size-3.5" />
+                {t("导入节点链接")}
+              </button>
+              <button type="button" onClick={() => setImportTab("subscription")} className={primaryBtnCls}>
+                <Icon name="plus" className="size-3.5" />
+                {t("导入订阅")}
+              </button>
+            </>
           }
         />
       ) : (
         <>
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <div className="relative w-64">
-              <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-faint" />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t("搜索名称、地址或协议")}
-                className={cn(inputCls, "h-8 py-0 pl-8 text-[12px]")}
+          <div className="sticky top-0 z-20 -mx-4 mb-4 border-b border-line bg-bg px-4 py-3 sm:-mx-8 sm:px-8">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-48 flex-1 sm:max-w-xs">
+                <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-faint" />
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={t("搜索名称、地址或协议")}
+                  aria-label={t("搜索名称、地址或协议")}
+                  className={cn(inputCls, "h-8 py-0 pl-8 text-[12px]")}
+                />
+              </div>
+              <Segmented
+                value={filter}
+                onChange={setFilter}
+                ariaLabel={t("状态筛选")}
+                options={[
+                  { id: "all", label: t("全部") },
+                  { id: "enabled", label: t("已启用") },
+                  { id: "disabled", label: t("已停用") },
+                ]}
               />
-            </div>
-            <span className="text-[12px] text-muted">{t("共 {n} 个节点", { n: nodes.length })}</span>
-            <SegmentSort value={sortKey} onChange={setSortKey} disabled={!hasSortableResults} />
-            <div className="ml-auto flex flex-wrap items-center gap-1.5">
-              {testActions.map((a) => (
-                <button
-                  key={a.kind}
-                  type="button"
-                  disabled={!!task}
-                  onClick={() => startTest(a.kind)}
-                  title={a.title}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-panel/70 px-2.5 text-[12px] font-medium text-fg transition-colors hover:border-line-strong hover:bg-panel-2 disabled:opacity-40"
-                >
-                  <Icon name={a.icon} className="size-3.5 text-accent" />
-                  {t(a.label)}
-                </button>
-              ))}
+              <span className="text-[12px] text-muted">
+                {t("共 {n} 个节点", { n: nodes.length })}
+                {enabledCount !== nodes.length ? ` · ${t("已启用 {n}", { n: enabledCount })}` : ""}
+              </span>
+              <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                <SegmentSort value={sortKey} onChange={setSortKey} disabled={!hasSortableResults} />
+                <span className="mx-0.5 hidden h-5 w-px bg-line sm:inline-block" aria-hidden="true" />
+                {testActions.map((a) => (
+                  <button
+                    key={a.kind}
+                    type="button"
+                    disabled={!!task}
+                    onClick={() => startTest(a.kind)}
+                    title={a.title}
+                    className={cn(smallBtnCls, smBtn)}
+                  >
+                    <Icon name={a.icon} className="size-3.5 text-accent" />
+                    {t(a.label)}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
           {task && (
-            <div className="mb-3 rounded-[var(--radius-card)] border border-accent/25 bg-accent/[0.06] px-4 py-3">
+            <div className="mb-4 rounded-[var(--radius-card)] border border-accent/25 bg-accent/[0.06] px-4 py-3">
               <div className="flex items-center gap-3">
                 <Spinner />
-                <span className="text-[13px] font-medium text-fg">{t(KIND_LABEL[task.kind])}</span>
+                <span className="text-[13px] font-medium text-fg">{t(KIND_LABEL[task.kind as TestKind])}</span>
                 <span className="truncate font-mono text-[12px] text-muted tabular-nums">
                   {task.total > 0 ? `${task.done} / ${task.total}` : t("准备中…")}
                   {task.current ? ` · ${nodeName(task.current)}` : ""}
-                  {task.kind === "speed" && task.total > 0 && task.done < task.total ? ` · ${t("正在测速")}` : ""}
                 </span>
                 <button
                   type="button"
@@ -610,7 +665,7 @@ export function Nodes() {
               <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-panel-2">
                 {task.total > 0 ? (
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-accent to-cyan transition-[width] duration-300 ease-out"
+                    className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out"
                     style={{ width: `${pct}%` }}
                   />
                 ) : (
@@ -620,51 +675,75 @@ export function Nodes() {
             </div>
           )}
 
-          <div className="space-y-5">
-            {grouped.map(([subId, list]) => (
-              <section key={subId || "manual"}>
-                <div className="mb-2 flex items-center gap-2 px-1">
-                  <h3 className="text-[12px] font-semibold tracking-wide text-muted uppercase">
-                    {subName(subId || undefined)}
-                  </h3>
-                  <span className="text-[11px] text-faint">{list.length}</span>
-                </div>
-                <ul className="divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel/85 shadow-card backdrop-blur-sm">
-                  {list.map((n) => {
-                    const tr = tests[n.id] ?? {};
-                    return (
-                      <li
-                        key={n.id}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                          const x = e.clientX || rect.left + 24;
-                          const y = e.clientY || rect.top + 12;
-                          setMenu({ x, y, node: n });
-                        }}
-                        className={cn(
-                          "group flex cursor-default items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-panel-2/40",
-                          !n.enabled && "opacity-55",
-                        )}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-[13px] font-medium text-fg">{n.name}</div>
-                          <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-faint">
-                            <span className="uppercase">{n.protocol}</span>
-                            <span className="text-faint/60">·</span>
-                            <span className="truncate">{n.server}:{n.port}</span>
-                          </div>
-                        </div>
-                        <RowStatus test={tr} />
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            ))}
-          </div>
+          {filtered.length === 0 ? (
+            <div className="rounded-[var(--radius-card)] border border-dashed border-line px-4 py-10 text-center text-[13px] text-muted">
+              {t("没有符合筛选条件的节点。")}
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {grouped.map(([subId, list]) => (
+                <section key={subId || "manual"}>
+                  <div className="mb-2 flex items-center gap-2 px-1">
+                    <h3 className="text-[12px] font-semibold text-muted">{subName(subId || undefined)}</h3>
+                    <span className="text-[11px] text-faint">{list.length}</span>
+                  </div>
+                  <ul className="divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
+                    {list.map((n) => {
+                      const tr = tests[n.id] ?? {};
+                      return (
+                        <li
+                          key={n.id}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                            const x = e.clientX || rect.left + 24;
+                            const y = e.clientY || rect.top + 12;
+                            openNodeMenu(n, x, y);
+                          }}
+                          className={cn(
+                            "group flex items-center gap-2 px-3 py-1.5 transition-colors hover:bg-panel-2/50",
+                            !n.enabled && "opacity-60",
+                          )}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => openDetail(n)}
+                            title={t("查看节点详情")}
+                            className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+                          >
+                            <span className="grid h-6 w-12 shrink-0 place-items-center rounded-md border border-line bg-panel-2/70 font-mono text-[9px] font-medium uppercase tracking-wide text-muted">
+                              {protocolLabel(n.protocol)}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="flex items-center gap-1.5">
+                                <span className="truncate text-[13px] font-medium text-fg">{n.name}</span>
+                                {!n.enabled && <Badge className="shrink-0">{t("已停用")}</Badge>}
+                              </span>
+                              <span className="mt-0.5 block truncate font-mono text-[11px] text-faint">
+                                {n.server}:{n.port}
+                              </span>
+                            </span>
+                          </button>
+                          <RowStatus test={tr} />
+                          <IconButton
+                            icon="more"
+                            label={t("更多操作")}
+                            size="sm"
+                            onClick={(e) => {
+                              const r = e.currentTarget.getBoundingClientRect();
+                              openNodeMenu(n, r.right - 176, r.bottom + 4);
+                            }}
+                          />
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          )}
           <p className="mt-3 px-1 text-[11px] leading-relaxed text-faint">
-            {t("右键节点可查看参数、编辑、单测、启停或删除。未选中节点时测试会作用于全部启用节点。")}
+            {t("点击节点查看详情；右键或 ⋮ 可编辑、测试、启停或删除。批量测试作用于全部启用节点。")}
           </p>
         </>
       )}
@@ -691,6 +770,18 @@ export function Nodes() {
               <button
                 type="button"
                 onClick={() => {
+                  const id = detailNode.id;
+                  setDetailNode(null);
+                  void runTest("delay", [id]);
+                }}
+                className={smallBtnCls}
+              >
+                <Icon name="zap" className="size-3.5 text-accent" />
+                {t("延迟测试")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   const n = detailNode;
                   setDetailNode(null);
                   openEdit(n);
@@ -703,10 +794,34 @@ export function Nodes() {
             </>
           }
         >
-          <div className="space-y-3">
-            <div>
-              <div className="text-[14px] font-semibold text-fg">{detailNode.name}</div>
-              <div className="mt-0.5 font-mono text-[11px] text-faint">{detailNode.id}</div>
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="truncate text-[15px] font-semibold text-fg">{detailNode.name}</div>
+                <div className="mt-0.5 truncate font-mono text-[11px] text-faint">{detailNode.id}</div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Badge tone="cyan" className="rounded-md">
+                  {protocolLabel(detailNode.protocol)}
+                </Badge>
+                <Badge tone={detailNode.enabled ? "ok" : "neutral"} dot>
+                  {detailNode.enabled ? t("已启用") : t("已停用")}
+                </Badge>
+              </div>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div className="rounded-xl border border-line bg-panel-2/40 px-3.5 py-2.5">
+                <div className="text-[11px] text-muted">{t("地址")}</div>
+                <div className="mt-0.5 truncate font-mono text-[12px] text-fg">
+                  {detailNode.server}:{detailNode.port}
+                </div>
+              </div>
+              <div className="rounded-xl border border-line bg-panel-2/40 px-3.5 py-2.5">
+                <div className="text-[11px] text-muted">{t("来源")}</div>
+                <div className="mt-0.5 truncate text-[12px] text-fg">
+                  {subName(detailNode.subscriptionId || undefined)}
+                </div>
+              </div>
             </div>
             <div className="overflow-hidden rounded-xl border border-line">
               <dl className="divide-y divide-line">
@@ -764,53 +879,56 @@ export function Nodes() {
           }
         >
           <form
-            className="space-y-3.5"
+            className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
               if (!savingNode) void saveEditNode();
             }}
           >
             {editError && <Alert tone="danger">{editError}</Alert>}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label={t("节点名称")} className="sm:col-span-2">
+            <section className="space-y-3">
+              <h3 className="text-[12px] font-semibold text-fg">{t("基本信息")}</h3>
+              <Field label={t("节点名称")}>
                 <input
                   value={editForm.name}
                   onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
                   className={inputCls}
                 />
               </Field>
-              <Field label={t("服务器地址")}>
-                <input
-                  value={editForm.server}
-                  onChange={(e) => setEditForm({ ...editForm, server: e.target.value })}
-                  className={cn(inputCls, "font-mono text-[12px]")}
-                />
-              </Field>
-              <Field label={t("端口")}>
-                <input
-                  value={editForm.port}
-                  inputMode="numeric"
-                  onChange={(e) => setEditForm({ ...editForm, port: e.target.value.replace(/[^0-9]/g, "").slice(0, 5) })}
-                  className={cn(inputCls, "font-mono text-[12px]")}
-                />
-              </Field>
-            </div>
+              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_120px]">
+                <Field label={t("服务器地址")}>
+                  <input
+                    value={editForm.server}
+                    onChange={(e) => setEditForm({ ...editForm, server: e.target.value })}
+                    className={cn(inputCls, "font-mono text-[12px]")}
+                  />
+                </Field>
+                <Field label={t("端口")}>
+                  <input
+                    value={editForm.port}
+                    inputMode="numeric"
+                    onChange={(e) => setEditForm({ ...editForm, port: e.target.value.replace(/[^0-9]/g, "").slice(0, 5) })}
+                    className={cn(inputCls, "font-mono text-[12px]")}
+                  />
+                </Field>
+              </div>
+            </section>
 
-            <div className="rounded-xl border border-line bg-panel-2/30 p-3.5">
-              <div className="mb-2.5 text-[12px] font-medium text-muted">{t("传输方式")}</div>
+            <section className="rounded-xl border border-line bg-panel-2/30 p-4">
+              <h3 className="mb-3 text-[12px] font-semibold text-fg">{t("传输方式")}</h3>
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label={t("传输类型")}>
-                  <select
+                  <Select
+                    className="w-full"
                     value={editForm.transportType}
                     onChange={(e) => setEditForm({ ...editForm, transportType: e.target.value })}
-                    className={cn(inputCls, "font-mono text-[12px]")}
                   >
-                    {["tcp", "ws", "grpc", "http", "h2", "quic", "httpupgrade", "xhttp"].map((x) => (
+                    {TRANSPORT_TYPES.map((x) => (
                       <option key={x} value={x}>
                         {x}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </Field>
                 {(editForm.transportType === "ws" ||
                   editForm.transportType === "http" ||
@@ -853,11 +971,14 @@ export function Nodes() {
                   </Field>
                 )}
               </div>
-            </div>
+            </section>
 
-            <div className="rounded-xl border border-line bg-panel-2/30 p-3.5">
-              <div className="mb-2.5 flex items-center justify-between gap-3">
-                <span className="text-[12px] font-medium text-muted">{t("TLS")}</span>
+            <section className="rounded-xl border border-line bg-panel-2/30 p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-[12px] font-semibold text-fg">TLS</h3>
+                  <p className="mt-0.5 text-[11px] text-muted">{t("启用后配置 SNI、指纹与证书校验。")}</p>
+                </div>
                 <Toggle
                   checked={editForm.tlsEnabled}
                   onChange={() => setEditForm({ ...editForm, tlsEnabled: !editForm.tlsEnabled })}
@@ -865,7 +986,7 @@ export function Nodes() {
                 />
               </div>
               {editForm.tlsEnabled && (
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
                   <Field label="SNI">
                     <input
                       value={editForm.sni}
@@ -902,7 +1023,7 @@ export function Nodes() {
                   </div>
                 </div>
               )}
-            </div>
+            </section>
           </form>
         </Modal>
       )}
@@ -945,7 +1066,7 @@ export function Nodes() {
               <div className="flex items-center justify-between gap-3 py-3">
                 <div>
                   <div className="text-[13px] font-medium text-fg">{t("自动刷新")}</div>
-                  <p className="mt-0.5 text-[11px] text-muted">{t("启用")}</p>
+                  <p className="mt-0.5 text-[11px] text-muted">{t("启用后参与定时刷新与一键更新。")}</p>
                 </div>
                 <Toggle checked={editEnabled} onChange={() => setEditEnabled((v) => !v)} label={t("自动刷新")} />
               </div>

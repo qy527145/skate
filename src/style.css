@@ -2,36 +2,35 @@
 
 @theme {
   /* Surfaces — cool graphite in dark mode, paper-white in light mode. */
-  --color-bg: light-dark(#eef2f8, #06090f);
-  --color-panel: light-dark(#ffffff, #0d131f);
-  --color-panel-2: light-dark(#e9eef6, #131b2a);
-  --color-panel-3: light-dark(#dde4ef, #1a2436);
-  --color-line: light-dark(#dde4ee, #1d2839);
-  --color-line-strong: light-dark(#c5d0e1, #2c3c55);
+  --color-bg: light-dark(#f2f5f9, #070b11);
+  --color-panel: light-dark(#ffffff, #0f151f);
+  --color-panel-2: light-dark(#eef2f7, #151d2a);
+  --color-panel-3: light-dark(#e3e9f1, #1c2738);
+  --color-line: light-dark(#e2e8f0, #1d2939);
+  --color-line-strong: light-dark(#cbd5e3, #2d3e56);
 
   /* Text hierarchy. */
-  --color-fg: light-dark(#0a1018, #e9effa);
+  --color-fg: light-dark(#0b1220, #e9effa);
   --color-muted: light-dark(#586579, #8d9cb3);
-  --color-faint: light-dark(#8491a4, #5c6c85);
+  --color-faint: light-dark(#8a96a8, #5f7089);
 
   /* Signal colors — one electric accent, cyan secondary, semantic states. */
-  --color-accent: light-dark(#2563eb, #4d9bff);
+  --color-accent: light-dark(#2563eb, #5b9dff);
   --color-cyan: light-dark(#0e7490, #22d3ee);
   --color-ok: light-dark(#059669, #34d399);
   --color-warn: light-dark(#b45309, #fbbf24);
   --color-danger: light-dark(#dc2626, #f87171);
 
-  --radius-card: 16px;
+  --radius-card: 14px;
 
   --font-mono: "SF Mono", "JetBrains Mono", "Fira Code", ui-monospace, Menlo, monospace;
 
   --shadow-card:
-    0 1px 0 0 light-dark(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.035)) inset,
-    0 1px 2px light-dark(rgba(15, 23, 42, 0.05), rgba(0, 0, 0, 0.35)),
-    0 14px 34px -22px light-dark(rgba(15, 23, 42, 0.22), rgba(0, 0, 0, 0.7));
+    0 1px 2px light-dark(rgba(15, 23, 42, 0.04), rgba(0, 0, 0, 0.3)),
+    0 8px 24px -18px light-dark(rgba(15, 23, 42, 0.18), rgba(0, 0, 0, 0.6));
   --shadow-pop:
-    0 28px 70px -18px rgba(0, 0, 0, 0.55),
-    0 0 0 1px light-dark(rgba(15, 23, 42, 0.06), rgba(255, 255, 255, 0.06));
+    0 20px 48px -16px rgba(0, 0, 0, 0.45),
+    0 0 0 1px light-dark(rgba(15, 23, 42, 0.07), rgba(255, 255, 255, 0.07));
 }
 
 :root {
@@ -43,7 +42,8 @@
   color: var(--color-fg);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  --focus-ring: color-mix(in srgb, var(--color-accent) 24%, transparent);
+  --focus-ring: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 body {
@@ -51,11 +51,18 @@ body {
   color: var(--color-fg);
   background-color: var(--color-bg);
   background-image:
-    radial-gradient(1100px 520px at 86% -12%, color-mix(in srgb, var(--color-accent) 15%, transparent), transparent 62%),
-    radial-gradient(900px 520px at 2% 112%, color-mix(in srgb, var(--color-cyan) 11%, transparent), transparent 60%),
-    linear-gradient(to right, color-mix(in srgb, var(--color-fg) 3.5%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, var(--color-fg) 3.5%, transparent) 1px, transparent 1px);
-  background-size: auto, auto, 44px 44px, 44px 44px;
+    radial-gradient(900px 480px at 90% -16%, color-mix(in srgb, var(--color-accent) 10%, transparent), transparent 64%),
+    radial-gradient(760px 420px at 0% 110%, color-mix(in srgb, var(--color-cyan) 7%, transparent), transparent 62%);
+  background-attachment: fixed;
+  overflow: hidden;
+}
+
+/* While a modal or popover is open, keep the underlying page from scrolling. */
+html.overlay-open,
+html.overlay-open body {
+  overflow: hidden;
+}
+html.overlay-open main {
   overflow: hidden;
 }
 
@@ -71,7 +78,7 @@ textarea {
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--color-accent) 30%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 28%, transparent);
 }
 
 :focus-visible {
@@ -80,8 +87,8 @@ textarea {
 }
 
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
@@ -100,15 +107,15 @@ textarea {
 @keyframes fade-up {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 .animate-fade-up {
-  animation: fade-up 260ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  animation: fade-up 200ms var(--ease-out);
 }
 
 @keyframes modal-in {
@@ -122,7 +129,21 @@ textarea {
   }
 }
 .animate-modal-in {
-  animation: modal-in 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  animation: modal-in 180ms var(--ease-out);
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-pop-in {
+  animation: pop-in 140ms var(--ease-out);
 }
 
 @keyframes backdrop-in {
@@ -134,7 +155,7 @@ textarea {
   }
 }
 .animate-backdrop-in {
-  animation: backdrop-in 180ms ease-out both;
+  animation: backdrop-in 140ms ease-out;
 }
 
 @keyframes pulse-soft {

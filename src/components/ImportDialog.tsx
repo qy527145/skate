@@ -28,9 +28,12 @@ function InfoLine({ info }: { info: SubscriptionInfo }) {
   if (!info.total && !info.expire) return null;
   const used = info.upload + info.download;
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
+    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-line bg-panel-2/50 px-3 py-2 text-[11px] text-muted">
       <span>
-        {tr("流量")} <span className="font-mono text-fg tabular-nums">{formatBytes(used)} / {formatBytes(info.total)}</span>
+        {tr("流量")}{" "}
+        <span className="font-mono text-fg tabular-nums">
+          {formatBytes(used)} / {formatBytes(info.total)}
+        </span>
       </span>
       <span>
         {tr("到期")} <span className="font-mono text-fg tabular-nums">{formatExpire(info.expire)}</span>
@@ -138,14 +141,6 @@ export function ImportDialog({
 
       {tab === "subscription" ? (
         <div className="space-y-3.5">
-          <Field label={t("名称（可选）")}>
-            <input
-              value={subName}
-              onChange={(e) => setSubName(e.target.value)}
-              placeholder={t("例如：机场 A")}
-              className={inputCls}
-            />
-          </Field>
           <Field label={t("订阅 URL")} hint={t("会先拉取并解析预览，确认无误后再保存。")}>
             <input
               value={subUrl}
@@ -157,14 +152,24 @@ export function ImportDialog({
               className={cn(inputCls, "font-mono text-[12px]")}
             />
           </Field>
-          <Field label={t("User-Agent（可选，默认 clash.meta）")}>
-            <input
-              value={ua}
-              onChange={(e) => setUa(e.target.value)}
-              placeholder="clash.meta"
-              className={cn(inputCls, "font-mono text-[12px]")}
-            />
-          </Field>
+          <div className="grid gap-3.5 sm:grid-cols-2">
+            <Field label={t("名称（可选）")}>
+              <input
+                value={subName}
+                onChange={(e) => setSubName(e.target.value)}
+                placeholder={t("例如：机场 A")}
+                className={inputCls}
+              />
+            </Field>
+            <Field label={t("User-Agent（可选）")}>
+              <input
+                value={ua}
+                onChange={(e) => setUa(e.target.value)}
+                placeholder="clash.meta"
+                className={cn(inputCls, "font-mono text-[12px]")}
+              />
+            </Field>
+          </div>
           <label className="flex items-center gap-2 text-[12px] text-muted">
             <input
               type="checkbox"

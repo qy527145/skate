@@ -40,9 +40,9 @@ export function Sidebar({ page, onNavigate }: { page: PageId; onNavigate: (p: Pa
   const status = useSidebarStatus();
   const running = !!status?.running;
   return (
-    <aside className="flex w-[220px] shrink-0 flex-col gap-5 border-r border-line bg-panel/55 px-3.5 py-5 backdrop-blur-xl">
+    <aside className="flex w-[216px] shrink-0 flex-col gap-5 border-r border-line bg-panel px-3 py-5">
       <div className="flex items-center gap-3 px-1.5">
-        <span className="relative grid size-9 shrink-0 place-items-center overflow-hidden rounded-xl bg-gradient-to-br from-accent to-cyan text-white shadow-[0_8px_22px_-8px_var(--color-accent)]">
+        <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-xl bg-gradient-to-br from-accent to-cyan text-white shadow-[0_8px_22px_-8px_var(--color-accent)]">
           <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
             <path d="M4 16c3-1 5-5 8-5s5 4 8 3" />
             <path d="M4 9c3-1 5-5 8-5s5 4 8 3" opacity=".55" />
@@ -54,7 +54,7 @@ export function Sidebar({ page, onNavigate }: { page: PageId; onNavigate: (p: Pa
         </div>
       </div>
 
-      <nav className="flex flex-col gap-1" aria-label={t("主导航")}>
+      <nav className="flex flex-col gap-0.5" aria-label={t("主导航")}>
         {items.map((it) => {
           const active = page === it.id;
           return (
@@ -64,12 +64,12 @@ export function Sidebar({ page, onNavigate }: { page: PageId; onNavigate: (p: Pa
               onClick={() => onNavigate(it.id)}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "group relative flex items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] transition-colors duration-150",
-                active ? "bg-accent/10 font-medium text-fg" : "text-muted hover:bg-panel-2/60 hover:text-fg",
+                "group relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] transition-colors duration-150",
+                active ? "bg-accent/10 font-medium text-fg" : "text-muted hover:bg-panel-2 hover:text-fg",
               )}
             >
               {active && (
-                <span className="absolute top-1/2 left-0 h-4 w-[3px] -translate-y-1/2 rounded-full bg-accent shadow-[0_0_8px_var(--color-accent)]" />
+                <span className="absolute top-1/2 left-0 h-4 w-[3px] -translate-y-1/2 rounded-full bg-accent" />
               )}
               <Icon
                 name={it.icon}
@@ -88,7 +88,7 @@ export function Sidebar({ page, onNavigate }: { page: PageId; onNavigate: (p: Pa
         type="button"
         onClick={() => onNavigate("dashboard")}
         title={t("前往总览")}
-        className="mt-auto rounded-xl border border-line bg-panel-2/40 p-3 text-left transition-colors hover:border-accent/40"
+        className="mt-auto rounded-xl border border-line bg-panel-2/50 p-3 text-left transition-colors hover:border-accent/40"
       >
         <div className="flex items-center gap-2">
           <span className="relative flex size-2 shrink-0">

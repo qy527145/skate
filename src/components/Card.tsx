@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { cn } from "./ui";
 
 export function Card({
+  id,
   title,
   subtitle,
   icon,
@@ -10,6 +11,7 @@ export function Card({
   className = "",
   bodyClassName = "",
 }: {
+  id?: string;
   title?: string;
   subtitle?: string;
   icon?: ReactNode;
@@ -21,15 +23,16 @@ export function Card({
   const hasHeader = Boolean(title || subtitle || actions || icon);
   return (
     <section
+      id={id}
       className={cn(
-        "relative min-w-0 max-w-full rounded-[var(--radius-card)] border border-line bg-panel/85 shadow-card backdrop-blur-sm",
+        "relative min-w-0 max-w-full scroll-mt-6 rounded-[var(--radius-card)] border border-line bg-panel shadow-card",
         className,
       )}
     >
       {hasHeader && (
         <header className="flex flex-wrap items-start gap-x-3 gap-y-2 px-5 pt-4">
           {icon && (
-            <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg border border-accent/20 bg-accent/10 text-accent">
+            <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg border border-line bg-panel-2 text-muted">
               {icon}
             </span>
           )}
@@ -57,9 +60,9 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <header className="mb-5 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
-        <h1 className="flex items-center gap-2.5 text-[22px] leading-tight font-semibold tracking-tight text-fg text-balance">
+        <h1 className="flex items-center gap-2.5 text-[21px] leading-tight font-semibold tracking-tight text-fg text-balance">
           {icon && (
             <span className="grid size-8 shrink-0 place-items-center rounded-xl border border-accent/25 bg-accent/10 text-accent">
               {icon}

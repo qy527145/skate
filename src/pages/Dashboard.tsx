@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
   NodesService,
   RuntimeService,
@@ -14,7 +14,7 @@ import {
 } from "../mygo";
 import { Card, PageHeader } from "../components/Card";
 import { Modal } from "../components/Modal";
-import { NodeList } from "../components/NodeList";
+import { SearchPicker } from "../components/Popover";
 import { Toggle } from "../components/Toggle";
 import { Icon } from "../components/Icon";
 import {
@@ -86,23 +86,19 @@ function GroupRow({
   const isSelect = kind === "select" || kind === "fallback";
   if (!isSelect) {
     return (
-      <li className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0">
+      <li className="flex flex-wrap items-center gap-x-4 gap-y-1.5 py-3 first:pt-0 last:pb-0">
         <div className="min-w-0 flex-1 basis-40">
           <div className="flex flex-wrap items-center gap-2">
             <span className="truncate text-[13px] font-medium text-fg">{group.name}</span>
             <Badge tone="cyan">{t(GROUP_TYPE_LABEL[group.type] ?? group.type)}</Badge>
             <span className="text-[11px] text-faint">{t("{n} 个节点", { n: members.length })}</span>
           </div>
-          <p className="mt-1 truncate text-[11px] text-muted">
-            {t("当前")} <span className="font-medium text-fg">{group.now || "—"}</span>
-          </p>
         </div>
-        <Badge
-          tone="neutral"
-          className="max-w-full truncate rounded-lg px-2.5 py-1 font-mono text-[12px] sm:max-w-64"
-        >
-          {group.now || "—"}
-        </Badge>
+        <span className="inline-flex min-w-0 items-center gap-2 text-[12px] text-muted">
+          <span className="text-[11px] text-faint">{t("当前")}</span>
+          <span className="max-w-64 truncate font-medium text-fg">{group.now || "—"}</span>
+          <DelayBadge test={tests[group.nowNodeId ?? ""]?.delay} />
+        </span>
       </li>
     );
   }
@@ -113,26 +109,38 @@ function GroupRow({
       name: m.name,
       meta: <DelayBadge test={tests[m.nodeId ?? ""]?.delay} />,
     }));
+  const currentName = group.now || members.find((m) => m.nodeId === group.nowNodeId)?.name || "";
   return (
     <li className="py-3 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center gap-2">
         <span className="truncate text-[13px] font-medium text-fg">{group.name}</span>
         <Badge tone={kind === "fallback" ? "ok" : "accent"}>{t(GROUP_TYPE_LABEL[group.type] ?? group.type)}</Badge>
         <span className="text-[11px] text-faint">{t("{n} 个节点", { n: members.length })}</span>
-        <span className="ml-auto text-[11px] text-muted">{t("点击节点即可切换")}</span>
+        <span className="ml-auto text-[11px] text-muted">{t("点击当前节点切换")}</span>
       </div>
       {members.length > 0 ? (
-        <NodeList
-          className="mt-2"
-          value={group.nowNodeId ?? ""}
-          options={options}
-          onChange={(nodeID) => {
-            onSelect(group.id, nodeID);
-          }}
-          disabled={busy}
-          pending={pendingNodeId}
+        <SearchPicker
           ariaLabel={t("切换「{name}」的节点", { name: group.name })}
-          maxHeightClassName="max-h-48"
+          popoverLabel={t("切换「{name}」的节点", { name: group.name })}
+          mode="select"
+          selectedId={group.nowNodeId ?? ""}
+          options={options}
+          onSelect={(nodeID) => onSelect(group.id, nodeID)}
+          disabled={busy}
+          searchPlaceholder={t("搜索节点…")}
+          emptyText={t("没有匹配的节点")}
+          width={380}
+          triggerClassName="mt-2 flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-line-strong bg-bg/60 px-3 text-left text-[13px] text-fg outline-none transition-[border-color,box-shadow] hover:border-accent/40 focus-visible:border-accent focus-visible:shadow-[0_0_0_3px_var(--focus-ring)] disabled:opacity-50"
+          trigger={
+            <>
+              <span className="flex min-w-0 flex-1 items-center gap-2">
+                {pendingNodeId ? <Spinner className="size-3.5 shrink-0" /> : null}
+                <span className="truncate">{currentName || "—"}</span>
+                <DelayBadge test={tests[group.nowNodeId ?? ""]?.delay} />
+              </span>
+              <Icon name="chevronDown" className="size-3.5 shrink-0 text-muted" />
+            </>
+          }
         />
       ) : (
         <div className="mt-2">
@@ -168,11 +176,11 @@ function TrafficSparkline({ samples }: { samples: TrafficSample[] }) {
     <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="mt-4 h-24 w-full" aria-hidden="true">
       <defs>
         <linearGradient id={`down-${id}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--color-accent)" stopOpacity="0.28" />
+          <stop offset="0%" stopColor="var(--color-accent)" stopOpacity="0.24" />
           <stop offset="100%" stopColor="var(--color-accent)" stopOpacity="0" />
         </linearGradient>
         <linearGradient id={`up-${id}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--color-ok)" stopOpacity="0.22" />
+          <stop offset="0%" stopColor="var(--color-ok)" stopOpacity="0.2" />
           <stop offset="100%" stopColor="var(--color-ok)" stopOpacity="0" />
         </linearGradient>
       </defs>
@@ -248,9 +256,17 @@ function ConnectionsCard({
         <p className="text-[13px] text-muted">{t("暂无活动连接。")}</p>
       ) : (
         <>
-          <div className="mb-1 text-[11px] text-faint">
-            {t("活动连接")} · {list.length}
-            {list.length > shown.length ? `（${t("仅显示前 50 条")}）` : ""}
+          <div className="mb-1 flex items-center justify-between text-[11px] text-faint">
+            <span>
+              {t("活动连接")} · {list.length}
+            </span>
+            {list.length > shown.length ? <span>{t("仅显示前 50 条")}</span> : null}
+          </div>
+          <div className="hidden gap-4 border-b border-line pb-1.5 text-[10px] font-medium text-faint md:grid md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
+            <span>{t("主机")}</span>
+            <span>{t("规则")}</span>
+            <span>{t("出站链路")}</span>
+            <span>{t("流量")}</span>
           </div>
           <ul className="max-h-[420px] divide-y divide-line overflow-y-auto pr-1">
             {shown.map((c) => {
@@ -295,6 +311,33 @@ function ConnectionsCard({
         </>
       )}
     </Card>
+  );
+}
+
+function ToggleLine({
+  icon,
+  title,
+  description,
+  children,
+}: {
+  icon: "layers" | "shield" | "wifi";
+  title: string;
+  description: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-3 px-3 py-2.5">
+      <div className="flex min-w-0 items-start gap-2.5">
+        <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg border border-line bg-panel text-muted">
+          <Icon name={icon} className="size-3.5" />
+        </span>
+        <div className="min-w-0">
+          <div className="text-[13px] font-medium text-fg">{title}</div>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-muted">{description}</p>
+        </div>
+      </div>
+      <div className="shrink-0 pt-0.5">{children}</div>
+    </div>
   );
 }
 
@@ -578,6 +621,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
 
   const phaseLabel = status?.phase === "probing" ? t("测试中") : running ? t("运行中") : t("未运行");
   const phaseTone = status?.phase === "probing" ? "warn" : running ? "ok" : "neutral";
+  const groupsView = running ? (status?.groups ?? []) : offlineGroups;
 
   return (
     <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
@@ -614,13 +658,11 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {/* Control deck */}
-          <section className="relative overflow-hidden rounded-[var(--radius-card)] border border-accent/20 bg-panel/85 shadow-card backdrop-blur-sm md:col-span-2">
-            <div className="pointer-events-none absolute -top-32 -right-24 size-80 rounded-full bg-accent/20 blur-3xl" />
-            <div className="pointer-events-none absolute -bottom-28 -left-20 size-64 rounded-full bg-cyan/10 blur-3xl" />
-            <div className="relative grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-              <div className="flex flex-col gap-5">
+          <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel shadow-card md:col-span-2">
+            <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+              <div className="flex min-w-0 flex-col gap-5">
                 <div className="flex items-center gap-4">
-                  <span className="relative grid size-[68px] shrink-0 place-items-center">
+                  <span className="relative grid size-[60px] shrink-0 place-items-center">
                     {running && (
                       <span className="animate-ping-ring absolute inset-0 rounded-full bg-ok/25" aria-hidden="true" />
                     )}
@@ -631,18 +673,18 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                       aria-label={running ? t("停止代理") : t("开启代理")}
                       title={running ? t("停止代理") : t("开启代理")}
                       className={cn(
-                        "relative grid size-[68px] place-items-center rounded-full text-white ring-1 ring-white/20 transition-[transform,filter,box-shadow] duration-200 hover:brightness-110 active:scale-[0.95] disabled:cursor-not-allowed disabled:opacity-60",
+                        "relative grid size-[60px] place-items-center rounded-full text-white transition-[transform,filter,box-shadow] duration-200 hover:brightness-110 active:scale-[0.95] disabled:cursor-not-allowed disabled:opacity-60",
                         running
-                          ? "bg-gradient-to-br from-ok to-cyan shadow-[0_12px_34px_-8px_var(--color-ok)]"
-                          : "bg-gradient-to-br from-accent to-cyan shadow-[0_12px_34px_-8px_var(--color-accent)]",
+                          ? "bg-gradient-to-br from-ok to-cyan shadow-[0_10px_28px_-8px_var(--color-ok)]"
+                          : "bg-gradient-to-br from-accent to-cyan shadow-[0_10px_28px_-8px_var(--color-accent)]",
                       )}
                     >
-                      <Icon name="power" className="size-7" strokeWidth={2.1} />
+                      <Icon name="power" className="size-6" strokeWidth={2.1} />
                     </button>
                   </span>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-[20px] leading-tight font-semibold tracking-tight text-fg">
+                      <h2 className="text-[19px] leading-tight font-semibold tracking-tight text-fg">
                         {running ? t("代理运行中") : phaseLabel}
                       </h2>
                       <Badge tone={phaseTone} dot>
@@ -650,10 +692,10 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                       </Badge>
                       {running && status.tun && <Badge tone="cyan">TUN</Badge>}
                     </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px] text-muted">
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
                       <span
                         className={cn(
-                          "rounded-md border border-line bg-bg/50 px-2 py-0.5 font-mono text-[12px] tabular-nums",
+                          "rounded-md border border-line bg-bg/60 px-2 py-0.5 font-mono text-[12px] tabular-nums",
                           running ? "text-fg" : "text-muted",
                         )}
                       >
@@ -670,7 +712,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                   </div>
                 </div>
 
-                <div>
+                <div className="border-t border-line pt-4">
                   <div className="flex items-center gap-1.5 text-[12px] font-medium text-muted">
                     <Icon name="route" className="size-3.5" />
                     {t("策略")}
@@ -689,7 +731,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                           className={cn(
                             "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-medium transition-[background-color,border-color,color,box-shadow] duration-150 disabled:opacity-50",
                             active
-                              ? "border-accent/50 bg-accent/10 text-accent shadow-[0_0_16px_-6px_var(--color-accent)]"
+                              ? "border-accent/50 bg-accent/10 text-accent"
                               : "border-line bg-panel-2/50 text-muted hover:border-line-strong hover:text-fg",
                           )}
                         >
@@ -703,126 +745,8 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                     {strategyMeta?.description || t("在「代理组」页管理出口，在「策略」页编辑路由规则，切换后立即生效。")}
                   </p>
                 </div>
-              </div>
 
-              <div className="flex flex-col justify-center gap-1 rounded-xl border border-line bg-bg/40 p-1.5">
-                <div className="flex items-start justify-between gap-3 rounded-lg px-3 py-2.5">
-                  <div className="flex min-w-0 items-start gap-2.5">
-                    <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg border border-line bg-panel text-muted">
-                      <Icon name="layers" className="size-3.5" />
-                    </span>
-                    <div>
-                      <div className="text-[13px] font-medium text-fg">{t("TUN 模式")}</div>
-                      <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
-                        {t("接管全部系统流量，切换会重启内核。")}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="pt-1">
-                    <Toggle checked={tunChecked} disabled={busy} onChange={() => void toggleTun()} label={t("TUN 模式")} />
-                  </div>
-                </div>
-                <div className="h-px bg-line" />
-                <div className="flex items-start justify-between gap-3 rounded-lg px-3 py-2.5">
-                  <div className="flex min-w-0 items-start gap-2.5">
-                    <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg border border-line bg-panel text-muted">
-                      <Icon name="shield" className="size-3.5" />
-                    </span>
-                    <div>
-                      <div className="text-[13px] font-medium text-fg">{t("设为系统代理")}</div>
-                      <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
-                        {t("开启代理时同时设置系统代理。")}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="pt-1">
-                    <Toggle
-                      checked={sysChecked}
-                      disabled={busy || !sysSupported}
-                      onChange={() => void toggleSystemProxy()}
-                      label={t("设为系统代理")}
-                    />
-                  </div>
-                </div>
-                {!sysSupported && (
-                  <p className="px-3 pb-2 text-[11px] leading-relaxed text-muted">
-                    {t("当前平台暂不支持自动设置系统代理，可在系统设置中手动填写上面的本地端口。")}
-                  </p>
-                )}
-              </div>
-            </div>
-          </section>
-
-          <Card
-            className="md:col-span-2"
-            icon={<Icon name="zap" className="size-4" />}
-            title={t("快捷操作")}
-            subtitle={t("高频操作无需离开总览页即可完成。")}
-          >
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              <div className="flex flex-col justify-between gap-3 rounded-xl border border-line bg-panel-2/30 p-3.5">
-                <div className="flex items-start gap-2.5">
-                  <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-accent/25 bg-accent/10 text-accent">
-                    <Icon name="link" className="size-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[13px] font-medium text-fg">{t("混合端口")}</div>
-                    <div className="mt-0.5 truncate font-mono text-[12px] text-muted tabular-nums">
-                      {listenHost}:{currentPort}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button type="button" onClick={openPortModal} className={cn(smallBtnCls, smBtn)}>
-                    <Icon name="edit" className="size-3" />
-                    {t("修改端口")}
-                  </button>
-                  <CopyButton text={`${listenHost}:${currentPort}`} label={t("复制端口")} />
-                </div>
-              </div>
-
-              <div className="flex flex-col justify-between gap-3 rounded-xl border border-line bg-panel-2/30 p-3.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-start gap-2.5">
-                    <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-cyan/25 bg-cyan/10 text-cyan">
-                      <Icon name="wifi" className="size-4" />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-medium text-fg">{t("局域网可见")}</div>
-                      <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
-                        {t("允许局域网设备共享此代理。")}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="pt-1">
-                    <Toggle
-                      checked={allowLanChecked}
-                      disabled={lanBusy || busy}
-                      onChange={() => void toggleAllowLan()}
-                      label={t("局域网可见")}
-                    />
-                  </div>
-                </div>
-                <div className="text-[11px] text-faint">
-                  {allowLanChecked
-                    ? t("其他设备可用 {host}:{port} 连接", { host: listenHost, port: currentPort })
-                    : t("仅监听本机 127.0.0.1")}
-                </div>
-              </div>
-
-              <div className="flex flex-col justify-between gap-3 rounded-xl border border-line bg-panel-2/30 p-3.5">
-                <div className="flex items-start gap-2.5">
-                  <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-ok/25 bg-ok/10 text-ok">
-                    <Icon name="refresh" className="size-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[13px] font-medium text-fg">{t("更新订阅")}</div>
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
-                      {t("{n} 个启用的订阅", { n: enabledSubs })}
-                    </p>
-                  </div>
-                </div>
-                <div>
+                <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
                   <button
                     type="button"
                     disabled={subBusy}
@@ -830,46 +754,66 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                     className={cn(smallBtnCls, smBtn)}
                   >
                     {subBusy ? <Spinner className="size-3" /> : <Icon name="refresh" className="size-3" />}
-                    {subBusy ? t("更新中…") : t("一键更新")}
+                    {subBusy ? t("更新中…") : t("更新订阅")}
                   </button>
+                  <span className="text-[11px] text-faint">
+                    {t("{n} 个启用的订阅", { n: enabledSubs })}
+                  </span>
+                  <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                    {onNavigate && (
+                      <>
+                        <button type="button" onClick={() => onNavigate("groups")} className={cn(smallBtnCls, smBtn)}>
+                          <Icon name="layers" className="size-3" />
+                          {t("代理组")}
+                        </button>
+                        <button type="button" onClick={() => onNavigate("strategies")} className={cn(smallBtnCls, smBtn)}>
+                          <Icon name="route" className="size-3" />
+                          {t("策略")}
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
 
-              <div className="flex flex-col justify-between gap-3 rounded-xl border border-line bg-panel-2/30 p-3.5">
-                <div className="flex items-start gap-2.5">
-                  <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-line bg-panel text-muted">
-                    <Icon name="layers" className="size-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[13px] font-medium text-fg">{t("代理组与策略")}</div>
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
-                      {t("编辑地区正则、选路方式与路由规则。")}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={!onNavigate}
-                    onClick={() => onNavigate?.("groups")}
-                    className={cn(smallBtnCls, smBtn)}
-                  >
-                    <Icon name="layers" className="size-3" />
-                    {t("代理组")}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!onNavigate}
-                    onClick={() => onNavigate?.("strategies")}
-                    className={cn(smallBtnCls, smBtn)}
-                  >
-                    <Icon name="route" className="size-3" />
-                    {t("策略")}
-                  </button>
-                </div>
+              <div className="flex flex-col justify-center gap-1 rounded-xl border border-line bg-bg/40 p-1.5">
+                <ToggleLine icon="layers" title={t("TUN 模式")} description={t("接管全部系统流量，切换会重启内核。")}>
+                  <Toggle checked={tunChecked} disabled={busy} onChange={() => void toggleTun()} label={t("TUN 模式")} />
+                </ToggleLine>
+                <div className="h-px bg-line" />
+                <ToggleLine icon="shield" title={t("设为系统代理")} description={t("开启代理时同时设置系统代理。")}>
+                  <Toggle
+                    checked={sysChecked}
+                    disabled={busy || !sysSupported}
+                    onChange={() => void toggleSystemProxy()}
+                    label={t("设为系统代理")}
+                  />
+                </ToggleLine>
+                {!sysSupported && (
+                  <p className="px-3 pb-2 text-[11px] leading-relaxed text-muted">
+                    {t("当前平台暂不支持自动设置系统代理，可在系统设置中手动填写上面的本地端口。")}
+                  </p>
+                )}
+                <div className="h-px bg-line" />
+                <ToggleLine
+                  icon="wifi"
+                  title={t("局域网可见")}
+                  description={
+                    allowLanChecked
+                      ? t("其他设备可用 {host}:{port} 连接", { host: listenHost, port: currentPort })
+                      : t("仅监听本机 127.0.0.1")
+                  }
+                >
+                  <Toggle
+                    checked={allowLanChecked}
+                    disabled={lanBusy || busy}
+                    onChange={() => void toggleAllowLan()}
+                    label={t("局域网可见")}
+                  />
+                </ToggleLine>
               </div>
             </div>
-          </Card>
+          </section>
 
           <Card
             icon={<Icon name="activity" className="size-4" />}
@@ -961,9 +905,9 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
               ) : undefined
             }
           >
-            {(running ? (status.groups ?? []) : offlineGroups).length > 0 ? (
+            {groupsView.length > 0 ? (
               <ul className="divide-y divide-line">
-                {(running ? (status.groups ?? []) : offlineGroups).map((g) => (
+                {groupsView.map((g) => (
                   <GroupRow
                     key={g.id || g.name}
                     group={g}
@@ -1018,6 +962,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
       {portOpen && (
         <Modal
           title={t("修改混合端口")}
+          size="sm"
           onClose={() => {
             if (!portBusy) setPortOpen(false);
           }}

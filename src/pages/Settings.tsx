@@ -12,6 +12,7 @@ import {
 } from "../mygo";
 import { Card, PageHeader } from "../components/Card";
 import { Modal } from "../components/Modal";
+import { useConfirm } from "../components/Confirm";
 import { Toggle } from "../components/Toggle";
 import { Icon, type IconName } from "../components/Icon";
 import {
@@ -93,6 +94,7 @@ const DNS_PRESETS: { id: string; label: string; desc: string; icon: IconName }[]
 
 export function Settings() {
   const { t, setLang } = useT();
+  const confirm = useConfirm();
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState<SettingsForm>(() => formFromSettings({}));
   const [savedPort, setSavedPort] = useState("7890");
@@ -297,7 +299,16 @@ export function Settings() {
   };
 
   const exportBackup = async (includeNodes: boolean) => {
-    if (includeNodes && !window.confirm(t("完整备份会包含节点凭据与订阅地址，请妥善保管。继续导出吗？"))) return;
+    if (
+      includeNodes &&
+      !(await confirm({
+        title: t("导出完整备份"),
+        message: t("完整备份会包含节点凭据与订阅地址，请妥善保管。继续导出吗？"),
+        confirmLabel: t("继续导出"),
+        danger: true,
+      }))
+    )
+      return;
     setBusy("export");
     setError(null);
     setNotice(null);
@@ -312,7 +323,15 @@ export function Settings() {
   };
 
   const importBackup = async () => {
-    if (!window.confirm(t("导入会覆盖同 ID 的代理组、策略与节点并合并其他配置，继续吗？"))) return;
+    if (
+      !(await confirm({
+        title: t("导入备份"),
+        message: t("导入会覆盖同 ID 的代理组、策略与节点并合并其他配置，继续吗？"),
+        confirmLabel: t("继续导入"),
+        danger: true,
+      }))
+    )
+      return;
     setBusy("import");
     setError(null);
     setNotice(null);
@@ -338,7 +357,15 @@ export function Settings() {
   };
 
   const clearLogs = async () => {
-    if (!window.confirm(t("清空日志？"))) return;
+    if (
+      !(await confirm({
+        title: t("清空日志"),
+        message: t("清空日志？"),
+        confirmLabel: t("清空"),
+        danger: true,
+      }))
+    )
+      return;
     try {
       await RuntimeService.clearLogs();
       setLogs([]);
@@ -383,6 +410,30 @@ export function Settings() {
         subtitle={t("端口、系统代理、DNS 与外观等全局设置。")}
       />
 
+      <nav aria-label={t("设置分区")} className="mb-4 flex flex-wrap gap-1.5">
+        {(
+          [
+            ["settings-general", t("基础")],
+            ["settings-dns", t("DNS")],
+            ["settings-sub", t("订阅")],
+            ["settings-data", t("数据")],
+            ["settings-logs", t("内核日志")],
+            ["settings-about", t("关于")],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() =>
+              document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })
+            }
+            className="rounded-full border border-line bg-panel px-3 py-1 text-[12px] text-muted transition-colors hover:border-accent/40 hover:text-fg"
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+
       {error && (
         <div className="mb-4">
           <Alert tone="danger" onDismiss={() => setError(null)} dismissLabel={t("关闭")}>
@@ -406,6 +457,7 @@ export function Settings() {
       ) : (
         <div className="space-y-4">
           <Card
+            id="settings-general"
             icon={cardIcon("sliders")}
             title={t("基础")}
             subtitle={t("端口、局域网共享、启动行为与界面语言。")}
@@ -538,6 +590,7 @@ export function Settings() {
           </Card>
 
           <Card
+            id="settings-dns"
             icon={cardIcon("wifi")}
             title={t("DNS")}
             subtitle={t("规则模式下解析域名的方式。修改后立即热加载到运行中的内核。")}
@@ -623,6 +676,7 @@ export function Settings() {
           </Card>
 
           <Card
+            id="settings-sub"
             icon={cardIcon("refresh")}
             title={t("订阅")}
             subtitle={t("订阅拉取使用的默认 User-Agent 与定时刷新。")}
@@ -672,6 +726,7 @@ export function Settings() {
           </Card>
 
           <Card
+            id="settings-data"
             icon={cardIcon("database")}
             title={t("数据")}
             subtitle={t("备份与恢复配置。备份文件默认以仅当前用户可读的权限写入。")}
@@ -720,6 +775,7 @@ export function Settings() {
           </Card>
 
           <Card
+            id="settings-logs"
             icon={cardIcon("terminal")}
             title={t("内核日志")}
             subtitle={t("日志已脱敏（隐藏订阅令牌、URL 凭据与密码等）。")}
@@ -773,7 +829,7 @@ export function Settings() {
             </div>
           </Card>
 
-          <Card icon={cardIcon("info")} title={t("关于")} subtitle={t("应用版本与数据位置。")}>
+          <Card id="settings-about" icon={cardIcon("info")} title={t("关于")} subtitle={t("应用版本与数据位置。")}>
             <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-[13px]">
               <dt className="text-muted">{t("版本信息")}</dt>
               <dd className="font-mono text-[12px] text-fg">

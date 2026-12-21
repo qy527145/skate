@@ -6,18 +6,18 @@ export function cn(...parts: Array<string | false | null | undefined>): string {
 }
 
 export const inputCls =
-  "w-full rounded-lg border border-line-strong bg-bg/50 px-3 py-2 text-[13px] text-fg outline-none transition-[border-color,box-shadow,background-color] duration-150 placeholder:text-faint hover:border-line-strong focus:border-accent focus:bg-bg focus:shadow-[0_0_0_3px_var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-50";
+  "w-full rounded-lg border border-line-strong bg-bg/60 px-3 py-1.5 text-[13px] text-fg outline-none transition-[border-color,box-shadow,background-color] duration-150 placeholder:text-faint hover:border-line-strong focus:border-accent focus:bg-bg focus:shadow-[0_0_0_3px_var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-50";
 
 export const btnBase =
   "inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg text-[13px] font-medium transition-[background-color,border-color,color,box-shadow,transform,opacity] duration-150 ease-out active:scale-[0.97] disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-bg";
 
 export const primaryBtnCls = cn(
   btnBase,
-  "h-8 px-3.5 bg-accent text-white shadow-[0_1px_0_rgba(255,255,255,0.2)_inset] hover:brightness-110",
+  "h-8 px-3.5 bg-accent text-white shadow-[0_1px_0_rgba(255,255,255,0.18)_inset] hover:brightness-110",
 );
 export const smallBtnCls = cn(
   btnBase,
-  "h-8 px-3 border border-line-strong bg-panel-2/70 text-fg hover:border-accent/50 hover:bg-panel-2",
+  "h-8 px-3 border border-line-strong bg-panel text-fg hover:border-accent/45 hover:bg-panel-2",
 );
 export const ghostBtnCls = cn(btnBase, "h-8 px-2.5 text-muted hover:bg-panel-2 hover:text-fg");
 export const dangerBtnCls = cn(
@@ -38,7 +38,7 @@ export function IconButton({
 }: {
   icon: IconName;
   label: string;
-  onClick?: () => void;
+  onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   disabled?: boolean;
   tone?: "default" | "danger";
   size?: "sm" | "md";
@@ -149,7 +149,7 @@ export function Select({
     <span className={cn("relative inline-flex", className)}>
       <select
         {...props}
-        className="h-9 w-full appearance-none rounded-lg border border-line-strong bg-bg/50 py-0 pr-8 pl-2.5 text-[13px] text-fg outline-none transition-[border-color,box-shadow] duration-150 hover:border-line-strong focus:border-accent focus:shadow-[0_0_0_3px_var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-50"
+        className="h-9 w-full appearance-none rounded-lg border border-line-strong bg-bg/60 py-0 pr-8 pl-2.5 text-[13px] text-fg outline-none transition-[border-color,box-shadow] duration-150 hover:border-line-strong focus:border-accent focus:shadow-[0_0_0_3px_var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-50"
       >
         {children}
       </select>
@@ -181,7 +181,7 @@ export function PortInput({
   return (
     <div
       className={cn(
-        "flex h-9 w-full min-w-0 items-center overflow-hidden rounded-lg border border-line-strong bg-bg/50 transition-[border-color,box-shadow,background-color] duration-150 focus-within:border-accent focus-within:bg-bg focus-within:shadow-[0_0_0_3px_var(--focus-ring)]",
+        "flex h-9 w-full min-w-0 items-center overflow-hidden rounded-lg border border-line-strong bg-bg/60 transition-[border-color,box-shadow,background-color] duration-150 focus-within:border-accent focus-within:bg-bg focus-within:shadow-[0_0_0_3px_var(--focus-ring)]",
         disabled && "opacity-50",
         className,
       )}
@@ -267,7 +267,7 @@ export function Segmented<T extends string>({
               "inline-flex h-7 items-center gap-1.5 rounded-lg px-3 text-[12px] font-medium transition-[background-color,color,box-shadow] duration-150 disabled:cursor-not-allowed disabled:opacity-40",
               fill && "flex-1 justify-center",
               active
-                ? "bg-panel text-fg shadow-[0_1px_2px_rgba(0,0,0,0.18)] ring-1 ring-line-strong"
+                ? "bg-panel text-fg shadow-[0_1px_2px_rgba(0,0,0,0.14)] ring-1 ring-line-strong"
                 : "text-muted hover:text-fg",
             )}
           >

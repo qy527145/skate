@@ -71,39 +71,49 @@ function sourceLabel(source?: string): string {
 
 function ExitCard({ exit }: { exit: Exit }) {
   const path = exit.path ?? [];
+  const isProxy = exit.actionType === "proxy";
   return (
-    <div className="rounded-xl border border-line bg-panel-2/40 p-3.5">
+    <div
+      className={cn(
+        "rounded-xl border p-4",
+        isProxy ? "border-accent/30 bg-accent/[0.05]" : "border-line bg-panel-2/40",
+      )}
+    >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[11px] font-medium tracking-wide text-muted">{t("最终出口")}</span>
-        {exit.actionType === "proxy" ? (
+        <span className="text-[11px] font-medium text-muted">{t("最终出口")}</span>
+        {isProxy ? (
           <>
             <Badge tone="accent">{exit.groupName || t("代理组")}</Badge>
-            {path.length > 1 && (
-              <>
-                {path.slice(1).map((name, i) => (
-                  <span key={i} className="inline-flex items-center gap-2">
-                    <Icon name="chevronRight" className="size-3.5 text-faint" />
-                    <Badge tone="neutral">{name}</Badge>
-                  </span>
-                ))}
-              </>
-            )}
+            {path.length > 1 &&
+              path.slice(1).map((name, i) => (
+                <span key={i} className="inline-flex items-center gap-2">
+                  <Icon name="chevronRight" className="size-3.5 text-faint" />
+                  <Badge tone="neutral">{name}</Badge>
+                </span>
+              ))}
             {exit.nodeName ? (
               <>
                 <Icon name="chevronRight" className="size-3.5 text-faint" />
-                <span className="text-[13px] font-semibold text-fg">{exit.nodeName}</span>
+                <span className="text-[15px] font-semibold text-fg">{exit.nodeName}</span>
               </>
             ) : (
               <span className="text-[12px] text-muted">{t("→ 运行时决定")}</span>
             )}
             {exit.nodeSource && (
-              <span className="rounded-md bg-panel px-1.5 py-0.5 text-[11px] text-muted">{sourceLabel(exit.nodeSource)}</span>
+              <span className="rounded-md border border-line bg-panel px-1.5 py-0.5 text-[11px] text-muted">
+                {sourceLabel(exit.nodeSource)}
+              </span>
             )}
           </>
         ) : (
-          <Badge tone={actionBadgeTone(exit.actionType === "direct" ? "direct" : "reject")}>
+          <span
+            className={cn(
+              "text-[15px] font-semibold",
+              exit.actionType === "reject" ? "text-danger" : "text-fg",
+            )}
+          >
             {exit.actionType === "direct" ? t("直连") : exit.actionType === "reject" ? t("拒绝") : t("无法确定")}
-          </Badge>
+          </span>
         )}
       </div>
       {exit.note && <p className="mt-1.5 text-[12px] leading-relaxed text-muted">{localizeRuleText(exit.note)}</p>}
@@ -318,8 +328,7 @@ function AddRuleDrawer({
   };
 
   const hitStep = baseResult.evaluation.steps.find((s) => s.index === hitIndex);
-  const insertedHit =
-    preview && trialStrategy && preview.evaluation.hitIndex === trialStrategy.insertedIndex;
+  const insertedHit = preview && trialStrategy && preview.evaluation.hitIndex === trialStrategy.insertedIndex;
 
   return (
     <Modal
@@ -537,11 +546,13 @@ export function RuleTestPanel({
   }, [strategyKey, strategyID]);
 
   const testDisabled = testing || input.trim() === "";
+  const hitIndex = result?.evaluation.hitIndex ?? -1;
+  const hitStep = result && hitIndex >= 0 ? result.evaluation.steps.find((s) => s.index === hitIndex) : undefined;
+  const enabledTotal = result?.evaluation.enabledTotal ?? 0;
 
   return (
-    <section className="relative overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel/85 shadow-card backdrop-blur-sm">
-      <div className="pointer-events-none absolute -top-24 -right-20 size-56 rounded-full bg-cyan/10 blur-3xl" />
-      <div className="relative px-5 pt-4 pb-5">
+    <section className="relative min-w-0 rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
+      <div className="p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg border border-cyan/25 bg-cyan/10 text-cyan">
@@ -550,7 +561,7 @@ export function RuleTestPanel({
             <div>
               <h2 className="text-[14px] font-semibold tracking-tight text-fg">{t("规则测试")}</h2>
               <p className="mt-0.5 text-[12px] leading-relaxed text-muted">
-                {t("输入域名、网址、IP 或 IP:端口，查看当前编辑中的策略如何匹配、最终走哪个出口。")}
+                {t("输入域名、网址、IP 或 IP:端口，立即查看当前编辑中的策略会命中哪条规则、走哪个出口。")}
               </p>
             </div>
           </div>
@@ -566,14 +577,14 @@ export function RuleTestPanel({
             if (!testDisabled) void runTest();
           }}
         >
-          <div className="relative min-w-64 flex-1">
+          <div className="relative min-w-56 flex-1">
             <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" />
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder={t("例如 example.com、https://a.example.com:8443/path、1.2.3.4:443")}
               aria-label={t("规则测试输入")}
-              className={cn(inputCls, "h-9 pl-9 font-mono text-[12px]")}
+              className={cn(inputCls, "h-10 pl-9 font-mono text-[13px]")}
             />
           </div>
           <Select value={network} onChange={(e) => setNetwork(e.target.value)} aria-label={t("网络类型")} className="w-20">
@@ -589,7 +600,7 @@ export function RuleTestPanel({
             />
             {t("解析域名后匹配 IP 规则")}
           </label>
-          <button type="submit" disabled={testDisabled} className={cn(primaryBtnCls, "h-9 px-4")}>
+          <button type="submit" disabled={testDisabled} className={cn(primaryBtnCls, "h-10 px-4")}>
             {testing ? <Spinner className="size-3.5 border-white/40 border-t-white" /> : <Icon name="play" className="size-3.5" />}
             {testing ? t("测试中…") : t("测试")}
           </button>
@@ -600,7 +611,7 @@ export function RuleTestPanel({
         )}
 
         {result && (
-          <div className="mt-4 space-y-3">
+          <div className="mt-4 space-y-3 border-t border-line pt-4">
             <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
               <span className="rounded-lg border border-line bg-panel-2/60 px-2 py-0.5">
                 {t("主机")} <span className="font-mono text-fg">{result.input.host}</span>
@@ -650,10 +661,38 @@ export function RuleTestPanel({
               </p>
             )}
 
-            <ChainView result={result} />
             <ExitCard exit={result.exit} />
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            {hitStep ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-accent/40 bg-accent/[0.06] px-3 py-2.5">
+                <span className="grid size-5 shrink-0 place-items-center rounded-full bg-accent font-mono text-[10px] font-semibold text-white">
+                  {hitIndex + 1}
+                </span>
+                <span className="text-[12px] text-muted">{t("命中规则")}</span>
+                <span className="min-w-0 flex-1 text-[13px] font-medium text-fg">
+                  {localizeRuleText(hitStep.summary)}
+                </span>
+                <Badge tone={actionBadgeTone(hitStep.action.type)} className="shrink-0 rounded-md">
+                  {localizeRuleText(hitStep.actionText)}
+                </Badge>
+              </div>
+            ) : result.evaluation.usedFinal ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-panel-2/40 px-3 py-2.5 text-[12px] text-muted">
+                {t("未命中任何规则，使用默认出口")}
+              </div>
+            ) : null}
+
+            <details className="group rounded-xl border border-line bg-panel-2/30">
+              <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-[12px] text-muted select-none hover:text-fg">
+                <Icon name="chevronRight" className="size-3.5 transition-transform duration-150 group-open:rotate-90" />
+                {t("查看匹配过程（共 {n} 条规则）", { n: enabledTotal })}
+              </summary>
+              <div className="border-t border-line p-3">
+                <ChainView result={result} />
+              </div>
+            </details>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-panel-2/30 px-3 py-2.5">
               <p className="text-[12px] text-muted">
                 {t("结果和预期不一致？把这次输入直接变成一条规则，放在合适的位置。")}
               </p>

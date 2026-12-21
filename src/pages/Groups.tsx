@@ -12,7 +12,9 @@ import {
 } from "../mygo";
 import { PageHeader } from "../components/Card";
 import { Icon, type IconName } from "../components/Icon";
-import { NodeList } from "../components/NodeList";
+import { SearchPicker, type PickerOption } from "../components/Popover";
+import { ContextMenu, type MenuAction } from "../components/ContextMenu";
+import { useConfirm } from "../components/Confirm";
 import {
   Alert,
   Badge,
@@ -82,6 +84,39 @@ function FieldErrors({ v, field }: { v: GroupValidation | null; field: string })
 
 function FormLabel({ children }: { children: React.ReactNode }) {
   return <span className="mb-1.5 block text-[12px] font-medium text-muted">{children}</span>;
+}
+
+function SectionHeader({
+  icon,
+  tone = "accent",
+  title,
+  desc,
+  actions,
+}: {
+  icon: IconName;
+  tone?: "accent" | "cyan" | "ok";
+  title: string;
+  desc?: string;
+  actions?: React.ReactNode;
+}) {
+  const toneCls =
+    tone === "cyan"
+      ? "border-cyan/25 bg-cyan/10 text-cyan"
+      : tone === "ok"
+        ? "border-ok/25 bg-ok/10 text-ok"
+        : "border-accent/25 bg-accent/10 text-accent";
+  return (
+    <div className="mb-3 flex flex-wrap items-start gap-2">
+      <span className={cn("grid size-7 shrink-0 place-items-center rounded-lg border", toneCls)}>
+        <Icon name={icon} className="size-3.5" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="text-[13px] font-semibold text-fg">{title}</div>
+        {desc && <p className="mt-0.5 text-[11px] leading-relaxed text-muted">{desc}</p>}
+      </div>
+      {actions}
+    </div>
+  );
 }
 
 function RegexListEditor({
@@ -205,109 +240,9 @@ function RegexListEditor({
   );
 }
 
-function ManualNodePicker({
-  addable,
-  onAdd,
-}: {
-  addable: Node[];
-  onAdd: (id: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const rootRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (e: MouseEvent | TouchEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as globalThis.Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onPointer);
-    document.addEventListener("touchstart", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onPointer);
-      document.removeEventListener("touchstart", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) setQuery("");
-  }, [open]);
-
-  useEffect(() => {
-    if (open && addable.length === 0) setOpen(false);
-  }, [addable.length, open]);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return addable;
-    return addable.filter((n) => n.name.toLowerCase().includes(q));
-  }, [addable, query]);
-
-  return (
-    <div ref={rootRef} className="relative">
-      <button
-        type="button"
-        disabled={addable.length === 0}
-        aria-expanded={open}
-        aria-haspopup="listbox"
-        onClick={() => setOpen((o) => !o)}
-        className={cn(smallBtnCls, smBtn)}
-      >
-        <Icon name={open ? "x" : "plus"} className="size-3" />
-        {t("添加节点")}
-      </button>
-      {open && (
-        <div className="absolute left-0 z-30 mt-1.5 w-[min(320px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-line-strong bg-panel shadow-pop">
-          <div className="border-b border-line p-2">
-            <div className="relative">
-              <Icon
-                name="search"
-                className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
-              />
-              <input
-                autoFocus
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t("搜索节点…")}
-                aria-label={t("搜索节点…")}
-                className={cn(inputCls, "h-8 py-0 pr-2 pl-8 text-[12px]")}
-              />
-            </div>
-          </div>
-          <ul role="listbox" className="max-h-56 overflow-y-auto p-1">
-            {filtered.length === 0 ? (
-              <li className="px-2 py-3 text-center text-[12px] text-muted">{t("没有可添加的节点")}</li>
-            ) : (
-              filtered.map((n) => (
-                <li key={n.id}>
-                  <button
-                    type="button"
-                    onClick={() => onAdd(n.id)}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-fg transition-colors hover:bg-panel-2"
-                  >
-                    <span className="min-w-0 flex-1 truncate">{n.name}</span>
-                    <Badge tone="cyan" className="shrink-0 rounded-md">
-                      {protocolLabel(n.protocol)}
-                    </Badge>
-                    <Icon name="plus" className="size-3.5 shrink-0 text-muted" />
-                  </button>
-                </li>
-              ))
-            )}
-          </ul>
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function Groups() {
   useT();
+  const confirm = useConfirm();
   const [list, setList] = useState<GroupSummary[]>([]);
   const [listQuery, setListQuery] = useState("");
   const [nodes, setNodes] = useState<Node[]>([]);
@@ -322,6 +257,7 @@ export function Groups() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [previewQuery, setPreviewQuery] = useState("");
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const validateSeq = useRef(0);
 
   const dirty = useMemo(
@@ -338,6 +274,7 @@ export function Groups() {
   const openGroup = useCallback(async (id: string) => {
     setError(null);
     setNotice(null);
+    setPreviewQuery("");
     try {
       const d = await GroupsService.get(id);
       setIsNew(false);
@@ -408,11 +345,7 @@ export function Groups() {
     return list.filter((g) => {
       const k = kindOf(g.kind ?? g.mode);
       const meta = KIND_META[k];
-      return (
-        g.name.toLowerCase().includes(q) ||
-        t(meta.label).toLowerCase().includes(q) ||
-        k.includes(q)
-      );
+      return g.name.toLowerCase().includes(q) || t(meta.label).toLowerCase().includes(q) || k.includes(q);
     });
   }, [list, listQuery]);
 
@@ -476,7 +409,15 @@ export function Groups() {
 
   const copyGroup = useCallback(async () => {
     if (!selectedID) return;
-    if (dirty && !window.confirm(t("当前修改尚未保存，复制将使用已保存的版本。继续吗？"))) return;
+    if (
+      dirty &&
+      !(await confirm({
+        title: t("复制代理组"),
+        message: t("当前修改尚未保存，复制将使用已保存的版本。继续吗？"),
+        confirmLabel: t("继续复制"),
+      }))
+    )
+      return;
     setBusy(true);
     setError(null);
     try {
@@ -489,11 +430,19 @@ export function Groups() {
     } finally {
       setBusy(false);
     }
-  }, [dirty, loadList, openGroup, selectedID]);
+  }, [confirm, dirty, loadList, openGroup, selectedID]);
 
   const restoreBuiltin = useCallback(async () => {
     if (!selectedID) return;
-    if (!window.confirm(t("确定把内置代理组恢复为默认内容吗？你的修改将丢失。"))) return;
+    if (
+      !(await confirm({
+        title: t("恢复默认"),
+        message: t("确定把内置代理组恢复为默认内容吗？你的修改将丢失。"),
+        confirmLabel: t("恢复默认"),
+        danger: true,
+      }))
+    )
+      return;
     setBusy(true);
     setError(null);
     try {
@@ -509,11 +458,19 @@ export function Groups() {
     } finally {
       setBusy(false);
     }
-  }, [loadList, selectedID]);
+  }, [confirm, loadList, selectedID]);
 
   const deleteGroup = useCallback(async () => {
     if (!selectedID) return;
-    if (!window.confirm(t("确定删除这个自定义代理组吗？此操作不可撤销。"))) return;
+    if (
+      !(await confirm({
+        title: t("删除代理组"),
+        message: t("确定删除这个自定义代理组吗？此操作不可撤销。"),
+        confirmLabel: t("删除"),
+        danger: true,
+      }))
+    )
+      return;
     setBusy(true);
     setError(null);
     try {
@@ -532,19 +489,37 @@ export function Groups() {
     } finally {
       setBusy(false);
     }
-  }, [loadList, openGroup, selectedID]);
+  }, [confirm, loadList, openGroup, selectedID]);
 
   const switchGroup = useCallback(
     async (id: string) => {
       if (id === selectedID && !isNew) return;
-      if (dirty && !window.confirm(t("有尚未保存的修改，确定放弃并切换吗？"))) return;
+      if (
+        dirty &&
+        !(await confirm({
+          title: t("切换代理组"),
+          message: t("有尚未保存的修改，确定放弃并切换吗？"),
+          confirmLabel: t("放弃并切换"),
+          danger: true,
+        }))
+      )
+        return;
       await openGroup(id);
     },
-    [dirty, isNew, openGroup, selectedID],
+    [confirm, dirty, isNew, openGroup, selectedID],
   );
 
-  const newGroup = useCallback(() => {
-    if (dirty && !window.confirm(t("有尚未保存的修改，确定放弃并新建吗？"))) return;
+  const newGroup = useCallback(async () => {
+    if (
+      dirty &&
+      !(await confirm({
+        title: t("新建代理组"),
+        message: t("有尚未保存的修改，确定放弃并新建吗？"),
+        confirmLabel: t("放弃并新建"),
+        danger: true,
+      }))
+    )
+      return;
     const names = new Set(list.map((g) => g.name));
     let name = t("新代理组");
     for (let n = 2; names.has(name); n++) name = t("新代理组 {n}", { n });
@@ -563,7 +538,8 @@ export function Groups() {
     setLoaded(null);
     setDraft(blank);
     setValidation(null);
-  }, [dirty, list]);
+    setPreviewQuery("");
+  }, [confirm, dirty, list]);
 
   const selectedSummary = list.find((g) => g.id === selectedID);
   const canRestore = !!selectedSummary?.builtin && !!selectedSummary?.edited;
@@ -577,14 +553,65 @@ export function Groups() {
   const sourceIDs = draft?.options?.sources ?? [];
   const nodeRefIDs = draft?.source?.groupIds ?? [];
 
+  const kindMeta = KIND_META[kind];
+
+  const defaultNodeOptions = useMemo<PickerOption[]>(
+    () => [
+      { id: "", name: t("组内第一个节点（默认）") },
+      ...preview.map((n) => ({
+        id: n.id,
+        name: n.name,
+        sub: `${n.server}:${n.port}`,
+        meta: (
+          <Badge tone="cyan" className="shrink-0 rounded-md">
+            {protocolLabel(n.protocol)}
+          </Badge>
+        ),
+      })),
+    ],
+    [preview],
+  );
+  const currentDefault = defaultNodeOptions.find((o) => o.id === (draft?.defaultNodeId ?? "")) ?? defaultNodeOptions[0];
+
+  const moreActions: MenuAction[] = [];
+  if (!isNew) {
+    moreActions.push({
+      id: "copy",
+      label: t("复制为新组"),
+      icon: <Icon name="copy" className="size-3.5 text-muted" />,
+      disabled: busy,
+      onSelect: () => void copyGroup(),
+    });
+    if (canRestore) {
+      moreActions.push({
+        id: "restore",
+        label: t("恢复默认"),
+        icon: <Icon name="refresh" className="size-3.5 text-muted" />,
+        disabled: busy,
+        onSelect: () => void restoreBuiltin(),
+      });
+    }
+    if (selectedSummary && !selectedSummary.builtin) {
+      moreActions.push({
+        id: "delete",
+        label: t("删除代理组"),
+        icon: <Icon name="trash" className="size-3.5" />,
+        danger: true,
+        disabled: busy || usedBy.length > 0,
+        dividerBefore: true,
+        onSelect: () => void deleteGroup(),
+      });
+    }
+  }
+
   return (
-    <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
+    <div className="mx-auto w-full max-w-7xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
       <PageHeader
         icon={<Icon name="layers" className="size-4" />}
         title={t("代理组")}
-        subtitle={t("按节点筛选或引用其它组来构建出口，再决定组内如何选择节点。策略的规则和默认出口直接引用这里的代理组。")}
+        subtitle={t("用正则从节点池筛选成员，再决定组内怎么选节点。策略的规则引用这些组作为出口。")}
         actions={
-          <button type="button" onClick={newGroup} className={primaryBtnCls}>
+          <button type="button" onClick={() => void newGroup()} className={primaryBtnCls}>
             <Icon name="plus" className="size-3.5" />
             {t("新建代理组")}
           </button>
@@ -606,7 +633,7 @@ export function Groups() {
         </div>
       )}
 
-      <div className="grid grid-cols-[200px_minmax(0,1fr)] gap-3 sm:grid-cols-[230px_minmax(0,1fr)] sm:gap-4 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[248px_minmax(0,1fr)]">
         {/* Group list */}
         <aside className="min-w-0 space-y-2 lg:sticky lg:top-6 lg:self-start">
           <div className="flex items-center justify-between px-1">
@@ -626,7 +653,7 @@ export function Groups() {
               className={cn(inputCls, "h-8 py-0 pr-2 pl-8 text-[12px]")}
             />
           </div>
-          <div className="max-h-[calc(100dvh-16rem)] space-y-2 overflow-y-auto pr-1">
+          <div className="max-h-[calc(100dvh-14rem)] space-y-1.5 overflow-y-auto pr-1">
             {filteredList.length === 0 ? (
               <p className="rounded-xl border border-dashed border-line px-3 py-5 text-center text-[12px] text-muted">
                 {t("没有匹配的代理组")}
@@ -643,17 +670,17 @@ export function Groups() {
                     onClick={() => void switchGroup(g.id)}
                     aria-current={selected ? "true" : undefined}
                     className={cn(
-                      "relative w-full overflow-hidden rounded-[var(--radius-card)] border p-3 text-left shadow-card transition-[border-color,background-color] duration-150",
+                      "relative w-full overflow-hidden rounded-xl border p-3 text-left transition-[border-color,background-color] duration-150",
                       selected
                         ? "border-accent/50 bg-accent/[0.07]"
-                        : "border-line bg-panel/80 hover:border-accent/30 hover:bg-panel",
+                        : "border-line bg-panel hover:border-accent/30 hover:bg-panel-2/50",
                     )}
                   >
                     {selected && (
-                      <span className="absolute top-3 bottom-3 left-0 w-[3px] rounded-r-full bg-accent shadow-[0_0_8px_var(--color-accent)]" />
+                      <span className="absolute top-2.5 bottom-2.5 left-0 w-[3px] rounded-r-full bg-accent" />
                     )}
                     <div className="flex items-center gap-2">
-                      <span className="min-w-0 truncate text-[13px] font-semibold text-fg">{g.name}</span>
+                      <span className="min-w-0 truncate text-[13px] font-medium text-fg">{g.name}</span>
                       {g.builtin && (
                         <Badge tone={g.edited ? "warn" : "neutral"}>{g.edited ? t("已修改") : t("内置")}</Badge>
                       )}
@@ -679,7 +706,7 @@ export function Groups() {
           </div>
           <p className="flex items-start gap-1.5 px-1 pt-1 text-[11px] leading-relaxed text-faint">
             <Icon name="info" className="mt-0.5 size-3.5 shrink-0" />
-            {t("代理组描述「出口用什么节点」；策略描述「什么流量走哪个出口」。内置组可以直接复制后改成自己的规则。")}
+            {t("代理组描述「出口用什么节点」；策略描述「什么流量走哪个出口」。")}
           </p>
         </aside>
 
@@ -691,7 +718,7 @@ export function Groups() {
           </div>
         ) : (
           <div className="min-w-0 space-y-4">
-            <section className="sticky top-0 z-20 min-w-0 rounded-[var(--radius-card)] border border-line bg-panel/95 p-4 shadow-card backdrop-blur">
+            <section className="sticky top-0 z-20 min-w-0 rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card">
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   value={draft.name}
@@ -711,59 +738,68 @@ export function Groups() {
                 <Badge tone={preview.length === 0 ? "warn" : "ok"}>
                   {t("命中 {n} 个节点", { n: preview.length })}
                 </Badge>
-                {dirty && (
-                  <span className="flex items-center gap-1.5 text-[12px] text-warn">
-                    <span className="size-1.5 rounded-full bg-warn" />
-                    {t("未保存")}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  disabled={busy || !dirty}
-                  onClick={() => void save()}
-                  className={primaryBtnCls}
-                  title={t("保存（⌘S / Ctrl+S）")}
-                >
-                  {busy ? <Spinner className="border-white/40 border-t-white" /> : <Icon name="check" className="size-3.5" />}
-                  {busy ? t("处理中…") : t("保存")}
-                </button>
+                <div className="ml-auto flex items-center gap-2">
+                  {dirty && (
+                    <span className="flex items-center gap-1.5 text-[12px] text-warn">
+                      <span className="size-1.5 rounded-full bg-warn" />
+                      {t("未保存")}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy || !dirty}
+                    onClick={() => void save()}
+                    className={primaryBtnCls}
+                    title={t("保存（⌘S / Ctrl+S）")}
+                  >
+                    {busy ? <Spinner className="border-white/40 border-t-white" /> : <Icon name="check" className="size-3.5" />}
+                    {busy ? t("处理中…") : t("保存")}
+                  </button>
+                  {moreActions.length > 0 && (
+                    <IconButton
+                      icon="more"
+                      label={t("更多操作")}
+                      onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect();
+                        setMenu({ x: r.right - 176, y: r.bottom + 4 });
+                      }}
+                    />
+                  )}
+                </div>
               </div>
               <FieldErrors v={validation} field="name" />
 
-              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
-                <button
-                  type="button"
-                  disabled={busy || isNew}
-                  onClick={() => void copyGroup()}
-                  className={cn(smallBtnCls, smBtn)}
-                >
-                  <Icon name="copy" className="size-3" />
-                  {t("复制为新组")}
-                </button>
-                {canRestore && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void restoreBuiltin()}
-                    className={cn(smallBtnCls, smBtn)}
-                  >
-                    <Icon name="refresh" className="size-3" />
-                    {t("恢复默认")}
-                  </button>
+              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line pt-2.5 text-[11px] text-muted">
+                <span className="inline-flex items-center gap-1.5">
+                  <Icon name={KIND_ICONS[kind]} className="size-3.5 text-faint" />
+                  {t(kindMeta.label)}
+                </span>
+                {(strategyUsage.length > 0 || groupUsage.length > 0) && (
+                  <>
+                    <span className="text-faint">|</span>
+                    {strategyUsage.length > 0 && (
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <span>{t("被这些策略引用：")}</span>
+                        {strategyUsage.map((u) => (
+                          <Badge key={u.strategyId} tone={u.active ? "ok" : "neutral"} dot={u.active}>
+                            {u.strategyName}
+                          </Badge>
+                        ))}
+                      </span>
+                    )}
+                    {groupUsage.length > 0 && (
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <span>{t("被这些代理组引用：")}</span>
+                        {groupUsage.map((u) => (
+                          <Badge key={u.strategyId} tone="accent">
+                            {u.strategyName}
+                          </Badge>
+                        ))}
+                      </span>
+                    )}
+                  </>
                 )}
-                {selectedSummary && !selectedSummary.builtin && (
-                  <button
-                    type="button"
-                    disabled={busy || usedBy.length > 0}
-                    title={usedBy.length > 0 ? t("代理组正被引用，无法删除") : undefined}
-                    onClick={() => void deleteGroup()}
-                    className={cn(dangerBtnCls, smBtn)}
-                  >
-                    <Icon name="trash" className="size-3" />
-                    {t("删除代理组")}
-                  </button>
-                )}
-                <span className="ml-auto flex items-center gap-1.5 text-[11px] text-faint">
+                <span className="ml-auto inline-flex items-center gap-1.5 text-faint">
                   {dirty ? (
                     <>
                       <span className="size-1.5 rounded-full bg-warn" />
@@ -777,40 +813,14 @@ export function Groups() {
                   )}
                 </span>
               </div>
-              {(strategyUsage.length > 0 || groupUsage.length > 0) && (
-                <div className="mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-line bg-panel-2/40 px-3 py-2 text-[12px] text-muted">
-                  {strategyUsage.length > 0 && (
-                    <>
-                      <span>{t("被这些策略引用：")}</span>
-                      {strategyUsage.map((u) => (
-                        <Badge key={u.strategyId} tone={u.active ? "ok" : "neutral"} dot={u.active}>
-                          {u.strategyName}
-                        </Badge>
-                      ))}
-                    </>
-                  )}
-                  {groupUsage.length > 0 && (
-                    <>
-                      {strategyUsage.length > 0 && <span className="text-faint">|</span>}
-                      <span>{t("被这些代理组引用：")}</span>
-                      {groupUsage.map((u) => (
-                        <Badge key={u.strategyId} tone="accent">
-                          {u.strategyName}
-                        </Badge>
-                      ))}
-                    </>
-                  )}
-                </div>
-              )}
             </section>
 
-            <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel/85 p-4 shadow-card backdrop-blur-sm">
-              <div className="mb-3">
-                <div className="text-[13px] font-semibold text-fg">{t("组内选路方式")}</div>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
-                  {t("决定这个组如何从成员里选出一个出口。")}
-                </p>
-              </div>
+            <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card">
+              <SectionHeader
+                icon={KIND_ICONS[kind]}
+                title={t("组内选路方式")}
+                desc={t("决定这个组如何从成员里选出一个出口。")}
+              />
               <div role="radiogroup" aria-label={t("组内选路方式")} className="grid gap-2 sm:grid-cols-3">
                 {KIND_ORDER.map((k) => {
                   const active = kind === k;
@@ -864,45 +874,45 @@ export function Groups() {
               <FieldErrors v={validation} field="mode" />
 
               {kind === "select" && (
-                <div className="mt-4">
+                <div className="mt-4 border-t border-line pt-3.5">
                   <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[12px] font-medium text-muted">{t("默认选中节点")}</span>
-                    <span className="text-[11px] text-faint">{t("点击列表中的节点即可设为默认")}</span>
+                    <span className="text-[12px] font-medium text-muted">{t("默认节点")}</span>
+                    <span className="text-[11px] text-faint">{t("总览页与规则测试会把它作为这个组的初始出口")}</span>
                   </div>
                   {preview.length > 0 ? (
-                    <NodeList
-                      className="max-w-xl"
-                      value={draft.defaultNodeId ?? ""}
-                      options={[
-                        { id: "", name: t("组内第一个节点（默认）") },
-                        ...preview.map((n) => ({
-                          id: n.id,
-                          name: n.name,
-                          meta: (
-                            <Badge tone="cyan" className="shrink-0 rounded-md">
-                              {protocolLabel(n.protocol)}
-                            </Badge>
-                          ),
-                        })),
-                      ]}
-                      onChange={(id) => patch({ defaultNodeId: id })}
+                    <SearchPicker
                       ariaLabel={t("默认选中节点")}
-                      maxHeightClassName="max-h-56"
+                      mode="select"
+                      selectedId={draft.defaultNodeId ?? ""}
+                      options={defaultNodeOptions}
+                      onSelect={(id) => patch({ defaultNodeId: id })}
+                      searchPlaceholder={t("搜索节点…")}
+                      emptyText={t("没有匹配的节点")}
+                      width={420}
+                      triggerClassName={cn(
+                        "flex h-9 w-full max-w-xl items-center justify-between gap-2 rounded-lg border border-line-strong bg-bg/60 px-3 text-left text-[13px] text-fg outline-none transition-[border-color,box-shadow] hover:border-accent/40 focus-visible:border-accent focus-visible:shadow-[0_0_0_3px_var(--focus-ring)]",
+                      )}
+                      trigger={
+                        <>
+                          <span className="flex min-w-0 flex-1 items-center gap-2">
+                            <span className="truncate">{currentDefault?.name ?? ""}</span>
+                            {currentDefault?.meta}
+                          </span>
+                          <Icon name="chevronDown" className="size-3.5 shrink-0 text-muted" />
+                        </>
+                      }
                     />
                   ) : (
                     <p className="rounded-xl border border-dashed border-line px-3 py-3 text-[12px] text-muted">
                       {t("还没有可选的节点，先在下方添加节点来源。")}
                     </p>
                   )}
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
-                    {t("默认选中节点在总览页、规则测试里都会作为这个组的初始出口。")}
-                  </p>
                 </div>
               )}
 
               {kind === "auto" && (
-                <div className="mt-4 grid gap-3.5 rounded-xl border border-line bg-panel-2/30 p-3.5 sm:grid-cols-2">
-                  <div className="min-w-0 sm:col-span-2">
+                <div className="mt-4 grid gap-3.5 rounded-xl border border-line bg-panel-2/30 p-3.5 sm:grid-cols-3">
+                  <div className="min-w-0 sm:col-span-3">
                     <FormLabel>{t("测试地址")}</FormLabel>
                     <input
                       value={draft.options?.url ?? ""}
@@ -949,463 +959,442 @@ export function Groups() {
               )}
             </section>
 
-            {kind === "fallback" ? (
-              <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel/85 p-4 shadow-card backdrop-blur-sm">
-                <div className="mb-3 flex items-center gap-2">
-                  <span className="grid size-7 place-items-center rounded-lg border border-ok/25 bg-ok/10 text-ok">
-                    <Icon name="shield" className="size-3.5" />
-                  </span>
-                  <div>
-                    <div className="text-[13px] font-semibold text-fg">{t("来源组（按顺序）")}</div>
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
-                      {t("从上到下依次尝试，流量使用第一个可用的来源组里的当前节点。来源组可以是手动选择或自动测优组。")}
-                    </p>
+            <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
+              {kind === "fallback" ? (
+                <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card">
+                  <SectionHeader
+                    icon="shield"
+                    tone="ok"
+                    title={t("来源组（按顺序）")}
+                    desc={t("从上到下依次尝试，流量使用第一个可用的来源组里的当前节点。")}
+                  />
+                  <div className="space-y-2">
+                    {sourceIDs.length === 0 && (
+                      <p className="rounded-xl border border-dashed border-line px-3 py-5 text-center text-[12px] text-muted">
+                        {t("还没有来源组，点击下方按钮添加。")}
+                      </p>
+                    )}
+                    {sourceIDs.map((sid, i) => {
+                      const g = list.find((x) => x.id === sid);
+                      return (
+                        <div
+                          key={sid + i}
+                          className="flex items-center gap-2 rounded-xl border border-line bg-bg/30 px-3 py-2"
+                        >
+                          <span className="grid h-7 w-6 shrink-0 place-items-center rounded-lg border border-line bg-panel-2/60 font-mono text-[11px] text-faint tabular-nums">
+                            {i + 1}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg">
+                            {g?.name ?? sid}
+                          </span>
+                          {g && (
+                            <Badge tone={KIND_TONES[kindOf(g.kind ?? g.mode)]} className="shrink-0">
+                              {t(KIND_META[kindOf(g.kind ?? g.mode)].label)}
+                            </Badge>
+                          )}
+                          <button
+                            type="button"
+                            aria-label={t("上移")}
+                            title={t("上移")}
+                            disabled={i === 0}
+                            onClick={() =>
+                              patchOptions({
+                                sources: sourceIDs.map((x, j) =>
+                                  j === i ? (sourceIDs[i - 1] ?? x) : j === i - 1 ? (sourceIDs[i] ?? x) : x,
+                                ),
+                              })
+                            }
+                            className="grid size-7 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-panel-2 hover:text-fg disabled:pointer-events-none disabled:opacity-30"
+                          >
+                            <Icon name="arrowUp" className="size-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={t("下移")}
+                            title={t("下移")}
+                            disabled={i === sourceIDs.length - 1}
+                            onClick={() =>
+                              patchOptions({
+                                sources: sourceIDs.map((x, j) =>
+                                  j === i ? (sourceIDs[i + 1] ?? x) : j === i + 1 ? (sourceIDs[i] ?? x) : x,
+                                ),
+                              })
+                            }
+                            className="grid size-7 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-panel-2 hover:text-fg disabled:pointer-events-none disabled:opacity-30"
+                          >
+                            <Icon name="arrowDown" className="size-3.5" />
+                          </button>
+                          <IconButton
+                            icon="x"
+                            label={t("移除")}
+                            size="sm"
+                            tone="danger"
+                            onClick={() => patchOptions({ sources: sourceIDs.filter((x, j) => j !== i) })}
+                          />
+                        </div>
+                      );
+                    })}
                   </div>
-                </div>
-                <div className="space-y-2">
-                  {sourceIDs.length === 0 && (
-                    <p className="rounded-xl border border-dashed border-line px-3 py-5 text-center text-[12px] text-muted">
-                      {t("还没有来源组，点击下方按钮添加。")}
-                    </p>
-                  )}
-                  {sourceIDs.map((sid, i) => {
-                    const g = list.find((x) => x.id === sid);
-                    return (
-                      <div
-                        key={sid + i}
-                        className="flex items-center gap-2 rounded-xl border border-line bg-bg/30 px-3 py-2"
-                      >
-                        <span className="grid h-7 w-6 shrink-0 place-items-center rounded-lg border border-line bg-panel-2/60 font-mono text-[11px] text-faint tabular-nums">
-                          {i + 1}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg">
-                          {g?.name ?? sid}
-                        </span>
-                        {g && (
-                          <Badge tone={KIND_TONES[kindOf(g.kind ?? g.mode)]} className="shrink-0">
-                            {t(KIND_META[kindOf(g.kind ?? g.mode)].label)}
-                          </Badge>
-                        )}
-                        <button
-                          type="button"
-                          aria-label={t("上移")}
-                          disabled={i === 0}
-                          onClick={() =>
-                            patchOptions({
-                              sources: sourceIDs.map((x, j) =>
-                                j === i ? (sourceIDs[i - 1] ?? x) : j === i - 1 ? (sourceIDs[i] ?? x) : x,
+                  <FieldErrors v={validation} field="options.sources" />
+                  <div className="mt-2.5">
+                    <SearchPicker
+                      mode="add"
+                      ariaLabel={t("添加来源组")}
+                      popoverLabel={t("添加来源组")}
+                      trigger={
+                        <>
+                          <Icon name="plus" className="size-3" />
+                          {t("添加来源组")}
+                        </>
+                      }
+                      triggerClassName={cn(smallBtnCls, smBtn)}
+                      disabled={
+                        list.filter(
+                          (g) =>
+                            g.id !== draft.id &&
+                            !sourceIDs.includes(g.id) &&
+                            (g.kind ?? kindOf(g.mode)) !== "fallback",
+                        ).length === 0
+                      }
+                      options={list
+                        .filter(
+                          (g) =>
+                            g.id !== draft.id &&
+                            !sourceIDs.includes(g.id) &&
+                            (g.kind ?? kindOf(g.mode)) !== "fallback",
+                        )
+                        .map((g) => ({
+                          id: g.id,
+                          name: g.name,
+                          sub: t("{n} 个节点", { n: g.memberCount }),
+                          meta: (
+                            <Badge tone={KIND_TONES[kindOf(g.kind ?? g.mode)]} className="shrink-0 rounded-md">
+                              {t(KIND_META[kindOf(g.kind ?? g.mode)].label)}
+                            </Badge>
+                          ),
+                        }))}
+                      onSelect={(id) => patchOptions({ sources: [...sourceIDs, id] })}
+                      searchPlaceholder={t("搜索代理组…")}
+                      emptyText={t("没有可添加的代理组")}
+                      width={320}
+                    />
+                  </div>
+                  <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-faint">
+                    <Icon name="info" className="mt-0.5 size-3.5 shrink-0" />
+                    {t("被引用的组不能再引用本组（保存时会校验循环引用）。")}
+                  </p>
+                </section>
+              ) : (
+                <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card">
+                  <SectionHeader
+                    icon="search"
+                    title={t("节点来源")}
+                    desc={t("可以用正则、订阅、协议筛选节点，也可以引用其它代理组；结果会合并去重。")}
+                  />
+
+                  <div className="space-y-4">
+                    <div className="min-w-0">
+                      <FormLabel>{t("包含规则（任一命中；留空表示全部节点）")}</FormLabel>
+                      <RegexListEditor
+                        values={draft.source?.includeRegex ?? []}
+                        onChange={(includeRegex) => patchSource({ includeRegex })}
+                        placeholder="香港|HK"
+                        addLabel={t("添加规则")}
+                        presets={REGION_PRESETS}
+                        errors={includeErrors}
+                        ariaLabel={t("包含规则")}
+                      />
+                    </div>
+                    <div className="min-w-0 border-t border-line pt-3.5">
+                      <FormLabel>{t("排除规则（命中则排除）")}</FormLabel>
+                      <RegexListEditor
+                        values={draft.source?.excludeRegex ?? []}
+                        onChange={(excludeRegex) => patchSource({ excludeRegex })}
+                        placeholder="过期|剩余流量|官网"
+                        addLabel={t("添加规则")}
+                        presets={EXCLUDE_PRESETS}
+                        errors={excludeErrors}
+                        ariaLabel={t("排除规则")}
+                      />
+                    </div>
+
+                    {subs.length > 0 && (
+                      <div className="border-t border-line pt-3.5">
+                        <FormLabel>{t("限定订阅（不选表示全部）")}</FormLabel>
+                        <div className="flex flex-wrap gap-1.5">
+                          {subs.map((s) => {
+                            const on = (draft.source?.subscriptionIds ?? []).includes(s.id);
+                            return (
+                              <button
+                                key={s.id}
+                                type="button"
+                                aria-pressed={on}
+                                onClick={() =>
+                                  patchSource({ subscriptionIds: toggleIn(draft.source?.subscriptionIds ?? [], s.id) })
+                                }
+                                className={cn(
+                                  "rounded-full border px-2.5 py-1 text-[12px] transition-colors",
+                                  on
+                                    ? "border-accent/50 bg-accent/10 text-accent"
+                                    : "border-line-strong bg-panel-2/50 text-muted hover:text-fg",
+                                )}
+                              >
+                                {s.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="border-t border-line pt-3.5">
+                      <FormLabel>{t("限定协议（不选表示全部）")}</FormLabel>
+                      <div className="flex flex-wrap gap-1.5">
+                        {PROTOCOLS.map((p) => {
+                          const on = (draft.source?.protocols ?? []).includes(p.id);
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              aria-pressed={on}
+                              onClick={() => patchSource({ protocols: toggleIn(draft.source?.protocols ?? [], p.id) })}
+                              className={cn(
+                                "rounded-full border px-2.5 py-1 text-[12px] transition-colors",
+                                on
+                                  ? "border-accent/50 bg-accent/10 text-accent"
+                                  : "border-line-strong bg-panel-2/50 text-muted hover:text-fg",
+                              )}
+                            >
+                              {p.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="border-t border-line pt-3.5">
+                      <FormLabel>{t("引用其它代理组")}</FormLabel>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {nodeRefIDs.map((id) => (
+                          <span
+                            key={id}
+                            className="inline-flex max-w-full items-center gap-1 rounded-full border border-accent/40 bg-accent/10 py-0.5 pr-1 pl-2.5 text-[12px] text-fg"
+                          >
+                            <Icon name="layers" className="size-3 text-accent" />
+                            <span className="truncate">{groupNameByID.get(id) ?? id}</span>
+                            <button
+                              type="button"
+                              aria-label={t("移除")}
+                              onClick={() =>
+                                patchSource({ groupIds: (draft.source?.groupIds ?? []).filter((x) => x !== id) })
+                              }
+                              className="shrink-0 rounded-full p-0.5 text-muted transition-colors hover:text-danger"
+                            >
+                              <Icon name="x" className="size-3" />
+                            </button>
+                          </span>
+                        ))}
+                        <SearchPicker
+                          mode="add"
+                          ariaLabel={t("引用代理组")}
+                          popoverLabel={t("引用代理组")}
+                          trigger={
+                            <>
+                              <Icon name="plus" className="size-3" />
+                              {t("引用代理组")}
+                            </>
+                          }
+                          triggerClassName={cn(smallBtnCls, smBtn)}
+                          options={list
+                            .filter(
+                              (g) =>
+                                g.id !== draft.id &&
+                                !nodeRefIDs.includes(g.id) &&
+                                kindOf(g.kind ?? g.mode) !== "fallback",
+                            )
+                            .map((g) => ({
+                              id: g.id,
+                              name: g.name,
+                              sub: t("{n} 个节点", { n: g.memberCount }),
+                              meta: (
+                                <Badge tone={KIND_TONES[kindOf(g.kind ?? g.mode)]} className="shrink-0 rounded-md">
+                                  {t(KIND_META[kindOf(g.kind ?? g.mode)].label)}
+                                </Badge>
                               ),
-                            })
-                          }
-                          className={cn(
-                            "grid size-7 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-panel-2 hover:text-fg disabled:pointer-events-none disabled:opacity-30",
-                          )}
-                        >
-                          <Icon name="arrowUp" className="size-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={t("下移")}
-                          disabled={i === sourceIDs.length - 1}
-                          onClick={() =>
-                            patchOptions({
-                              sources: sourceIDs.map((x, j) =>
-                                j === i ? (sourceIDs[i + 1] ?? x) : j === i + 1 ? (sourceIDs[i] ?? x) : x,
-                              ),
-                            })
-                          }
-                          className={cn(
-                            "grid size-7 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-panel-2 hover:text-fg disabled:pointer-events-none disabled:opacity-30",
-                          )}
-                        >
-                          <Icon name="arrowDown" className="size-3.5" />
-                        </button>
-                        <IconButton
-                          icon="x"
-                          label={t("移除")}
-                          size="sm"
-                          tone="danger"
-                          onClick={() =>
-                            patchOptions({ sources: sourceIDs.filter((x, j) => j !== i) })
-                          }
+                            }))}
+                          onSelect={(id) => patchSource({ groupIds: [...nodeRefIDs, id] })}
+                          searchPlaceholder={t("搜索代理组…")}
+                          emptyText={t("没有可添加的代理组")}
+                          width={320}
                         />
                       </div>
-                    );
-                  })}
-                </div>
-                <FieldErrors v={validation} field="options.sources" />
-                <div className="mt-2.5">
-                  <SourcePicker
-                    candidates={list.filter(
-                      (g) =>
-                        g.id !== draft.id &&
-                        !sourceIDs.includes(g.id) &&
-                        (g.kind ?? kindOf(g.mode)) !== "fallback",
-                    )}
-                    onAdd={(id) => patchOptions({ sources: [...sourceIDs, id] })}
-                    addLabel={t("添加来源组")}
-                  />
-                </div>
-                <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-faint">
-                  <Icon name="info" className="mt-0.5 size-3.5 shrink-0" />
-                  {t("被引用的组不能再引用本组（保存时会校验循环引用）。")}
-                </p>
-              </section>
-            ) : (
-              <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel/85 p-4 shadow-card backdrop-blur-sm">
-                <div className="mb-3 flex items-center gap-2">
-                  <span className="grid size-7 place-items-center rounded-lg border border-accent/25 bg-accent/10 text-accent">
-                    <Icon name="search" className="size-3.5" />
-                  </span>
-                  <div>
-                    <div className="text-[13px] font-semibold text-fg">{t("节点来源")}</div>
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
-                      {t("可以用正则、订阅、协议筛选节点，也可以引用其它代理组；这些来源的结果会合并去重。")}
-                    </p>
-                  </div>
-                </div>
+                      <FieldErrors v={validation} field="source.groupIds" />
+                      <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
+                        {t("引用组的成员会加入本组；被引用的组不能再引用本组，否则会校验为循环引用。")}
+                      </p>
+                    </div>
 
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="min-w-0">
-                    <FormLabel>{t("包含规则（任一命中；留空表示全部节点）")}</FormLabel>
-                    <RegexListEditor
-                      values={draft.source?.includeRegex ?? []}
-                      onChange={(includeRegex) => patchSource({ includeRegex })}
-                      placeholder="香港|HK"
-                      addLabel={t("添加规则")}
-                      presets={REGION_PRESETS}
-                      errors={includeErrors}
-                      ariaLabel={t("包含规则")}
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <FormLabel>{t("排除规则（命中则排除）")}</FormLabel>
-                    <RegexListEditor
-                      values={draft.source?.excludeRegex ?? []}
-                      onChange={(excludeRegex) => patchSource({ excludeRegex })}
-                      placeholder="过期|剩余流量|官网"
-                      addLabel={t("添加规则")}
-                      presets={EXCLUDE_PRESETS}
-                      errors={excludeErrors}
-                      ariaLabel={t("排除规则")}
-                    />
-                  </div>
-                </div>
-
-                {subs.length > 0 && (
-                  <div className="mt-4">
-                    <FormLabel>{t("限定订阅（不选表示全部）")}</FormLabel>
-                    <div className="flex flex-wrap gap-1.5">
-                      {subs.map((s) => {
-                        const on = (draft.source?.subscriptionIds ?? []).includes(s.id);
-                        return (
-                          <button
-                            key={s.id}
-                            type="button"
-                            aria-pressed={on}
-                            onClick={() =>
-                              patchSource({ subscriptionIds: toggleIn(draft.source?.subscriptionIds ?? [], s.id) })
-                            }
-                            className={cn(
-                              "rounded-full border px-2.5 py-1 text-[12px] transition-colors",
-                              on
-                                ? "border-accent/50 bg-accent/10 text-accent"
-                                : "border-line-strong bg-panel-2/50 text-muted hover:text-fg",
-                            )}
-                          >
-                            {s.name}
-                          </button>
-                        );
-                      })}
+                    <div className="border-t border-line pt-3.5">
+                      <FormLabel>{t("手动补充节点")}</FormLabel>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {manualIDs.map((id) => {
+                          const n = basis.get(id);
+                          return (
+                            <span
+                              key={id}
+                              className="inline-flex max-w-full items-center gap-1 rounded-full border border-accent/40 bg-accent/10 py-0.5 pr-1 pl-2.5 text-[12px] text-fg"
+                            >
+                              <span className="truncate">{n?.name ?? id}</span>
+                              <button
+                                type="button"
+                                aria-label={t("移除")}
+                                onClick={() =>
+                                  patchSource({ nodeIds: (draft.source?.nodeIds ?? []).filter((x) => x !== id) })
+                                }
+                                className="shrink-0 rounded-full p-0.5 text-muted transition-colors hover:text-danger"
+                              >
+                                <Icon name="x" className="size-3" />
+                              </button>
+                            </span>
+                          );
+                        })}
+                        <SearchPicker
+                          mode="add"
+                          ariaLabel={t("添加节点")}
+                          popoverLabel={t("添加节点")}
+                          trigger={
+                            <>
+                              <Icon name="plus" className="size-3" />
+                              {t("添加节点")}
+                            </>
+                          }
+                          triggerClassName={cn(smallBtnCls, smBtn)}
+                          disabled={enabledNodes.filter((n) => !manualIDs.includes(n.id)).length === 0}
+                          options={enabledNodes
+                            .filter((n) => !manualIDs.includes(n.id))
+                            .map((n) => ({
+                              id: n.id,
+                              name: n.name,
+                              sub: `${n.server}:${n.port}`,
+                              meta: (
+                                <Badge tone="cyan" className="shrink-0 rounded-md">
+                                  {protocolLabel(n.protocol)}
+                                </Badge>
+                              ),
+                            }))}
+                          onSelect={(id) => patchSource({ nodeIds: [...manualIDs, id] })}
+                          searchPlaceholder={t("搜索节点…")}
+                          emptyText={t("没有可添加的节点")}
+                          width={340}
+                        />
+                      </div>
+                      <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
+                        {t("手动补充的节点不受正则、订阅和协议筛选影响。")}
+                      </p>
                     </div>
                   </div>
-                )}
-
-                <div className="mt-4">
-                  <FormLabel>{t("限定协议（不选表示全部）")}</FormLabel>
-                  <div className="flex flex-wrap gap-1.5">
-                    {PROTOCOLS.map((p) => {
-                      const on = (draft.source?.protocols ?? []).includes(p.id);
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          aria-pressed={on}
-                          onClick={() => patchSource({ protocols: toggleIn(draft.source?.protocols ?? [], p.id) })}
-                          className={cn(
-                            "rounded-full border px-2.5 py-1 text-[12px] transition-colors",
-                            on
-                              ? "border-accent/50 bg-accent/10 text-accent"
-                              : "border-line-strong bg-panel-2/50 text-muted hover:text-fg",
-                          )}
-                        >
-                          {p.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="mt-4">
-                  <FormLabel>{t("引用其它代理组")}</FormLabel>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {nodeRefIDs.map((id) => (
-                      <span
-                        key={id}
-                        className="inline-flex max-w-full items-center gap-1 rounded-full border border-accent/40 bg-accent/10 py-0.5 pr-1 pl-2.5 text-[12px] text-fg"
-                      >
-                        <Icon name="layers" className="size-3 text-accent" />
-                        <span className="truncate">{groupNameByID.get(id) ?? id}</span>
-                        <button
-                          type="button"
-                          aria-label={t("移除")}
-                          onClick={() =>
-                            patchSource({ groupIds: (draft.source?.groupIds ?? []).filter((x) => x !== id) })
-                          }
-                          className="shrink-0 rounded-full p-0.5 text-muted transition-colors hover:text-danger"
-                        >
-                          <Icon name="x" className="size-3" />
-                        </button>
-                      </span>
-                    ))}
-                    <SourcePicker
-                      candidates={list.filter(
-                        (g) =>
-                          g.id !== draft.id &&
-                          !nodeRefIDs.includes(g.id) &&
-                          kindOf(g.kind ?? g.mode) !== "fallback",
-                      )}
-                      onAdd={(id) => patchSource({ groupIds: [...nodeRefIDs, id] })}
-                      addLabel={t("引用代理组")}
-                    />
-                  </div>
-                  <FieldErrors v={validation} field="source.groupIds" />
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
-                    {t("引用组的成员会加入本组；被引用的组不能再引用本组，否则会校验为循环引用。")}
-                  </p>
-                </div>
-
-                <div className="mt-4">
-                  <FormLabel>{t("手动补充节点")}</FormLabel>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {manualIDs.map((id) => {
-                      const n = basis.get(id);
-                      return (
-                        <span
-                          key={id}
-                          className="inline-flex max-w-full items-center gap-1 rounded-full border border-accent/40 bg-accent/10 py-0.5 pr-1 pl-2.5 text-[12px] text-fg"
-                        >
-                          <span className="truncate">{n?.name ?? id}</span>
-                          <button
-                            type="button"
-                            aria-label={t("移除")}
-                            onClick={() =>
-                              patchSource({ nodeIds: (draft.source?.nodeIds ?? []).filter((x) => x !== id) })
-                            }
-                            className="shrink-0 rounded-full p-0.5 text-muted transition-colors hover:text-danger"
-                          >
-                            <Icon name="x" className="size-3" />
-                          </button>
-                        </span>
-                      );
-                    })}
-                    <ManualNodePicker
-                      addable={enabledNodes.filter((n) => !manualIDs.includes(n.id))}
-                      onAdd={(id) => patchSource({ nodeIds: [...manualIDs, id] })}
-                    />
-                  </div>
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
-                    {t("手动补充的节点不受正则、订阅和协议筛选影响。")}
-                  </p>
-                </div>
-              </section>
-            )}
-
-            <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel/85 p-4 shadow-card backdrop-blur-sm">
-              <div className="mb-3 flex flex-wrap items-center gap-2">
-                <span className="grid size-7 place-items-center rounded-lg border border-cyan/25 bg-cyan/10 text-cyan">
-                  <Icon name="globe" className="size-3.5" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-semibold text-fg">{t("成员预览")}</div>
-                  <p className="mt-0.5 text-[11px] text-muted">
-                    {t("实时计算这个组最终包含的启用节点。")}
-                  </p>
-                </div>
-                <Badge tone={preview.length === 0 ? "warn" : "ok"}>
-                  {t("命中 {n} 个节点", { n: preview.length })}
-                </Badge>
-              </div>
-
-              {warnings.length > 0 && (
-                <div className="mb-3">
-                  <Alert tone="warn">
-                    {warnings.map((w, i) => (
-                      <p key={i}>{w.message}</p>
-                    ))}
-                  </Alert>
-                </div>
+                </section>
               )}
 
-              {kind === "fallback" && sourceIDs.length > 0 && (
-                <div className="mb-3 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
-                  <span>{t("执行顺序：")}</span>
-                  {sourceIDs.map((sid, i) => (
-                    <span key={sid} className="inline-flex items-center gap-1.5">
-                      {i > 0 && <Icon name="chevronRight" className="size-3 text-faint" />}
-                      <span className="rounded-md border border-line bg-panel-2/60 px-2 py-0.5 text-fg">
-                        {groupNameByID.get(sid) ?? sid}
-                      </span>
+              {/* Live preview */}
+              <aside className="min-w-0 xl:sticky xl:top-[7.5rem] xl:self-start">
+                <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card">
+                  <div className="mb-3 flex items-start gap-2">
+                    <span className="grid size-7 shrink-0 place-items-center rounded-lg border border-cyan/25 bg-cyan/10 text-cyan">
+                      <Icon name="globe" className="size-3.5" />
                     </span>
-                  ))}
-                </div>
-              )}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-semibold text-fg">{t("成员预览")}</div>
+                      <p className="mt-0.5 text-[11px] text-muted">{t("实时计算最终包含的启用节点。")}</p>
+                    </div>
+                    <Badge tone={preview.length === 0 ? "warn" : "ok"}>
+                      {t("命中 {n} 个节点", { n: preview.length })}
+                    </Badge>
+                  </div>
 
-              {preview.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-line px-3 py-5 text-center text-[12px] leading-relaxed text-muted">
-                  {kind === "fallback"
-                    ? t("这些来源组目前都没有可用节点。请先为来源组添加节点或调整它们的来源。")
-                    : t("当前没有匹配到任何启用的节点。调整包含规则，或先在「节点」页启用节点。")}
-                </p>
-              ) : (
-                <>
-                  {preview.length > 8 && (
-                    <div className="relative mb-2">
-                      <Icon
-                        name="search"
-                        className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
-                      />
-                      <input
-                        value={previewQuery}
-                        onChange={(e) => setPreviewQuery(e.target.value)}
-                        placeholder={t("在成员中搜索…")}
-                        aria-label={t("在成员中搜索…")}
-                        className={cn(inputCls, "h-8 py-0 pr-2 pl-8 text-[12px]")}
-                      />
+                  {warnings.length > 0 && (
+                    <div className="mb-3">
+                      <Alert tone="warn">
+                        {warnings.map((w, i) => (
+                          <p key={i}>{w.message}</p>
+                        ))}
+                      </Alert>
                     </div>
                   )}
-                  {filteredPreview.length === 0 ? (
-                    <p className="rounded-xl border border-dashed border-line px-3 py-4 text-center text-[12px] text-muted">
-                      {t("没有匹配的节点")}
-                    </p>
-                  ) : (
-                    <div className="max-h-72 space-y-1 overflow-y-auto pr-1">
-                      {filteredPreview.map((n) => (
-                        <div
-                          key={n.id}
-                          className="flex items-center gap-2.5 rounded-lg border border-line bg-bg/30 px-3 py-1.5 text-[12px]"
-                        >
-                          <span className="min-w-0 flex-1 truncate font-medium text-fg">{n.name}</span>
-                          <Badge tone="cyan" className="shrink-0 rounded-md">
-                            {protocolLabel(n.protocol)}
-                          </Badge>
-                          <span className="hidden shrink-0 font-mono text-[11px] text-faint sm:inline">
-                            {n.server}:{n.port}
+
+                  {kind === "fallback" && sourceIDs.length > 0 && (
+                    <div className="mb-3 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
+                      <span>{t("执行顺序：")}</span>
+                      {sourceIDs.map((sid, i) => (
+                        <span key={sid} className="inline-flex items-center gap-1.5">
+                          {i > 0 && <Icon name="chevronRight" className="size-3 text-faint" />}
+                          <span className="rounded-md border border-line bg-panel-2/60 px-2 py-0.5 text-fg">
+                            {groupNameByID.get(sid) ?? sid}
                           </span>
-                          {n.subscriptionId && subName.get(n.subscriptionId) && (
-                            <span className="hidden max-w-28 shrink-0 truncate text-[11px] text-muted md:inline">
-                              {subName.get(n.subscriptionId)}
-                            </span>
-                          )}
-                        </div>
+                        </span>
                       ))}
                     </div>
                   )}
-                </>
-              )}
-            </section>
+
+                  {preview.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-line px-3 py-5 text-center text-[12px] leading-relaxed text-muted">
+                      {kind === "fallback"
+                        ? t("这些来源组目前都没有可用节点。请先为来源组添加节点或调整它们的来源。")
+                        : t("当前没有匹配到任何启用的节点。调整包含规则，或先在「节点」页启用节点。")}
+                    </p>
+                  ) : (
+                    <>
+                      {preview.length > 8 && (
+                        <div className="relative mb-2">
+                          <Icon
+                            name="search"
+                            className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
+                          />
+                          <input
+                            value={previewQuery}
+                            onChange={(e) => setPreviewQuery(e.target.value)}
+                            placeholder={t("在成员中搜索…")}
+                            aria-label={t("在成员中搜索…")}
+                            className={cn(inputCls, "h-8 py-0 pr-2 pl-8 text-[12px]")}
+                          />
+                        </div>
+                      )}
+                      {filteredPreview.length === 0 ? (
+                        <p className="rounded-xl border border-dashed border-line px-3 py-4 text-center text-[12px] text-muted">
+                          {t("没有匹配的节点")}
+                        </p>
+                      ) : (
+                        <div className="max-h-[min(60vh,520px)] space-y-1 overflow-y-auto pr-1">
+                          {filteredPreview.map((n) => (
+                            <div
+                              key={n.id}
+                              className="flex items-center gap-2 rounded-lg border border-line bg-bg/30 px-2.5 py-1.5 text-[12px]"
+                            >
+                              <span className="min-w-0 flex-1 truncate text-fg">{n.name}</span>
+                              <Badge tone="cyan" className="shrink-0 rounded-md">
+                                {protocolLabel(n.protocol)}
+                              </Badge>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+              </aside>
+            </div>
           </div>
         )}
       </div>
-    </div>
-  );
-}
 
-function SourcePicker({
-  candidates,
-  onAdd,
-  addLabel,
-}: {
-  candidates: GroupSummary[];
-  onAdd: (id: string) => void;
-  addLabel: string;
-}) {
-  const [query, setQuery] = useState("");
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent | TouchEvent) => {
-      if (!ref.current?.contains(e.target as globalThis.Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("touchstart", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("touchstart", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-  const filtered = candidates.filter((g) => g.name.toLowerCase().includes(query.trim().toLowerCase()));
-  return (
-    <div ref={ref} className="relative inline-block">
-      <button
-        type="button"
-        disabled={candidates.length === 0}
-        aria-expanded={open}
-        aria-haspopup="listbox"
-        onClick={() => {
-          setOpen((o) => !o);
-          setQuery("");
-        }}
-        className={cn(smallBtnCls, smBtn)}
-      >
-        <Icon name={open ? "x" : "plus"} className="size-3" />
-        {addLabel}
-      </button>
-      {open && (
-        <div className="absolute left-0 z-30 mt-1.5 w-[min(300px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-line-strong bg-panel shadow-pop">
-          <div className="border-b border-line p-2">
-            <div className="relative">
-              <Icon
-                name="search"
-                className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
-              />
-              <input
-                autoFocus
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t("搜索代理组…")}
-                className={cn(inputCls, "h-8 py-0 pr-2 pl-8 text-[12px]")}
-              />
-            </div>
-          </div>
-          <ul role="listbox" className="max-h-56 overflow-y-auto p-1">
-            {filtered.length === 0 ? (
-              <li className="px-2 py-3 text-center text-[12px] text-muted">{t("没有可添加的代理组")}</li>
-            ) : (
-              filtered.map((g) => (
-                <li key={g.id}>
-                  <button
-                    type="button"
-                    onClick={() => onAdd(g.id)}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-fg transition-colors hover:bg-panel-2"
-                  >
-                    <span className="min-w-0 flex-1 truncate">{g.name}</span>
-                    <Badge tone={KIND_TONES[kindOf(g.kind ?? g.mode)]} className="shrink-0 rounded-md">
-                      {t(KIND_META[kindOf(g.kind ?? g.mode)].label)}
-                    </Badge>
-                    <Icon name="plus" className="size-3.5 shrink-0 text-muted" />
-                  </button>
-                </li>
-              ))
-            )}
-          </ul>
-        </div>
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          actions={moreActions}
+          onClose={() => setMenu(null)}
+          ariaLabel={t("代理组操作")}
+        />
       )}
     </div>
   );

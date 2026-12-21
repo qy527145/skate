@@ -1,19 +1,45 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { t } from "../lib/i18n";
 import { Icon } from "./Icon";
+import { cn } from "./ui";
+
+let overlayCount = 0;
+
+/** Keep the page behind an overlay from scrolling with the wheel or keyboard. */
+export function lockPageScroll(): () => void {
+  overlayCount += 1;
+  document.documentElement.classList.add("overlay-open");
+  return () => {
+    overlayCount = Math.max(0, overlayCount - 1);
+    if (overlayCount === 0) document.documentElement.classList.remove("overlay-open");
+  };
+}
+
+const MODAL_SIZES = {
+  sm: "max-w-md",
+  md: "max-w-2xl",
+  lg: "max-w-3xl",
+  xl: "max-w-4xl",
+} as const;
+
+export type ModalSize = keyof typeof MODAL_SIZES;
 
 export function Modal({
   title,
   onClose,
   children,
   footer,
+  size = "md",
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  size?: ModalSize;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   // Keep the latest onClose in a ref: callers usually pass an inline arrow
   // function, so depending on it directly would re-run the focus effect on
   // every render and pull focus back out of the first input while typing.
@@ -24,6 +50,8 @@ export function Modal({
     const previous = document.activeElement as HTMLElement | null;
     const root = dialogRef.current;
     if (!root) return;
+    const unlock = lockPageScroll();
+
     // Focus the first form control (or the dialog itself if there is none)
     // so typing can start immediately.
     const firstField = root.querySelector<HTMLElement>(
@@ -37,6 +65,7 @@ export function Modal({
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.stopPropagation();
         onCloseRef.current();
         return;
       }
@@ -64,13 +93,14 @@ export function Modal({
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("keydown", onKey);
+      unlock();
       previous?.focus?.();
     };
   }, []);
 
-  return (
+  return createPortal(
     <div
-      className="animate-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6 backdrop-blur-sm"
+      className="animate-backdrop-in fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-3 backdrop-blur-[2px] sm:p-6"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -80,27 +110,34 @@ export function Modal({
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label={title}
-        className="animate-modal-in flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line-strong bg-panel shadow-pop outline-none"
+        aria-labelledby={titleId}
+        className={cn(
+          "animate-modal-in flex max-h-[min(88dvh,880px)] w-full flex-col overflow-hidden rounded-2xl border border-line-strong bg-panel shadow-pop outline-none",
+          MODAL_SIZES[size],
+        )}
       >
-        <header className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
-          <h2 className="text-[15px] font-semibold tracking-tight text-fg">{title}</h2>
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+          <h2 id={titleId} className="min-w-0 truncate text-[15px] font-semibold tracking-tight text-fg">
+            {title}
+          </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label={t("关闭")}
-            className="grid size-7 place-items-center rounded-lg text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+            title={t("关闭")}
+            className="grid size-7 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-panel-2 hover:text-fg"
           >
             <Icon name="x" className="size-4" />
           </button>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
         {footer && (
-          <footer className="flex flex-wrap justify-end gap-2 border-t border-line bg-panel-2/30 px-5 py-3">
+          <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line bg-panel-2/40 px-5 py-3">
             {footer}
           </footer>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
