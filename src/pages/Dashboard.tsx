@@ -627,7 +627,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
       const snap = await RuntimeService.connections();
       setConnections(snap);
     } catch (e) {
-      runtime.setError(e instanceof Error ? e.message : String(e));
+      runtime.setError(errorMessage(e));
     } finally {
       setClosingConns(false);
     }

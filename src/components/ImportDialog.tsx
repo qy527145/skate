@@ -4,6 +4,7 @@ import { Modal } from "./Modal";
 import { Icon } from "./Icon";
 import { Alert, Badge, Field, Segmented, cn, inputCls, primaryBtnCls, smallBtnCls } from "./ui";
 import { t as tr, useT } from "../lib/i18n";
+import { errorMessage } from "../lib/format";
 
 type Tab = "subscription" | "links";
 
@@ -77,7 +78,7 @@ export function ImportDialog({
           : await NodesService.previewLinks(links);
       setPreview(res);
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
       setPreview(null);
     } finally {
       setBusy(false);
@@ -96,7 +97,7 @@ export function ImportDialog({
       onImported();
       onClose();
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }

@@ -697,6 +697,13 @@ const EN: Record<string, string> = {
     "Captured traffic is decrypted by local mitmweb and routed by the current strategy.",
   "将命中范围的流量交给本机 mitmweb 解密，依赖 TUN 模式。":
     "Send matched traffic to local mitmweb for decryption; requires TUN mode.",
+  "后端方法 {method} 未注册：当前运行的应用后端可能还是旧版本。请重启应用；开发模式下在 mygo dev 终端按 r 重新构建。":
+    "Backend method {method} is not registered: the running app backend may still be an older build. Restart the app; in development press r in the mygo dev terminal to rebuild.",
+  "后端未启用插件 {plugin}，请检查应用构建配置。":
+    "Backend plugin {plugin} is not enabled; check the app build configuration.",
+  "当前页面没有调用后端方法的权限。": "This page is not allowed to call backend methods.",
+  "未连接到应用后端，请确认应用正在正常运行。":
+    "Not connected to the app backend; make sure the app is running properly.",
 };
 
 export function translate(lang: Lang, zh: string, params?: Record<string, string | number>): string {
