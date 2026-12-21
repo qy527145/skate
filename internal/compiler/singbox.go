@@ -350,8 +350,8 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		mixedListen = "0.0.0.0"
 	}
 	inbounds := []map[string]any{
-		{"type": "mixed", "tag": singbox.MixedInboundTag, "listen": mixedListen, "listen_port": opts.MixedPort},
-		{"type": "mixed", "tag": singbox.ProbeInboundTag, "listen": "127.0.0.1", "listen_port": opts.ProbePort},
+		{"type": "mixed", "tag": singbox.MixedInboundTag, "listen": mixedListen, "listen_port": opts.MixedPort, "reuse_addr": true},
+		{"type": "mixed", "tag": singbox.ProbeInboundTag, "listen": "127.0.0.1", "listen_port": opts.ProbePort, "reuse_addr": true},
 	}
 	route := map[string]any{
 		"rules": routeRules,

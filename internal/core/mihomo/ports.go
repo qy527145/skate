@@ -6,16 +6,29 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"runtime"
 	"strconv"
 	"time"
 )
 
-// PortAvailable reports whether addr on loopback can be bound right now.
+// PortAvailable reports whether a loopback listener can be bound on port.
+// On macOS a port with TIME_WAIT connections from a previous kernel cannot be
+// bound with plain SO_REUSEADDR; if nothing is actively listening, try
+// SO_REUSEPORT as the kernel's mixed inbound does (reuse_addr: true).
 func PortAvailable(port int) bool {
 	if port <= 0 || port > 65535 {
 		return false
 	}
-	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	if runtime.GOOS == "darwin" {
+		l, err := listenReusePort(addr)
+		if err != nil {
+			return false
+		}
+		_ = l.Close()
+		return true
+	}
+	l, err := net.Listen("tcp", addr)
 	if err != nil {
 		return false
 	}
