@@ -79,6 +79,10 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 	if opts.MixedPort == opts.ProbePort {
 		return nil, errors.New("混合端口与探针端口不能相同")
 	}
+	capture, err := normalizeCapture(opts)
+	if err != nil {
+		return nil, err
+	}
 	if opts.LogLevel == "" {
 		opts.LogLevel = "warning"
 	}
@@ -152,6 +156,7 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		TestURL:         opts.TestURL,
 		Kernel:          KernelSingBox,
 		TUN:             opts.TUN,
+		Capture:         capture != nil && !capture.Fallback,
 		AllowLan:        opts.AllowLan,
 	}
 
@@ -258,6 +263,14 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		"default":   allKernelNames[0],
 	}
 	outbounds = append(outbounds, probeGroup)
+	if capture != nil && !capture.Fallback {
+		outbounds = append(outbounds, map[string]any{
+			"type":        "http",
+			"tag":         CaptureOutboundName,
+			"server":      "127.0.0.1",
+			"server_port": capture.Port,
+		})
+	}
 
 	actionFor := func(a model.Action) (map[string]any, error) {
 		switch strings.ToLower(a.Type) {
@@ -301,6 +314,14 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 				"action":   "hijack-dns",
 			},
 		)
+	}
+	if capture != nil {
+		if len(capture.Processes) > 0 {
+			ctx.findProc = true
+		}
+		for _, rule := range singBoxCaptureRules(capture) {
+			routeRules = append(routeRules, rule)
+		}
 	}
 	for _, r := range st.Rules {
 		if !r.Enabled {
@@ -352,6 +373,15 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 	inbounds := []map[string]any{
 		{"type": "mixed", "tag": singbox.MixedInboundTag, "listen": mixedListen, "listen_port": opts.MixedPort, "reuse_addr": true},
 		{"type": "mixed", "tag": singbox.ProbeInboundTag, "listen": "127.0.0.1", "listen_port": opts.ProbePort, "reuse_addr": true},
+	}
+	if capture != nil {
+		inbounds = append(inbounds, map[string]any{
+			"type":        "mixed",
+			"tag":         CaptureInboundName,
+			"listen":      "127.0.0.1",
+			"listen_port": capture.ReentryPort,
+			"reuse_addr":  true,
+		})
 	}
 	route := map[string]any{
 		"rules": routeRules,
@@ -537,6 +567,7 @@ func compileSingBoxProbeOnly(nodes []node.Node, opts Options) (*Result, error) {
 func sbReservedNames() map[string]bool {
 	used := map[string]bool{
 		strings.ToLower(singbox.ProbeGroupName): true,
+		strings.ToLower(CaptureOutboundName):    true,
 	}
 	for _, reserved := range []string{
 		"DIRECT", "REJECT", "REJECT-DROP", "REJECT-TINYGIF", "PASS", "PASS-RULE", "COMPATIBLE", "GLOBAL", "PROBE",

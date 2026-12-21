@@ -37,6 +37,9 @@ type Options struct {
 	Kernel string
 	// TUN enables a TUN inbound that captures all system traffic.
 	TUN bool
+	// Capture enables mitmproxy capture for TUN TCP traffic. Nil disables
+	// capture. It requires TUN to be enabled.
+	Capture *CaptureConfig
 	// AllowLan binds the user-facing mixed listener on all interfaces so
 	// other devices on the LAN can use this proxy. The probe listener stays
 	// on loopback regardless.
@@ -86,8 +89,13 @@ type Result struct {
 	TestURL         string
 	Kernel          string
 	TUN             bool
-	AllowLan        bool
-	Warnings        []string
+	Capture         bool
+	// CaptureWarning explains why capture is configured but inactive (for
+	// example mitmproxy is not listening on the capture port). The runtime
+	// fills it in and surfaces it to the UI.
+	CaptureWarning string
+	AllowLan       bool
+	Warnings       []string
 }
 
 // ValidationError wraps strategy field errors produced before compiling.
@@ -158,6 +166,10 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 	if opts.MixedPort == opts.ProbePort {
 		return nil, errors.New("混合端口与探针端口不能相同")
 	}
+	capture, err := normalizeCapture(opts)
+	if err != nil {
+		return nil, err
+	}
 	if opts.LogLevel == "" {
 		opts.LogLevel = "warning"
 	}
@@ -189,6 +201,7 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 
 	used := map[string]bool{
 		strings.ToLower(mihomo.ProbeGroupName): true,
+		strings.ToLower(CaptureOutboundName):   true,
 	}
 	for _, reserved := range []string{"DIRECT", "REJECT", "REJECT-DROP", "REJECT-TINYGIF", "PASS", "PASS-RULE", "COMPATIBLE", "GLOBAL", "PROBE"} {
 		used[strings.ToLower(reserved)] = true
@@ -221,6 +234,14 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 		}
 		proxies = append(proxies, p)
 		allKernelNames = append(allKernelNames, kname)
+	}
+	if capture != nil && !capture.Fallback {
+		proxies = append(proxies, map[string]any{
+			"name":   CaptureOutboundName,
+			"type":   "http",
+			"server": "127.0.0.1",
+			"port":   capture.Port,
+		})
 	}
 
 	res := &Result{
@@ -361,6 +382,13 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 	}
 
 	rules := make([]string, 0, len(st.Rules)+1)
+	if capture != nil {
+		captureLines, err := mihomoCaptureRules(capture)
+		if err != nil {
+			return nil, err
+		}
+		rules = append(rules, captureLines...)
+	}
 	for _, r := range st.Rules {
 		if !r.Enabled {
 			continue
@@ -432,10 +460,20 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 		}
 	}
 	res.TUN = opts.TUN
+	res.Capture = capture != nil && !capture.Fallback
 	res.AllowLan = opts.AllowLan
 	bindAddress := "127.0.0.1"
 	if opts.AllowLan {
 		bindAddress = "*"
+	}
+	listeners := []map[string]any{probeListener(opts.ProbePort)}
+	if capture != nil {
+		listeners = append(listeners, map[string]any{
+			"name":   CaptureInboundName,
+			"type":   "mixed",
+			"listen": "127.0.0.1",
+			"port":   capture.ReentryPort,
+		})
 	}
 	cfg := yamlConfig{
 		MixedPort:          opts.MixedPort,
@@ -450,7 +488,7 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 		Proxies:            proxies,
 		ProxyGroups:        groupConfigs,
 		Rules:              rules,
-		Listeners:          []map[string]any{probeListener(opts.ProbePort)},
+		Listeners:          listeners,
 		Tun:                tunBlock,
 		Sniffer:            snifferBlock,
 	}

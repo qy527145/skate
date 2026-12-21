@@ -51,6 +51,11 @@ interface SettingsForm {
   subscriptionUserAgent: string;
   subscriptionRefreshMinutes: string;
   kernel: string;
+  captureEnabled: boolean;
+  capturePort: string;
+  captureReentryPort: string;
+  captureProcesses: string;
+  captureDomains: string;
 }
 
 function formFromSettings(all: Record<string, string>): SettingsForm {
@@ -69,6 +74,11 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
     subscriptionUserAgent: all.subscriptionUserAgent || "clash.meta",
     subscriptionRefreshMinutes: all.subscriptionRefreshMinutes || "0",
     kernel: all.kernel === "sing-box" ? "sing-box" : "mihomo",
+    captureEnabled: all.captureEnabled === "1",
+    capturePort: all.capturePort || "8080",
+    captureReentryPort: all.captureReentryPort || "18081",
+    captureProcesses: all.captureProcesses || "",
+    captureDomains: all.captureDomains || "",
   };
 }
 
@@ -136,6 +146,17 @@ export function Settings() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Keep the runtime status fresh while the page is open so capture port
+  // availability (mitmproxy started/stopped) is reflected live.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      RuntimeService.status()
+        .then((st) => setStatus(st))
+        .catch(() => {});
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Stream recent kernel/app logs while the page is open.
   useEffect(() => {
@@ -297,6 +318,36 @@ export function Settings() {
     );
   };
 
+  const saveCapture = async () => {
+    const port = Number(form.capturePort);
+    const reentry = Number(form.captureReentryPort);
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+      setError(t("抓包监听端口需为 1–65535 的整数。"));
+      return;
+    }
+    if (!Number.isInteger(reentry) || reentry <= 0 || reentry > 65535) {
+      setError(t("回程代理端口需为 1–65535 的整数。"));
+      return;
+    }
+    if (port === reentry) {
+      setError(t("抓包监听端口与回程代理端口不能相同。"));
+      return;
+    }
+    const running = !!status?.running;
+    await persist(
+      "capture",
+      {
+        captureEnabled: form.captureEnabled ? "1" : "0",
+        capturePort: String(port),
+        captureReentryPort: String(reentry),
+        captureProcesses: form.captureProcesses.trim(),
+        captureDomains: form.captureDomains.trim(),
+      },
+      true,
+      running ? t("抓包设置已保存并生效") : t("抓包设置已保存，代理启动后生效"),
+    );
+  };
+
   const saveSubscription = async () => {
     const minutes = Number(form.subscriptionRefreshMinutes);
     if (!Number.isInteger(minutes) || minutes < 0) {
@@ -417,6 +468,7 @@ export function Settings() {
 
   const cardIcon = (name: IconName) => <Icon name={name} className="size-4" />;
   const listenHost = form.allowLan ? status?.lanIp || "0.0.0.0" : "127.0.0.1";
+  const captureCommand = `mitmproxy --listen-port ${form.capturePort || "8080"} --mode upstream:http://127.0.0.1:${form.captureReentryPort || "18081"}`;
 
   return (
     <div className="mx-auto w-full max-w-4xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
@@ -431,6 +483,7 @@ export function Settings() {
           [
             ["settings-general", t("基础")],
             ["settings-dns", t("DNS")],
+            ["settings-capture", t("抓包")],
             ["settings-sub", t("订阅")],
             ["settings-data", t("数据")],
             ["settings-logs", t("内核日志")],
@@ -700,6 +753,127 @@ export function Settings() {
                 </Field>
               </div>
             )}
+          </Card>
+
+          <Card
+            id="settings-capture"
+            icon={cardIcon("search")}
+            title={t("抓包（mitmproxy）")}
+            subtitle={t("在 TUN 模式下把命中范围的 TCP 流量交给本机 mitmproxy 解密，再经回程端口回到 skate 按策略路由。")}
+            actions={
+              <button type="button" disabled={busy === "capture"} onClick={() => void saveCapture()} className={primaryBtnCls}>
+                {busy === "capture" ? <Spinner className="border-white/40 border-t-white" /> : <Icon name="check" className="size-3.5" />}
+                {busy === "capture" ? t("保存中…") : t("保存抓包设置")}
+              </button>
+            }
+          >
+            <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel-2/30">
+              <ToggleRow
+                icon="search"
+                title={t("启用抓包")}
+                description={t("开启 TUN 模式时生效；关闭时不会改动内核配置。")}
+              >
+                <Toggle
+                  checked={form.captureEnabled}
+                  onChange={() => setForm((f) => ({ ...f, captureEnabled: !f.captureEnabled }))}
+                  label={t("启用抓包")}
+                />
+              </ToggleRow>
+            </div>
+            {form.captureEnabled && !form.tunMode && (
+              <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-warn/8 px-2.5 py-2 text-[12px] text-warn">
+                <Icon name="alert" className="size-3.5 shrink-0" />
+                {t("抓包依赖 TUN 模式，请同时在「基础」中开启 TUN 模式，否则抓包规则不会生效。")}
+              </p>
+            )}
+            {form.captureEnabled && status?.running && !status?.tun && (
+              <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-warn/8 px-2.5 py-2 text-[12px] text-warn">
+                <Icon name="alert" className="size-3.5 shrink-0" />
+                {t("代理正在运行但未开启 TUN 模式，抓包规则暂未生效。")}
+              </p>
+            )}
+            {form.captureEnabled && status?.running && status?.tun && status?.capture && (
+              <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-ok/8 px-2.5 py-2 text-[12px] text-ok">
+                <Icon name="check" className="size-3.5 shrink-0" />
+                {t("抓包已生效：捕获流量发往 127.0.0.1:{port}，mitmproxy 上游指向 127.0.0.1:{reentry}。", {
+                  port: form.capturePort || "8080",
+                  reentry: form.captureReentryPort || "18081",
+                })}
+              </p>
+            )}
+            {form.captureEnabled && status?.running && status?.tun && !status?.capture && (
+              <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-warn/8 px-2.5 py-2 text-[12px] text-warn">
+                <Icon name="alert" className="size-3.5 shrink-0" />
+                {t("抓包端口 127.0.0.1:{port} 未启动（mitmproxy 未监听），已回落到默认路由。", {
+                  port: form.capturePort || "8080",
+                })}
+              </p>
+            )}
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <Field
+                label={t("mitmproxy 监听端口")}
+                hint={t("内核通过 HTTP 代理把捕获流量发到 127.0.0.1 的该端口，mitmproxy 需监听此端口。")}
+              >
+                <PortInput
+                  value={form.capturePort}
+                  onChange={(value) => setForm((f) => ({ ...f, capturePort: value }))}
+                  ariaLabel={t("mitmproxy 监听端口")}
+                  placeholder="8080"
+                  prefix="127.0.0.1:"
+                />
+              </Field>
+              <Field
+                label={t("回程代理端口")}
+                hint={t("mitmproxy 的上游代理指向本机该端口；回程流量按当前策略路由，不会再次被抓包。")}
+              >
+                <PortInput
+                  value={form.captureReentryPort}
+                  onChange={(value) => setForm((f) => ({ ...f, captureReentryPort: value }))}
+                  ariaLabel={t("回程代理端口")}
+                  placeholder="18081"
+                  prefix="127.0.0.1:"
+                />
+              </Field>
+            </div>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <Field
+                label={t("抓包进程名（每行一个，可选）")}
+                hint={t("例如 WeChat.exe（Windows）或 WeChat（macOS）；留空且域名也为空时捕获 TUN 下全部 TCP。域名与进程满足任一即抓包。")}
+              >
+                <textarea
+                  value={form.captureProcesses}
+                  onChange={(e) => setForm((f) => ({ ...f, captureProcesses: e.target.value }))}
+                  rows={3}
+                  placeholder={"WeChat.exe\nchrome.exe"}
+                  className={cn(inputCls, "resize-y font-mono text-[12px]")}
+                />
+              </Field>
+              <Field
+                label={t("抓包域名后缀（每行一个，可选）")}
+                hint={t("例如 example.com 会匹配 example.com 及其子域；前缀点会被忽略。")}
+              >
+                <textarea
+                  value={form.captureDomains}
+                  onChange={(e) => setForm((f) => ({ ...f, captureDomains: e.target.value }))}
+                  rows={3}
+                  placeholder={"example.com\napi.example.com"}
+                  className={cn(inputCls, "resize-y font-mono text-[12px]")}
+                />
+              </Field>
+            </div>
+            <div className="mt-4 rounded-xl border border-line bg-bg/60 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-medium text-muted">{t("启动 mitmproxy（上游指向回程端口）")}</span>
+                <CopyButton text={captureCommand} label={t("复制命令")} />
+              </div>
+              <code className="mt-1.5 block break-all font-mono text-[12px] text-fg">{captureCommand}</code>
+            </div>
+            <ul className="mt-3 space-y-1 text-[11px] leading-relaxed text-faint">
+              <li>{t("• 解密 HTTPS 需要把 mitmproxy 的 CA 证书安装为系统受信任根证书（Windows 需管理员权限）。")}</li>
+              <li>{t("• 使用了证书固定（pinning）的应用会因证书校验失败而无法访问；可缩小抓包范围。")}</li>
+              <li>{t("• 抓包开启时会拒绝 TUN 内的 UDP 443（QUIC），让应用回落到 TCP。")}</li>
+              <li>{t("• mitmproxy 解包后的请求会以 mitmproxy 进程身份进入回程端口，按进程分流的规则不会保留原应用进程名。")}</li>
+            </ul>
           </Card>
 
           <Card

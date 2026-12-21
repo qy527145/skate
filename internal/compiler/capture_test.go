@@ -1,0 +1,306 @@
+package compiler
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	mihomoconfig "github.com/metacubex/mihomo/config"
+
+	"skate/internal/strategy"
+)
+
+func TestCompileCaptureMihomo(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinGlobalID)
+	opts := baseOpts()
+	opts.TUN = true
+	opts.Capture = &CaptureConfig{
+		Port:        18080,
+		ReentryPort: 18081,
+		Processes:   []string{"WeChat.exe", "WeChat.exe"},
+		Domains:     []string{".Example.COM", "api.test"},
+	}
+	res, err := CompileStrategy(st, testNodes(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Capture {
+		t.Fatalf("result Capture = false")
+	}
+	if _, err := mihomoconfig.Parse(res.Config); err != nil {
+		t.Fatalf("mihomo rejected capture config: %v\n%s", err, res.Config)
+	}
+	pc := parseYAML(t, res.Config)
+
+	var outbound map[string]any
+	for _, p := range pc.Proxies {
+		if p["name"] == CaptureOutboundName {
+			outbound = p
+		}
+	}
+	if outbound == nil || outbound["type"] != "http" || outbound["server"] != "127.0.0.1" || outbound["port"] != 18080 {
+		t.Fatalf("capture outbound = %#v", outbound)
+	}
+
+	var reentry map[string]any
+	for _, l := range pc.Listeners {
+		if l["name"] == CaptureInboundName {
+			reentry = l
+		}
+	}
+	if reentry == nil || reentry["type"] != "mixed" || reentry["listen"] != "127.0.0.1" || reentry["port"] != 18081 {
+		t.Fatalf("capture reentry listener = %#v", reentry)
+	}
+
+	joined := strings.Join(pc.Rules, "\n")
+	for _, want := range []string{
+		"IN-TYPE,TUN",
+		"PROCESS-NAME,WeChat.exe",
+		"DOMAIN-SUFFIX,example.com",
+		"DOMAIN-SUFFIX,api.test",
+		CaptureOutboundName,
+		"NETWORK,UDP",
+		"DST-PORT,443",
+		"REJECT",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("rules missing %q:\n%s", want, joined)
+		}
+	}
+	// Capture and QUIC-reject rules come before user rules; the default
+	// MATCH line remains last.
+	if !strings.HasPrefix(pc.Rules[0], "AND,") || !strings.Contains(pc.Rules[len(pc.Rules)-2], "NETWORK,UDP") {
+		t.Fatalf("rule ordering = %#v", pc.Rules)
+	}
+	if !strings.HasPrefix(pc.Rules[len(pc.Rules)-1], "MATCH,") {
+		t.Fatalf("last rule = %q", pc.Rules[len(pc.Rules)-1])
+	}
+}
+
+func TestCompileCaptureMihomoAllTCP(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinGlobalID)
+	opts := baseOpts()
+	opts.TUN = true
+	opts.Capture = &CaptureConfig{Port: 8080, ReentryPort: 18081}
+	res, err := CompileStrategy(st, testNodes(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc := parseYAML(t, res.Config)
+	want := "AND,((IN-TYPE,TUN),(NETWORK,TCP))," + CaptureOutboundName
+	if len(pc.Rules) == 0 || pc.Rules[0] != want {
+		t.Fatalf("first rule = %q, want %q", pc.Rules[0], want)
+	}
+}
+
+func TestCompileCaptureSingBox(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
+	opts := singBoxOpts(t)
+	opts.TUN = true
+	opts.Capture = &CaptureConfig{
+		Port:        18080,
+		ReentryPort: 18081,
+		Processes:   []string{"WeChat.exe"},
+		Domains:     []string{".Example.COM"},
+	}
+	res, err := CompileStrategy(st, testNodes(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Capture {
+		t.Fatalf("result Capture = false")
+	}
+	root := parseSingBoxJSON(t, res.Config)
+
+	var outbound map[string]any
+	for _, raw := range root["outbounds"].([]any) {
+		ob := raw.(map[string]any)
+		if ob["tag"] == CaptureOutboundName {
+			outbound = ob
+		}
+	}
+	if outbound == nil || outbound["type"] != "http" || outbound["server"] != "127.0.0.1" || outbound["server_port"] != float64(18080) {
+		t.Fatalf("capture outbound = %#v", outbound)
+	}
+
+	var reentry map[string]any
+	for _, raw := range root["inbounds"].([]any) {
+		in := raw.(map[string]any)
+		if in["tag"] == CaptureInboundName {
+			reentry = in
+		}
+	}
+	if reentry == nil || reentry["type"] != "mixed" || reentry["listen"] != "127.0.0.1" || reentry["listen_port"] != float64(18081) {
+		t.Fatalf("capture reentry inbound = %#v", reentry)
+	}
+
+	route := root["route"].(map[string]any)
+	if route["find_process"] != true {
+		t.Fatalf("find_process not enabled for process capture: %#v", route)
+	}
+	rules := route["rules"].([]any)
+	var processRule, domainRule, quicRule map[string]any
+	for _, raw := range rules {
+		r := raw.(map[string]any)
+		if r["outbound"] == CaptureOutboundName {
+			if _, ok := r["process_name"]; ok {
+				processRule = r
+			}
+			if _, ok := r["domain_suffix"]; ok {
+				domainRule = r
+			}
+		}
+		if r["action"] == "reject" && r["network"] != nil {
+			quicRule = r
+		}
+	}
+	if processRule == nil || domainRule == nil {
+		t.Fatalf("missing capture rules: %#v", rules)
+	}
+	for _, r := range []map[string]any{processRule, domainRule} {
+		if in, _ := r["inbound"].([]any); len(in) != 1 || in[0] != "tun-in" {
+			t.Fatalf("capture rule inbound = %#v", r)
+		}
+		if netw, _ := r["network"].([]any); len(netw) != 1 || netw[0] != "tcp" {
+			t.Fatalf("capture rule network = %#v", r)
+		}
+	}
+	if dom, _ := domainRule["domain_suffix"].([]any); len(dom) != 1 || dom[0] != "example.com" {
+		t.Fatalf("capture domain_suffix = %#v", dom)
+	}
+	if quicRule == nil || quicRule["action"] != "reject" {
+		t.Fatalf("missing QUIC reject rule: %#v", rules)
+	}
+	// Probe routing stays first; capture rules precede the first user rule.
+	captureBeforeUser := false
+	for i, raw := range rules {
+		r := raw.(map[string]any)
+		if r["outbound"] == CaptureOutboundName {
+			captureBeforeUser = i < 4
+			break
+		}
+	}
+	if !captureBeforeUser {
+		t.Fatalf("capture rules not placed before user rules: %#v", rules)
+	}
+}
+
+func TestCompileCaptureFallbackKeepsReentryListener(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinGlobalID)
+
+	opts := baseOpts()
+	opts.TUN = true
+	opts.Capture = &CaptureConfig{Port: 18080, ReentryPort: 18081, Fallback: true}
+	res, err := CompileStrategy(st, testNodes(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Capture {
+		t.Fatalf("fallback result Capture = true")
+	}
+	pc := parseYAML(t, res.Config)
+	foundReentry := false
+	for _, l := range pc.Listeners {
+		if l["name"] == CaptureInboundName && l["port"] == 18081 {
+			foundReentry = true
+		}
+	}
+	if !foundReentry {
+		t.Fatalf("fallback missing reentry listener: %#v", pc.Listeners)
+	}
+	for _, p := range pc.Proxies {
+		if p["name"] == CaptureOutboundName {
+			t.Fatalf("fallback must not include capture outbound: %#v", p)
+		}
+	}
+	if strings.Contains(strings.Join(pc.Rules, "\n"), CaptureOutboundName) {
+		t.Fatalf("fallback must not include capture rules: %#v", pc.Rules)
+	}
+
+	sbOpts := singBoxOpts(t)
+	sbOpts.TUN = true
+	sbOpts.Capture = &CaptureConfig{Port: 18080, ReentryPort: 18081, Fallback: true}
+	sbRes, err := CompileStrategy(st, testNodes(), sbOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sbRes.Capture {
+		t.Fatalf("fallback sing-box Capture = true")
+	}
+	root := parseSingBoxJSON(t, sbRes.Config)
+	foundInbound := false
+	for _, raw := range root["inbounds"].([]any) {
+		in := raw.(map[string]any)
+		if in["tag"] == CaptureInboundName && in["listen_port"] == float64(18081) {
+			foundInbound = true
+		}
+	}
+	if !foundInbound {
+		t.Fatalf("fallback sing-box missing reentry inbound: %#v", root["inbounds"])
+	}
+	if strings.Contains(string(sbRes.Config), CaptureOutboundName) {
+		t.Fatalf("fallback sing-box must not reference capture outbound:\n%s", sbRes.Config)
+	}
+}
+
+func TestCompileCaptureValidation(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
+	cases := []struct {
+		name string
+		opts func() Options
+		want string
+	}{
+		{"requires TUN", func() Options {
+			o := baseOpts()
+			o.Capture = &CaptureConfig{Port: 8080, ReentryPort: 18081}
+			return o
+		}, "TUN"},
+		{"bad port", func() Options {
+			o := baseOpts()
+			o.TUN = true
+			o.Capture = &CaptureConfig{Port: 0, ReentryPort: 18081}
+			return o
+		}, "监听端口"},
+		{"port collides with mixed", func() Options {
+			o := baseOpts()
+			o.TUN = true
+			o.Capture = &CaptureConfig{Port: o.MixedPort, ReentryPort: 18081}
+			return o
+		}, "不能与代理端口相同"},
+		{"reentry collides with capture", func() Options {
+			o := baseOpts()
+			o.TUN = true
+			o.Capture = &CaptureConfig{Port: 18080, ReentryPort: 18080}
+			return o
+		}, "不能与其它端口相同"},
+	}
+	for _, tc := range cases {
+		_, err := CompileStrategy(st, testNodes(), tc.opts())
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: err = %v, want contains %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestNormalizeCaptureScope(t *testing.T) {
+	c, err := normalizeCapture(Options{
+		TUN:       true,
+		MixedPort: 7890,
+		ProbePort: 7891,
+		Capture: &CaptureConfig{
+			Port:        8080,
+			ReentryPort: 18081,
+			Processes:   []string{" WeChat.exe ", "wechat.exe", "", "bad,name"},
+			Domains:     []string{".Example.com", "example.com", " bad domain ", "a.test"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(c.Processes, []string{"WeChat.exe"}) {
+		t.Fatalf("processes = %#v", c.Processes)
+	}
+	if !reflect.DeepEqual(c.Domains, []string{"example.com", "a.test"}) {
+		t.Fatalf("domains = %#v", c.Domains)
+	}
+}

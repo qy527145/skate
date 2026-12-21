@@ -646,6 +646,51 @@ const EN: Record<string, string> = {
   "点击节点即可切换": "Click a node to switch",
   "点击列表中的节点即可设为默认": "Click a node in the list to set it as default",
   "局域网可见：其他设备可通过 {host}:{port} 使用代理。": "LAN visible: other devices can use the proxy at {host}:{port}.",
+
+  // Capture (mitmproxy)
+  "抓包": "Capture",
+  "抓包（mitmproxy）": "Capture (mitmproxy)",
+  "在 TUN 模式下把命中范围的 TCP 流量交给本机 mitmproxy 解密，再经回程端口回到 skate 按策略路由。":
+    "Under TUN mode, matched TCP traffic is handed to a local mitmproxy for decryption and returns through the reentry port to be routed by skate's strategy.",
+  "保存抓包设置": "Save capture settings",
+  "启用抓包": "Enable capture",
+  "开启 TUN 模式时生效；关闭时不会改动内核配置。":
+    "Takes effect when TUN mode is on; nothing changes in the core config while disabled.",
+  "抓包依赖 TUN 模式，请同时在「基础」中开启 TUN 模式，否则抓包规则不会生效。":
+    "Capture requires TUN mode. Enable TUN mode under General as well, or the capture rules will not apply.",
+  "mitmproxy 监听端口": "mitmproxy listen port",
+  "内核通过 HTTP 代理把捕获流量发到 127.0.0.1 的该端口，mitmproxy 需监听此端口。":
+    "The core sends captured traffic via an HTTP proxy to this 127.0.0.1 port; mitmproxy must listen here.",
+  "回程代理端口": "Reentry proxy port",
+  "mitmproxy 的上游代理指向本机该端口；回程流量按当前策略路由，不会再次被抓包。":
+    "Point mitmproxy's upstream proxy at this local port; reentry traffic follows the current strategy and is never captured again.",
+  "抓包进程名（每行一个，可选）": "Capture process names (one per line, optional)",
+  "例如 WeChat.exe（Windows）或 WeChat（macOS）；留空且域名也为空时捕获 TUN 下全部 TCP。域名与进程满足任一即抓包。":
+    "For example WeChat.exe (Windows) or WeChat (macOS). Leave both processes and domains empty to capture all TUN TCP traffic. Matching either a process or a domain captures the flow.",
+  "抓包域名后缀（每行一个，可选）": "Capture domain suffixes (one per line, optional)",
+  "例如 example.com 会匹配 example.com 及其子域；前缀点会被忽略。":
+    "For example example.com matches example.com and its subdomains; a leading dot is ignored.",
+  "启动 mitmproxy（上游指向回程端口）": "Start mitmproxy (upstream points at the reentry port)",
+  "复制命令": "Copy command",
+  "• 解密 HTTPS 需要把 mitmproxy 的 CA 证书安装为系统受信任根证书（Windows 需管理员权限）。":
+    "• Decrypting HTTPS requires installing mitmproxy's CA as a trusted root certificate (administrator rights on Windows).",
+  "• 使用了证书固定（pinning）的应用会因证书校验失败而无法访问；可缩小抓包范围。":
+    "• Apps using certificate pinning will fail certificate validation; narrow the capture scope.",
+  "• 抓包开启时会拒绝 TUN 内的 UDP 443（QUIC），让应用回落到 TCP。":
+    "• While capture is enabled, UDP 443 (QUIC) inside TUN is rejected so apps fall back to TCP.",
+  "• mitmproxy 解包后的请求会以 mitmproxy 进程身份进入回程端口，按进程分流的规则不会保留原应用进程名。":
+    "• Decrypted requests enter the reentry port as the mitmproxy process, so process-based routing rules do not see the original app.",
+  "抓包监听端口需为 1–65535 的整数。": "The capture listen port must be an integer from 1 to 65535.",
+  "回程代理端口需为 1–65535 的整数。": "The reentry proxy port must be an integer from 1 to 65535.",
+  "抓包监听端口与回程代理端口不能相同。": "The capture listen port and reentry port must differ.",
+  "抓包设置已保存并生效": "Capture settings saved and applied",
+  "抓包设置已保存，代理启动后生效": "Capture settings saved; they take effect when the proxy starts",
+  "代理正在运行但未开启 TUN 模式，抓包规则暂未生效。":
+    "The proxy is running without TUN mode; capture rules are not active yet.",
+  "抓包已生效：捕获流量发往 127.0.0.1:{port}，mitmproxy 上游指向 127.0.0.1:{reentry}。":
+    "Capture is active: captured traffic goes to 127.0.0.1:{port}; point mitmproxy's upstream at 127.0.0.1:{reentry}.",
+  "抓包端口 127.0.0.1:{port} 未启动（mitmproxy 未监听），已回落到默认路由。":
+    "Capture port 127.0.0.1:{port} is not listening (mitmproxy not started); traffic falls back to normal routing.",
 };
 
 export function translate(lang: Lang, zh: string, params?: Record<string, string | number>): string {

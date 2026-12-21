@@ -41,6 +41,14 @@ const (
 	settingTunMode        = "tunMode"
 	settingAllowLan       = "allowLan"
 	settingAutoStart      = "autoStartProxy"
+	settingCaptureEnabled = "captureEnabled"
+	settingCapturePort    = "capturePort"
+	settingCaptureReentry = "captureReentryPort"
+	settingCaptureProcs   = "captureProcesses"
+	settingCaptureDomains = "captureDomains"
+
+	defaultCapturePort        = 8080
+	defaultCaptureReentryPort = 18081
 
 	backendEmbedded = "embedded"
 	backendHelper   = "helper"
@@ -82,6 +90,8 @@ type RuntimeStatus struct {
 	Kernel               string      `json:"kernel,omitempty"`
 	KernelVersion        string      `json:"kernelVersion,omitempty"`
 	TUN                  bool        `json:"tun"`
+	Capture              bool        `json:"capture"`
+	CaptureWarning       string      `json:"captureWarning,omitempty"`
 	AllowLan             bool        `json:"allowLan"`
 	LanIP                string      `json:"lanIp,omitempty"`
 	StartedAt            int64       `json:"startedAt,omitempty"`
@@ -144,6 +154,10 @@ type runtimeManager struct {
 
 	sysBackup  *sysproxy.Backup
 	sysEnabled bool
+
+	captureActive bool
+	captureWarn   string
+	captureCancel context.CancelFunc
 }
 
 func newRuntimeManager(core *Core) *runtimeManager {
@@ -222,6 +236,25 @@ func (c *Core) tunSetting() bool {
 
 func (c *Core) allowLanSetting() bool {
 	return c.getSetting(settingAllowLan, "0") == "1"
+}
+
+func (c *Core) captureEnabledSetting() bool {
+	return c.getSetting(settingCaptureEnabled, "0") == "1"
+}
+
+// captureConfig builds the compiler capture options from settings. It
+// returns nil when capture is disabled; capture itself only takes effect
+// when TUN is also enabled.
+func (c *Core) captureConfig() *compiler.CaptureConfig {
+	if !c.captureEnabledSetting() {
+		return nil
+	}
+	return &compiler.CaptureConfig{
+		Port:        parsePortSetting(c, settingCapturePort, defaultCapturePort),
+		ReentryPort: parsePortSetting(c, settingCaptureReentry, defaultCaptureReentryPort),
+		Processes:   compiler.SplitList(c.getSetting(settingCaptureProcs, "")),
+		Domains:     compiler.SplitList(c.getSetting(settingCaptureDomains, "")),
+	}
 }
 
 // lanCandidate is one IPv4 address together with the interface it belongs to.
@@ -498,6 +531,8 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 		return nil, model.Strategy{}, err
 	}
 	base := r.core.dataDir
+	tun := r.core.tunSetting()
+	capture, captureWarning := r.resolveCapture(tun)
 	res, err := compiler.CompileStrategy(row.Data, nodes, compiler.Options{
 		MixedPort:  mixedPort,
 		ProbePort:  probePort,
@@ -509,7 +544,8 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 		SystemDNS:  r.systemDNSUpstreams(),
 		Selections: sel,
 		Kernel:     kernel,
-		TUN:        r.core.tunSetting(),
+		TUN:        tun,
+		Capture:    capture,
 		AllowLan:   r.core.allowLanSetting(),
 		GeoDir:     filepath.Join(base, "singbox", "geo"),
 		RuleSetDir: filepath.Join(base, "singbox", "rulesets"),
@@ -517,7 +553,58 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 	if err != nil {
 		return nil, model.Strategy{}, err
 	}
+	res.CaptureWarning = captureWarning
 	return res, row.Data, nil
+}
+
+// resolveCapture decides whether capture rules should be compiled. When
+// mitmproxy is not listening on the capture port, capture is skipped so
+// matched traffic simply follows the normal strategy (default routing).
+func (r *runtimeManager) resolveCapture(tun bool) (*compiler.CaptureConfig, string) {
+	if !tun {
+		if r.core.captureEnabledSetting() {
+			return nil, "抓包已启用但未开启 TUN 模式，抓包规则未生效"
+		}
+		return nil, ""
+	}
+	cfg := r.core.captureConfig()
+	if cfg == nil {
+		return nil, ""
+	}
+	if !capturePortListening(cfg.Port) {
+		cfg.Fallback = true
+		return cfg, fmt.Sprintf("抓包端口 127.0.0.1:%d 未启动（mitmproxy 未监听），已回落到默认路由", cfg.Port)
+	}
+	return cfg, ""
+}
+
+func capturePortListening(port int) bool {
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 300*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+func (r *runtimeManager) setCaptureState(active bool, warning string) {
+	r.mu.Lock()
+	prevActive := r.captureActive
+	prevWarn := r.captureWarn
+	r.captureActive = active
+	r.captureWarn = warning
+	r.mu.Unlock()
+	if r.core.logs == nil {
+		return
+	}
+	if warning != "" && warning != prevWarn {
+		r.core.logs.app("warn", "%s", warning)
+	}
+	if active && !prevActive {
+		if cfg := r.core.captureConfig(); cfg != nil {
+			r.core.logs.app("info", "抓包已生效：捕获流量发往 127.0.0.1:%d，回程入站 127.0.0.1:%d", cfg.Port, cfg.ReentryPort)
+		}
+	}
 }
 
 // startKernelLocked applies plan and waits for the controller to answer.
@@ -531,6 +618,7 @@ func (r *runtimeManager) startKernelLocked(plan *compiler.Result) error {
 }
 
 func (r *runtimeManager) stopKernelLocked() {
+	r.stopCaptureWatcher()
 	if r.core.logs != nil {
 		r.core.logs.detach()
 	}
@@ -548,6 +636,8 @@ func (r *runtimeManager) stopKernelLocked() {
 	r.plan = nil
 	r.probePlan = nil
 	r.startedAt = 0
+	r.captureActive = false
+	r.captureWarn = ""
 	r.mu.Unlock()
 }
 
@@ -731,6 +821,7 @@ func (r *runtimeManager) startLocked(strategyID string, systemProxy bool, prefer
 	r.startedAt = time.Now().Unix()
 	r.lastError = ""
 	r.mu.Unlock()
+	r.startCaptureWatcher()
 	_ = r.core.setSetting(settingActiveStrategy, strategyID)
 	_ = r.core.setSetting(settingSystemProxy, boolString(systemProxy))
 	if r.core.logs != nil {
@@ -878,6 +969,7 @@ func (r *runtimeManager) reloadRunningLocked() error {
 	r.plan = newPlan
 	r.lastError = ""
 	r.mu.Unlock()
+	r.setCaptureState(newPlan.Capture, newPlan.CaptureWarning)
 	return nil
 }
 
@@ -1066,6 +1158,7 @@ func (r *runtimeManager) startPreparedLocked(rt kernelRuntime, plan *compiler.Re
 		}
 		r.core.logs.attach(rt, r.logLevel())
 	}
+	r.setCaptureState(plan.Capture, plan.CaptureWarning)
 	return nil
 }
 
@@ -1304,6 +1397,79 @@ func (r *runtimeManager) setMixedPort(port int) (RuntimeStatus, error) {
 	return r.status(), fmt.Errorf("修改端口失败：%w", err)
 }
 
+// startCaptureWatcher launches a loop that watches the mitmproxy capture
+// port while the proxy is running. When mitmproxy starts or stops (or the
+// port becomes unreachable), the kernel is reloaded so capture rules are
+// enabled or skipped, falling back to normal strategy routing.
+func (r *runtimeManager) startCaptureWatcher() {
+	r.stopCaptureWatcher()
+	ctx, cancel := context.WithCancel(context.Background())
+	r.mu.Lock()
+	r.captureCancel = cancel
+	r.mu.Unlock()
+	go r.watchCapture(ctx)
+}
+
+func (r *runtimeManager) stopCaptureWatcher() {
+	r.mu.Lock()
+	cancel := r.captureCancel
+	r.captureCancel = nil
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (r *runtimeManager) watchCapture(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	lastErr := ""
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			r.mu.Lock()
+			running := r.running && !r.probeOnly
+			active := r.captureActive
+			r.mu.Unlock()
+			if !running {
+				return
+			}
+			if !r.core.captureEnabledSetting() || !r.core.tunSetting() {
+				continue
+			}
+			cfg := r.core.captureConfig()
+			if cfg == nil {
+				continue
+			}
+			up := capturePortListening(cfg.Port)
+			if up == active {
+				continue
+			}
+			r.opMu.Lock()
+			r.mu.Lock()
+			stillRunning := r.running && !r.probeOnly
+			r.mu.Unlock()
+			var err error
+			if stillRunning {
+				err = r.reloadRunningLocked()
+			}
+			r.opMu.Unlock()
+			if err != nil {
+				msg := err.Error()
+				if msg != lastErr && r.core.logs != nil {
+					r.core.logs.app("warn", "重新加载抓包配置失败：%v", err)
+				}
+				lastErr = msg
+			} else {
+				lastErr = ""
+				r.core.notifyState()
+			}
+		}
+	}
+}
+
 // shutdown stops everything on application exit.
 func (r *runtimeManager) shutdown() {
 	r.opMu.Lock()
@@ -1332,6 +1498,8 @@ func (r *runtimeManager) status() RuntimeStatus {
 	sysEnabled := r.sysEnabled
 	rt := r.rt
 	rtKernel := r.rtKernel
+	captureActive := r.captureActive
+	captureWarn := r.captureWarn
 	r.mu.Unlock()
 
 	if strategyID == "" {
@@ -1368,6 +1536,8 @@ func (r *runtimeManager) status() RuntimeStatus {
 		Kernel:               kernelName,
 		KernelVersion:        kernelVersion,
 		TUN:                  tunActive,
+		Capture:              captureActive && running,
+		CaptureWarning:       captureWarn,
 		AllowLan:             allowLan,
 		LanIP:                lanIP,
 		StartedAt:            startedAt,

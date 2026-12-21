@@ -365,6 +365,8 @@ export interface RuntimeStatus {
   kernel?: string;
   kernelVersion?: string;
   tun: boolean;
+  capture: boolean;
+  captureWarning?: string;
   allowLan: boolean;
   lanIp?: string;
   startedAt?: number;
