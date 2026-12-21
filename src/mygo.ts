@@ -253,6 +253,18 @@ export interface Node {
   renamed?: boolean;
 }
 
+/**
+ * NodePatch is a partial update to a node's connection parameters. Nil
+ * fields keep their current value.
+ */
+export interface NodePatch {
+  name?: string;
+  server?: string;
+  port?: number;
+  transport?: TransportPatch;
+  tls?: TLSPatch;
+}
+
 /** NodeTest is a stored test outcome for a node. */
 export interface NodeTest {
   nodeId: string;
@@ -458,6 +470,18 @@ export interface TLS {
   spiderX?: string;
 }
 
+/** TLSPatch is a partial update to a node's TLS settings. */
+export interface TLSPatch {
+  enabled?: boolean;
+  sni?: string;
+  insecure?: boolean;
+  fingerprint?: string;
+  alpn?: string;
+  publicKey?: string;
+  shortId?: string;
+  spiderX?: string;
+}
+
 /**
  * TestProgress is one event of a batch node test. The final result for a
  * node carries the stored value and error; Done/Total track the batch.
@@ -488,6 +512,16 @@ export interface TrafficSample {
 }
 
 export interface Transport {
+  type?: string;
+  host?: string;
+  path?: string;
+  serviceName?: string;
+  headerType?: string;
+  mode?: string;
+}
+
+/** TransportPatch is a partial update to a node's transport layer. */
+export interface TransportPatch {
   type?: string;
   host?: string;
   path?: string;
@@ -571,6 +605,13 @@ export const NodesService = {
    * enabled nodes when ids is empty) and stores the results.
    */
   testTCPing: bind<[string[]], Record<string, NodeTest>>("NodesService.TestTCPing", (ids: string[]) => [ids]),
+  /**
+   * UpdateNode applies editable connection parameters to a stored node. Only
+   * the fields present in patch are changed: server, port, transport and TLS
+   * settings, and the name. Credentials (UUID / password) stay untouched so a
+   * subscription refresh keeps matching the node. The node must remain valid.
+   */
+  updateNode: bind<[string, NodePatch], Node>("NodesService.UpdateNode", (id: string, patch: NodePatch) => [id, patch]),
   /** UpdateSubscription updates subscription metadata without fetching. */
   updateSubscription: bind<[string, string, string, boolean, boolean], void>("NodesService.UpdateSubscription", (id: string, name: string, userAgent: string, useProxy: boolean, enabled: boolean) => [id, name, userAgent, useProxy, enabled]),
 } as const;

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"skate/internal/compiler"
 	"skate/internal/node"
 	"skate/internal/probe"
 	"skate/internal/subscription"
@@ -707,4 +708,179 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// UpdateNode applies editable connection parameters to a stored node. Only
+// the fields present in patch are changed: server, port, transport and TLS
+// settings, and the name. Credentials (UUID / password) stay untouched so a
+// subscription refresh keeps matching the node. The node must remain valid.
+func (s *NodesService) UpdateNode(id string, patch NodePatch) (node.Node, error) {
+	st, err := s.core.db()
+	if err != nil {
+		return node.Node{}, err
+	}
+	var data string
+	if err := st.DB().QueryRow(`SELECT data FROM nodes WHERE id=?`, id).Scan(&data); err != nil {
+		return node.Node{}, fmt.Errorf("node %q not found: %w", id, err)
+	}
+	var n node.Node
+	if err := json.Unmarshal([]byte(data), &n); err != nil {
+		return node.Node{}, err
+	}
+	if patch.Name != nil {
+		name := strings.TrimSpace(*patch.Name)
+		if name == "" {
+			return n, errors.New("节点名称不能为空")
+		}
+		if name != n.Name {
+			n.Name = name
+			n.Renamed = true
+		}
+	}
+	if patch.Server != nil {
+		server := strings.TrimSpace(*patch.Server)
+		if server == "" {
+			return n, errors.New("服务器地址不能为空")
+		}
+		n.Server = server
+	}
+	if patch.Port != nil {
+		if *patch.Port <= 0 || *patch.Port > 65535 {
+			return n, errors.New("端口需在 1-65535 之间")
+		}
+		n.Port = *patch.Port
+	}
+	if patch.Transport != nil {
+		p := patch.Transport
+		if p.Type != nil {
+			t := strings.ToLower(strings.TrimSpace(*p.Type))
+			if t == "tcp" {
+				t = ""
+			}
+			switch t {
+			case "", "ws", "grpc", "http", "h2", "quic", "httpupgrade", "xhttp":
+			default:
+				return n, fmt.Errorf("不支持的传输类型 %q", *p.Type)
+			}
+			if t != n.Transport.Type {
+				// Transport-specific fields do not carry over.
+				n.Transport.Host = ""
+				n.Transport.Path = ""
+				n.Transport.ServiceName = ""
+				n.Transport.HeaderType = ""
+				n.Transport.Mode = ""
+			}
+			n.Transport.Type = t
+		}
+		if p.Host != nil {
+			n.Transport.Host = strings.TrimSpace(*p.Host)
+		}
+		if p.Path != nil {
+			n.Transport.Path = strings.TrimSpace(*p.Path)
+		}
+		if p.ServiceName != nil {
+			n.Transport.ServiceName = strings.TrimSpace(*p.ServiceName)
+		}
+		if p.HeaderType != nil {
+			n.Transport.HeaderType = strings.TrimSpace(*p.HeaderType)
+		}
+		if p.Mode != nil {
+			n.Transport.Mode = strings.TrimSpace(*p.Mode)
+		}
+	}
+	if patch.TLS != nil {
+		p := patch.TLS
+		if p.Enabled != nil {
+			n.TLS.Enabled = *p.Enabled
+		}
+		if p.SNI != nil {
+			n.TLS.SNI = strings.TrimSpace(*p.SNI)
+		}
+		if p.Insecure != nil {
+			n.TLS.Insecure = *p.Insecure
+		}
+		if p.Fingerprint != nil {
+			n.TLS.Fingerprint = strings.TrimSpace(*p.Fingerprint)
+		}
+		if p.ALPN != nil {
+			alpn := compiler.SplitList(*p.ALPN)
+			n.TLS.ALPN = alpn
+		}
+		if p.PublicKey != nil {
+			n.TLS.PublicKey = strings.TrimSpace(*p.PublicKey)
+		}
+		if p.ShortID != nil {
+			n.TLS.ShortID = strings.TrimSpace(*p.ShortID)
+		}
+		if p.SpiderX != nil {
+			n.TLS.SpiderX = strings.TrimSpace(*p.SpiderX)
+		}
+	}
+	if err := n.Validate(); err != nil {
+		return n, err
+	}
+	// Validate already covers the basics; these checks keep protocol-specific
+	// combinations usable: a transport type the protocol cannot carry, or
+	// TLS-only fields on a plain node, are rejected instead of producing a
+	// node the kernel would refuse to compile.
+	if err := validateNodeTransport(n); err != nil {
+		return n, err
+	}
+	n.Fingerprint = n.ComputeFingerprint()
+	if _, err := st.DB().Exec(`UPDATE nodes SET name=?, server=?, port=?, fingerprint=?, data=?, updated_at=? WHERE id=?`,
+		n.Name, n.Server, n.Port, n.Fingerprint, mustJSON(n), time.Now().Unix(), id); err != nil {
+		return n, err
+	}
+	s.reloadAfterNodeChange()
+	return n, nil
+}
+
+// NodePatch is a partial update to a node's connection parameters. Nil
+// fields keep their current value.
+type NodePatch struct {
+	Name      *string         `json:"name,omitempty"`
+	Server    *string         `json:"server,omitempty"`
+	Port      *int            `json:"port,omitempty"`
+	Transport *TransportPatch `json:"transport,omitempty"`
+	TLS       *TLSPatch       `json:"tls,omitempty"`
+}
+
+// TransportPatch is a partial update to a node's transport layer.
+type TransportPatch struct {
+	Type        *string `json:"type,omitempty"`
+	Host        *string `json:"host,omitempty"`
+	Path        *string `json:"path,omitempty"`
+	ServiceName *string `json:"serviceName,omitempty"`
+	HeaderType  *string `json:"headerType,omitempty"`
+	Mode        *string `json:"mode,omitempty"`
+}
+
+// TLSPatch is a partial update to a node's TLS settings.
+type TLSPatch struct {
+	Enabled     *bool   `json:"enabled,omitempty"`
+	SNI         *string `json:"sni,omitempty"`
+	Insecure    *bool   `json:"insecure,omitempty"`
+	Fingerprint *string `json:"fingerprint,omitempty"`
+	ALPN        *string `json:"alpn,omitempty"`
+	PublicKey   *string `json:"publicKey,omitempty"`
+	ShortID     *string `json:"shortId,omitempty"`
+	SpiderX     *string `json:"spiderX,omitempty"`
+}
+
+var supportedTransports = map[string]bool{
+	"": true, "ws": true, "grpc": true, "http": true, "h2": true,
+	"quic": true, "httpupgrade": true, "xhttp": true,
+}
+
+func validateNodeTransport(n node.Node) error {
+	if n.Transport.Type != "" && !supportedTransports[n.Transport.Type] {
+		return fmt.Errorf("不支持的传输类型 %q", n.Transport.Type)
+	}
+	if n.Transport.Type == "xhttp" && n.Protocol != node.ProtoVLESS && n.Protocol != node.ProtoVMess {
+		return errors.New("只有 VLESS / VMess 节点支持 xhttp 传输")
+	}
+	if n.TLS.PublicKey != "" && n.Protocol != node.ProtoVLESS {
+		return errors.New("REALITY 只适用于 VLESS 节点")
+	}
+	return nil
 }

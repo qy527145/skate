@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { NodesService, type NodeTest, type Subscription } from "../mygo";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { NodesService, type Node as NodeModel, type NodePatch, type NodeTest, type Subscription } from "../mygo";
 import { PageHeader } from "../components/Card";
 import { EmptyState } from "../components/EmptyState";
 import { ImportDialog } from "../components/ImportDialog";
+import { ContextMenu, type MenuAction } from "../components/ContextMenu";
 import { Modal } from "../components/Modal";
 import { Toggle } from "../components/Toggle";
 import { Icon, type IconName } from "../components/Icon";
@@ -11,6 +12,7 @@ import {
   Badge,
   Field,
   IconButton,
+  Segmented,
   Spinner,
   cn,
   inputCls,
@@ -20,6 +22,7 @@ import {
 import { t, useT } from "../lib/i18n";
 import { useNodes, type TestKind } from "../stores/useNodes";
 import { errorMessage, formatBytes, formatMbps, formatTime, latencyClass, speedClass } from "../lib/format";
+import { protocolLabel } from "../lib/strategy";
 
 const KIND_LABEL: Record<TestKind, string> = {
   tcping: "TCP 测活",
@@ -27,170 +30,175 @@ const KIND_LABEL: Record<TestKind, string> = {
   speed: "测速",
 };
 
-/** The single number shown on a row: latency from a real delay test, else TCP. */
-function primaryDelay(test?: Record<string, NodeTest>): { text: string; tone: string; title: string; kind: "delay" | "tcping" } | null {
+type SortKey = "default" | "delay" | "speed";
+
+/** The primary latency shown on a row: real delay test first, then TCP. */
+function primaryDelay(test?: Record<string, NodeTest>): { ms: number; value: number; error: string; kind: "delay" | "tcping" } | null {
   const d = test?.delay;
-  if (d && !d.error && d.value > 0) {
-    const ms = Math.round(d.value);
-    return {
-      text: `${ms} ms`,
-      tone: latencyClass(d.error, d.value),
-      title: `${t("延迟测试")} ${ms} ms${d.testedAt ? ` · ${formatTime(d.testedAt)}` : ""}`,
-      kind: "delay",
-    };
-  }
   const tc = test?.tcping;
-  if (tc && !tc.error && tc.value > 0) {
-    const ms = Math.round(tc.value);
-    return {
-      text: `${ms} ms`,
-      tone: latencyClass(tc.error, tc.value),
-      title: `${t("TCP 测活")} ${ms} ms${tc.testedAt ? ` · ${formatTime(tc.testedAt)}` : ""}`,
-      kind: "tcping",
-    };
+  if (d && !d.error && d.value > 0) return { ms: Math.round(d.value), value: d.value, error: "", kind: "delay" };
+  if (tc && !tc.error && tc.value > 0) return { ms: Math.round(tc.value), value: tc.value, error: "", kind: "tcping" };
+  const failed = d?.error || tc?.error;
+  if (!failed) return null;
+  return { ms: Infinity, value: Number.POSITIVE_INFINITY, error: failed, kind: d?.error ? "delay" : "tcping" };
+}
+
+/**
+ * Sort rank for a node: smaller is better.
+ * 0 = has a value, 1 = failed, 2 = never tested. Untested nodes always sort
+ * after tested ones so a fresh result list reads top-down.
+ */
+function sortRank(key: SortKey, tr?: Record<string, NodeTest>): { group: number; value: number } {
+  if (key === "speed") {
+    const s = tr?.speed;
+    if (!s) return { group: 2, value: 0 };
+    if (s.error || !(s.value > 0)) return { group: 1, value: 0 };
+    return { group: 0, value: -s.value };
   }
-  return null;
+  const p = primaryDelay(tr);
+  if (!p) return { group: 2, value: 0 };
+  if (p.ms === Infinity) return { group: 1, value: 0 };
+  return { group: 0, value: p.value };
 }
 
 function RowStatus({ test }: { test?: Record<string, NodeTest> }) {
   const primary = primaryDelay(test);
   const speed = test?.speed;
-  const failed = test?.delay?.error || test?.tcping?.error;
-  if (primary) {
-    return (
-      <span
-        className={cn(
-          "inline-flex shrink-0 items-center justify-end gap-1.5 font-mono text-[12px] font-medium tabular-nums",
-          primary.tone,
-        )}
-        title={primary.title}
-      >
-        {speed && !speed.error && speed.value > 0 && (
-          <span className={cn("text-[10px]", speedClass(speed.error, speed.value))}>↓{formatMbps(speed.value)}</span>
-        )}
-        <span>{primary.text}</span>
-      </span>
-    );
+  const hasSpeed = speed && !speed.error && speed.value > 0;
+  const speedText = hasSpeed ? `${formatMbps(speed.value)}` : "";
+  if (!primary) {
+    if (hasSpeed) {
+      return (
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums",
+            speedClass(speed.error, speed.value),
+          )}
+          title={`${t("测速")} ${speedText}`}
+        >
+          <Icon name="gauge" className="size-3" />
+          {speedText}
+        </span>
+      );
+    }
+    return <span className="shrink-0 font-mono text-[12px] text-faint">—</span>;
   }
-  if (failed) {
-    const err = test?.delay?.error || test?.tcping?.error || "";
-    const at = test?.delay?.testedAt || test?.tcping?.testedAt;
+  if (primary.ms === Infinity) {
     return (
       <span
         className="inline-flex shrink-0 items-center gap-1 rounded-md border border-danger/25 bg-danger/8 px-1.5 py-0.5 text-[11px] font-medium text-danger"
-        title={`${t("失败")}${err ? ` · ${err}` : ""}${at ? ` · ${formatTime(at)}` : ""}`}
+        title={primary.error}
       >
         <Icon name="alert" className="size-3" />
         {t("超时")}
       </span>
     );
   }
-  return <span className="shrink-0 font-mono text-[12px] text-faint">—</span>;
-}
-
-function RowMenu({
-  node,
-  onTest,
-  onToggleEnable,
-  onDelete,
-}: {
-  node: { id: string; enabled: boolean };
-  onTest: (id: string) => void;
-  onToggleEnable: () => void;
-  onDelete: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent | TouchEvent) => {
-      if (!ref.current?.contains(e.target as globalThis.Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("touchstart", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("touchstart", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  const item =
-    "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-fg transition-colors hover:bg-panel-2";
-
+  const at = (primary.kind === "delay" ? test?.delay?.testedAt : test?.tcping?.testedAt) || 0;
+  const title = `${t(primary.kind === "delay" ? "延迟测试" : "TCP 测活")} ${primary.ms} ms${at ? ` · ${formatTime(at)}` : ""}`;
   return (
-    <div ref={ref} className="relative shrink-0">
-      <button
-        type="button"
-        aria-label={t("更多操作")}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className="grid size-7 place-items-center rounded-lg text-faint transition-colors hover:bg-panel-2 hover:text-fg"
-      >
-        <Icon name="more" className="size-4" />
-      </button>
-      {open && (
-        <div
-          role="menu"
-          className="absolute right-0 z-40 mt-1 w-36 overflow-hidden rounded-xl border border-line-strong bg-panel p-1 shadow-pop"
+    <span className="inline-flex shrink-0 items-center justify-end gap-1.5">
+      {hasSpeed && (
+        <span
+          className={cn(
+            "rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums",
+            speedClass(speed.error, speed.value),
+          )}
+          title={`${t("测速")} ${speedText}`}
         >
-          <button
-            type="button"
-            role="menuitem"
-            className={item}
-            onClick={() => {
-              setOpen(false);
-              onTest(node.id);
-            }}
-          >
-            <Icon name="zap" className="size-3.5 text-accent" />
-            {t("测试此节点")}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className={item}
-            onClick={() => {
-              setOpen(false);
-              onToggleEnable();
-            }}
-          >
-            <Icon name={node.enabled ? "x" : "check"} className="size-3.5 text-muted" />
-            {node.enabled ? t("停用") : t("启用")}
-          </button>
-          <div className="my-1 h-px bg-line" />
-          <button
-            type="button"
-            role="menuitem"
-            className={cn(item, "text-danger hover:bg-danger/10")}
-            onClick={() => {
-              setOpen(false);
-              onDelete();
-            }}
-          >
-            <Icon name="trash" className="size-3.5" />
-            {t("删除")}
-          </button>
-        </div>
+          {speedText}
+        </span>
       )}
-    </div>
+      <span
+        className={cn(
+          "inline-flex h-6 min-w-[52px] items-center justify-center rounded-md border px-1.5 font-mono text-[12px] font-medium tabular-nums",
+          latencyClass(undefined, primary.value),
+        )}
+        title={title}
+      >
+        {primary.ms} ms
+      </span>
+    </span>
   );
 }
+
+/** Detail table for the node parameter modal. */
+function detailRows(n: NodeModel): { label: string; value: string; mask?: boolean }[] {
+  const rows: { label: string; value: string; mask?: boolean }[] = [
+    { label: t("地址"), value: `${n.server}:${n.port}` },
+    { label: t("协议"), value: protocolLabel(n.protocol) },
+  ];
+  if (n.uuid) rows.push({ label: "UUID", value: n.uuid, mask: true });
+  if (n.password) rows.push({ label: t("密码"), value: n.password, mask: true });
+  if (n.method) rows.push({ label: t("加密方式"), value: n.method });
+  if (n.flow) rows.push({ label: "Flow", value: n.flow });
+  if (n.security) rows.push({ label: "VMess 加密", value: n.security });
+  if (n.alterId) rows.push({ label: "AlterID", value: String(n.alterId) });
+  if (n.plugin) rows.push({ label: t("插件"), value: n.pluginOpts ? `${n.plugin} (${n.pluginOpts})` : n.plugin });
+  rows.push({ label: t("传输"), value: n.transport?.type || "tcp" });
+  if (n.transport?.host) rows.push({ label: "Host", value: n.transport.host });
+  if (n.transport?.path) rows.push({ label: "Path", value: n.transport.path });
+  if (n.transport?.serviceName) rows.push({ label: "ServiceName", value: n.transport.serviceName });
+  if (n.transport?.mode) rows.push({ label: "Mode", value: n.transport.mode });
+  if (n.transport?.headerType) rows.push({ label: "HeaderType", value: n.transport.headerType });
+  if (n.tls?.enabled) rows.push({ label: "TLS", value: "ON" });
+  if (n.tls?.sni) rows.push({ label: "SNI", value: n.tls.sni });
+  if (n.tls?.insecure) rows.push({ label: t("跳过证书验证"), value: t("开启") });
+  if (n.tls?.fingerprint) rows.push({ label: "Fingerprint", value: n.tls.fingerprint });
+  if (n.tls?.alpn?.length) rows.push({ label: "ALPN", value: n.tls.alpn.join(", ") });
+  if (n.tls?.publicKey) rows.push({ label: "PublicKey", value: n.tls.publicKey, mask: true });
+  if (n.tls?.shortId) rows.push({ label: "ShortID", value: n.tls.shortId });
+  if (n.tls?.spiderX) rows.push({ label: "SpiderX", value: n.tls.spiderX });
+  if (n.extra && Object.keys(n.extra).length > 0) {
+    for (const [k, v] of Object.entries(n.extra)) {
+      rows.push({ label: k, value: typeof v === "string" ? v : JSON.stringify(v) });
+    }
+  }
+  return rows;
+}
+
+function maskText(s: string) {
+  if (s.length <= 8) return "•".repeat(s.length);
+  return `${s.slice(0, 4)}…${s.slice(-4)}`;
+}
+
+/** Read field helper for the edit form. */
+function fieldValue(n: NodeModel) {
+  return {
+    name: n.name,
+    server: n.server,
+    port: String(n.port),
+    transportType: n.transport?.type || "tcp",
+    transportHost: n.transport?.host ?? "",
+    transportPath: n.transport?.path ?? "",
+    serviceName: n.transport?.serviceName ?? "",
+    headerType: n.transport?.headerType ?? "",
+    mode: n.transport?.mode ?? "",
+    tlsEnabled: !!n.tls?.enabled,
+    sni: n.tls?.sni ?? "",
+    insecure: !!n.tls?.insecure,
+    fingerprint: n.tls?.fingerprint ?? "",
+    alpn: (n.tls?.alpn ?? []).join(", "),
+  };
+}
+
+type EditForm = ReturnType<typeof fieldValue>;
 
 export function Nodes() {
   const { t } = useT();
   const { loading, error, nodes, subscriptions, tests, task, reload, runTest, cancelTest, clearError } = useNodes();
   const [importTab, setImportTab] = useState<"subscription" | "links" | null>(null);
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [sortKey, setSortKey] = useState<SortKey>("default");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; node: NodeModel } | null>(null);
+  const [detailNode, setDetailNode] = useState<NodeModel | null>(null);
+  const [editNode, setEditNode] = useState<NodeModel | null>(null);
+  const [editForm, setEditForm] = useState<EditForm | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [savingNode, setSavingNode] = useState(false);
+  const [reveal, setReveal] = useState<Record<string, boolean>>({});
   const [editSub, setEditSub] = useState<Subscription | null>(null);
   const [editName, setEditName] = useState("");
   const [editUA, setEditUA] = useState("");
@@ -219,29 +227,37 @@ export function Nodes() {
     );
   }, [nodes, query]);
 
+  // Group by subscription; inside each group apply the chosen sort.
   const grouped = useMemo(() => {
-    const groups = new Map<string, typeof nodes>();
+    const bySub = new Map<string, NodeModel[]>();
     for (const n of filtered) {
       const key = n.subscriptionId || "";
-      const list = groups.get(key) ?? [];
+      const list = bySub.get(key) ?? [];
       list.push(n);
-      groups.set(key, list);
+      bySub.set(key, list);
     }
-    return [...groups.entries()].sort((a, b) => subName(a[0] || undefined).localeCompare(subName(b[0] || undefined)));
-  }, [filtered, subName]);
-
-  const toggle = (id: string) => {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
+    const entries = [...bySub.entries()].map(([key, list]) => {
+      if (sortKey === "default") return [key, list] as const;
+      const sorted = [...list].sort((a, b) => {
+        const ra = sortRank(sortKey, tests[a.id]);
+        const rb = sortRank(sortKey, tests[b.id]);
+        if (ra.group !== rb.group) return ra.group - rb.group;
+        if (ra.value !== rb.value) return ra.value - rb.value;
+        return a.name.localeCompare(b.name);
+      });
+      return [key, sorted] as const;
     });
-  };
+    return entries.sort((a, b) => subName(a[0] || undefined).localeCompare(subName(b[0] || undefined)));
+  }, [filtered, sortKey, tests, subName]);
+
+  const hasSortableResults = useMemo(
+    () => nodes.some((n) => !!tests[n.id]?.delay || !!tests[n.id]?.tcping || !!tests[n.id]?.speed),
+    [nodes, tests],
+  );
 
   const startTest = (kind: TestKind) => {
     setNotice(null);
-    void runTest(kind, [...selected]);
+    void runTest(kind, []);
   };
 
   const toggleNode = async (id: string, enabled: boolean) => {
@@ -259,6 +275,53 @@ export function Nodes() {
       await reload();
     } catch (e) {
       setNotice(errorMessage(e));
+    }
+  };
+
+  const openDetail = (n: NodeModel) => {
+    setDetailNode(n);
+    setReveal({});
+  };
+
+  const openEdit = (n: NodeModel) => {
+    setEditNode(n);
+    setEditForm(fieldValue(n));
+    setEditError(null);
+  };
+
+  const saveEditNode = async () => {
+    if (!editNode || !editForm) return;
+    setSavingNode(true);
+    setEditError(null);
+    try {
+      const patch: NodePatch = {
+        name: editForm.name,
+        server: editForm.server,
+        port: Number(editForm.port),
+        transport: {
+          type: editForm.transportType,
+          host: editForm.transportHost,
+          path: editForm.transportPath,
+          serviceName: editForm.serviceName,
+          headerType: editForm.headerType,
+          mode: editForm.mode,
+        },
+        tls: {
+          enabled: editForm.tlsEnabled,
+          sni: editForm.sni,
+          insecure: editForm.insecure,
+          fingerprint: editForm.fingerprint,
+          alpn: editForm.alpn,
+        },
+      };
+      await NodesService.updateNode(editNode.id, patch);
+      await reload();
+      setEditNode(null);
+      setNotice(t("节点已更新"));
+    } catch (e) {
+      setEditError(errorMessage(e));
+    } finally {
+      setSavingNode(false);
     }
   };
 
@@ -329,9 +392,6 @@ export function Nodes() {
     }
   };
 
-  const enabledCount = useMemo(() => nodes.filter((n) => n.enabled).length, [nodes]);
-  const scopeText =
-    selected.size > 0 ? t("已选 {n} 个", { n: selected.size }) : t("全部启用（{n} 个）", { n: enabledCount });
   const pct = task && task.total > 0 ? Math.min(100, (task.done / task.total) * 100) : 0;
 
   const testActions: { kind: TestKind; label: string; icon: IconName; title: string }[] = [
@@ -339,6 +399,25 @@ export function Nodes() {
     { kind: "delay", label: "延迟测试", icon: "zap", title: t("通过内核向测试地址发起请求，测量真实代理延迟") },
     { kind: "speed", label: "测速", icon: "gauge", title: t("经探针节点下载测速文件，耗时较长，可随时取消") },
   ];
+
+  const menuActions = useCallback(
+    (n: NodeModel): MenuAction[] => [
+      { id: "detail", label: t("节点详情"), icon: <Icon name="info" className="size-3.5 text-muted" />, onSelect: () => openDetail(n) },
+      { id: "edit", label: t("编辑节点"), icon: <Icon name="edit" className="size-3.5 text-muted" />, onSelect: () => openEdit(n) },
+      { id: "test", label: t("延迟测试此节点"), icon: <Icon name="zap" className="size-3.5 text-accent" />, dividerBefore: true, onSelect: () => void runTest("delay", [n.id]) },
+      { id: "speed", label: t("测速此节点"), icon: <Icon name="gauge" className="size-3.5 text-accent" />, onSelect: () => void runTest("speed", [n.id]) },
+      {
+        id: "toggle",
+        label: n.enabled ? t("停用") : t("启用"),
+        icon: <Icon name={n.enabled ? "x" : "check"} className="size-3.5 text-muted" />,
+        dividerBefore: true,
+        onSelect: () => void toggleNode(n.id, !n.enabled),
+      },
+      { id: "delete", label: t("删除"), icon: <Icon name="trash" className="size-3.5" />, danger: true, dividerBefore: true, onSelect: () => void removeNode(n.id) },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   return (
     <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
@@ -491,25 +570,9 @@ export function Nodes() {
                 className={cn(inputCls, "h-8 py-0 pl-8 text-[12px]")}
               />
             </div>
-            <span className="text-[12px] text-muted">
-              {t("共 {n} 个节点", { n: nodes.length })}
-              {selected.size > 0 && (
-                <>
-                  {" · "}
-                  <span className="font-medium text-accent">{t("已选 {n} 个", { n: selected.size })}</span>
-                </>
-              )}
-            </span>
+            <span className="text-[12px] text-muted">{t("共 {n} 个节点", { n: nodes.length })}</span>
+            <SegmentSort value={sortKey} onChange={setSortKey} disabled={!hasSortableResults} />
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
-              {selected.size > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSelected(new Set())}
-                  className="rounded-lg px-2 py-1 text-[12px] text-muted transition-colors hover:bg-panel-2 hover:text-fg"
-                >
-                  {t("清除选择")}
-                </button>
-              )}
               {testActions.map((a) => (
                 <button
                   key={a.kind}
@@ -569,23 +632,21 @@ export function Nodes() {
                 <ul className="divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel/85 shadow-card backdrop-blur-sm">
                   {list.map((n) => {
                     const tr = tests[n.id] ?? {};
-                    const checked = selected.has(n.id);
                     return (
                       <li
                         key={n.id}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                          const x = e.clientX || rect.left + 24;
+                          const y = e.clientY || rect.top + 12;
+                          setMenu({ x, y, node: n });
+                        }}
                         className={cn(
-                          "group flex items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-panel-2/40",
+                          "group flex cursor-default items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-panel-2/40",
                           !n.enabled && "opacity-55",
-                          checked && "bg-accent/[0.04]",
                         )}
                       >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggle(n.id)}
-                          aria-label={t("选择 {name}", { name: n.name })}
-                          className="size-3.5 shrink-0 accent-[var(--color-accent)]"
-                        />
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-[13px] font-medium text-fg">{n.name}</div>
                           <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-faint">
@@ -595,12 +656,6 @@ export function Nodes() {
                           </div>
                         </div>
                         <RowStatus test={tr} />
-                        <RowMenu
-                          node={{ id: n.id, enabled: n.enabled }}
-                          onTest={(id) => void runTest("delay", [id])}
-                          onToggleEnable={() => void toggleNode(n.id, !n.enabled)}
-                          onDelete={() => void removeNode(n.id)}
-                        />
                       </li>
                     );
                   })}
@@ -609,9 +664,247 @@ export function Nodes() {
             ))}
           </div>
           <p className="mt-3 px-1 text-[11px] leading-relaxed text-faint">
-            {t("勾选要测试的节点，再选择测试方式（未勾选则测试全部启用节点）。行尾的数字为最近一次延迟测试结果，失败时显示红色提示。")}
+            {t("右键节点可查看参数、编辑、单测、启停或删除。未选中节点时测试会作用于全部启用节点。")}
           </p>
         </>
+      )}
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          actions={menuActions(menu.node)}
+          onClose={() => setMenu(null)}
+          ariaLabel={t("节点操作")}
+        />
+      )}
+
+      {detailNode && (
+        <Modal
+          title={t("节点详情")}
+          onClose={() => setDetailNode(null)}
+          footer={
+            <>
+              <button type="button" onClick={() => setDetailNode(null)} className={smallBtnCls}>
+                {t("关闭")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const n = detailNode;
+                  setDetailNode(null);
+                  openEdit(n);
+                }}
+                className={primaryBtnCls}
+              >
+                <Icon name="edit" className="size-3.5" />
+                {t("编辑节点")}
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <div>
+              <div className="text-[14px] font-semibold text-fg">{detailNode.name}</div>
+              <div className="mt-0.5 font-mono text-[11px] text-faint">{detailNode.id}</div>
+            </div>
+            <div className="overflow-hidden rounded-xl border border-line">
+              <dl className="divide-y divide-line">
+                {detailRows(detailNode).map((row) => (
+                  <div key={row.label} className="flex items-start justify-between gap-3 px-3.5 py-2 text-[12px]">
+                    <dt className="shrink-0 text-muted">{row.label}</dt>
+                    <dd className="flex min-w-0 items-center gap-1.5 text-right font-mono text-fg">
+                      {row.mask && !reveal[row.label] ? (
+                        <>
+                          <span className="truncate">{maskText(row.value)}</span>
+                          <button
+                            type="button"
+                            onClick={() => setReveal((r) => ({ ...r, [row.label]: !r[row.label] }))}
+                            className="shrink-0 text-[11px] text-accent hover:underline"
+                          >
+                            {t("显示")}
+                          </button>
+                        </>
+                      ) : (
+                        <span className="break-all">{row.value}</span>
+                      )}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+            <p className="text-[11px] leading-relaxed text-faint">
+              {t("上述参数来自节点当前配置；需要调整地址、端口、传输或 TLS 时请使用「编辑节点」。")}
+            </p>
+          </div>
+        </Modal>
+      )}
+
+      {editNode && editForm && (
+        <Modal
+          title={t("编辑节点")}
+          onClose={() => {
+            if (!savingNode) setEditNode(null);
+          }}
+          footer={
+            <>
+              <button
+                type="button"
+                disabled={savingNode}
+                onClick={() => setEditNode(null)}
+                className={smallBtnCls}
+              >
+                {t("取消")}
+              </button>
+              <button type="button" disabled={savingNode} onClick={() => void saveEditNode()} className={primaryBtnCls}>
+                {savingNode ? <Spinner className="border-white/40 border-t-white" /> : <Icon name="check" className="size-3.5" />}
+                {savingNode ? t("保存中…") : t("保存")}
+              </button>
+            </>
+          }
+        >
+          <form
+            className="space-y-3.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!savingNode) void saveEditNode();
+            }}
+          >
+            {editError && <Alert tone="danger">{editError}</Alert>}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label={t("节点名称")} className="sm:col-span-2">
+                <input
+                  value={editForm.name}
+                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              <Field label={t("服务器地址")}>
+                <input
+                  value={editForm.server}
+                  onChange={(e) => setEditForm({ ...editForm, server: e.target.value })}
+                  className={cn(inputCls, "font-mono text-[12px]")}
+                />
+              </Field>
+              <Field label={t("端口")}>
+                <input
+                  value={editForm.port}
+                  inputMode="numeric"
+                  onChange={(e) => setEditForm({ ...editForm, port: e.target.value.replace(/[^0-9]/g, "").slice(0, 5) })}
+                  className={cn(inputCls, "font-mono text-[12px]")}
+                />
+              </Field>
+            </div>
+
+            <div className="rounded-xl border border-line bg-panel-2/30 p-3.5">
+              <div className="mb-2.5 text-[12px] font-medium text-muted">{t("传输方式")}</div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label={t("传输类型")}>
+                  <select
+                    value={editForm.transportType}
+                    onChange={(e) => setEditForm({ ...editForm, transportType: e.target.value })}
+                    className={cn(inputCls, "font-mono text-[12px]")}
+                  >
+                    {["tcp", "ws", "grpc", "http", "h2", "quic", "httpupgrade", "xhttp"].map((x) => (
+                      <option key={x} value={x}>
+                        {x}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                {(editForm.transportType === "ws" ||
+                  editForm.transportType === "http" ||
+                  editForm.transportType === "h2" ||
+                  editForm.transportType === "httpupgrade" ||
+                  editForm.transportType === "xhttp") && (
+                  <>
+                    <Field label="Host">
+                      <input
+                        value={editForm.transportHost}
+                        onChange={(e) => setEditForm({ ...editForm, transportHost: e.target.value })}
+                        className={cn(inputCls, "font-mono text-[12px]")}
+                      />
+                    </Field>
+                    <Field label="Path">
+                      <input
+                        value={editForm.transportPath}
+                        onChange={(e) => setEditForm({ ...editForm, transportPath: e.target.value })}
+                        className={cn(inputCls, "font-mono text-[12px]")}
+                      />
+                    </Field>
+                  </>
+                )}
+                {editForm.transportType === "grpc" && (
+                  <Field label="ServiceName">
+                    <input
+                      value={editForm.serviceName}
+                      onChange={(e) => setEditForm({ ...editForm, serviceName: e.target.value })}
+                      className={cn(inputCls, "font-mono text-[12px]")}
+                    />
+                  </Field>
+                )}
+                {editForm.transportType === "xhttp" && (
+                  <Field label="Mode">
+                    <input
+                      value={editForm.mode}
+                      onChange={(e) => setEditForm({ ...editForm, mode: e.target.value })}
+                      className={cn(inputCls, "font-mono text-[12px]")}
+                    />
+                  </Field>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-line bg-panel-2/30 p-3.5">
+              <div className="mb-2.5 flex items-center justify-between gap-3">
+                <span className="text-[12px] font-medium text-muted">{t("TLS")}</span>
+                <Toggle
+                  checked={editForm.tlsEnabled}
+                  onChange={() => setEditForm({ ...editForm, tlsEnabled: !editForm.tlsEnabled })}
+                  label={t("启用 TLS")}
+                />
+              </div>
+              {editForm.tlsEnabled && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="SNI">
+                    <input
+                      value={editForm.sni}
+                      onChange={(e) => setEditForm({ ...editForm, sni: e.target.value })}
+                      className={cn(inputCls, "font-mono text-[12px]")}
+                    />
+                  </Field>
+                  <Field label="Fingerprint">
+                    <input
+                      value={editForm.fingerprint}
+                      onChange={(e) => setEditForm({ ...editForm, fingerprint: e.target.value })}
+                      placeholder="chrome"
+                      className={cn(inputCls, "font-mono text-[12px]")}
+                    />
+                  </Field>
+                  <Field label="ALPN">
+                    <input
+                      value={editForm.alpn}
+                      onChange={(e) => setEditForm({ ...editForm, alpn: e.target.value })}
+                      placeholder="h2, http/1.1"
+                      className={cn(inputCls, "font-mono text-[12px]")}
+                    />
+                  </Field>
+                  <div className="flex items-center justify-between gap-3 sm:col-span-2">
+                    <div>
+                      <div className="text-[12px] font-medium text-fg">{t("跳过证书验证")}</div>
+                      <p className="mt-0.5 text-[11px] text-muted">{t("仅在自签名或测试节点上使用，会降低安全性。")}</p>
+                    </div>
+                    <Toggle
+                      checked={editForm.insecure}
+                      onChange={() => setEditForm({ ...editForm, insecure: !editForm.insecure })}
+                      label={t("跳过证书验证")}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </form>
+        </Modal>
       )}
 
       {editSub && (
@@ -672,5 +965,30 @@ export function Nodes() {
         />
       )}
     </div>
+  );
+}
+
+function SegmentSort({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: SortKey;
+  onChange: (v: SortKey) => void;
+  disabled?: boolean;
+}) {
+  const { t } = useT();
+  const opts: { id: SortKey; label: string }[] = [
+    { id: "default", label: t("默认") },
+    { id: "delay", label: t("按延迟") },
+    { id: "speed", label: t("按测速") },
+  ];
+  return (
+    <Segmented
+      value={value}
+      options={opts.map((o) => ({ ...o, disabled }))}
+      onChange={onChange}
+      ariaLabel={t("排序方式")}
+    />
   );
 }

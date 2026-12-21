@@ -611,6 +611,33 @@ const EN: Record<string, string> = {
     "sing-box does not support load-balance groups and runs them as auto (url-test); switching cores restarts a running proxy.",
   "模块": "Module",
 
+  // Node context menu, sorting, detail and edit
+  "右键节点可查看参数、编辑、单测、启停或删除。未选中节点时测试会作用于全部启用节点。":
+    "Right-click a node to view parameters, edit, test one node, enable or disable, or delete. A test without a selection runs on all enabled nodes.",
+  "节点详情": "Node details",
+  "编辑节点": "Edit node",
+  "延迟测试此节点": "Test latency for this node",
+  "测速此节点": "Speed test this node",
+  "节点操作": "Node actions",
+  "节点已更新": "Node updated",
+  "地址": "Address",
+  "服务器地址": "Server address",
+  "加密方式": "Cipher",
+  "插件": "Plugin",
+  "传输": "Transport",
+  "传输方式": "Transport",
+  "传输类型": "Transport type",
+  "默认": "Default",
+  "按延迟": "By latency",
+  "按测速": "By speed",
+  "排序方式": "Sort by",
+  "显示": "Show",
+  "跳过证书验证": "Skip certificate check",
+  "仅在自签名或测试节点上使用，会降低安全性。": "Only for self-signed or test nodes; lowers security.",
+  "启用 TLS": "Enable TLS",
+  "上述参数来自节点当前配置；需要调整地址、端口、传输或 TLS 时请使用「编辑节点」。":
+    "These values come from the node's current configuration. Use \"Edit node\" to change address, port, transport or TLS.",
+
   "点击节点即可切换": "Click a node to switch",
   "点击列表中的节点即可设为默认": "Click a node in the list to set it as default",
   "局域网可见：其他设备可通过 {host}:{port} 使用代理。": "LAN visible: other devices can use the proxy at {host}:{port}.",

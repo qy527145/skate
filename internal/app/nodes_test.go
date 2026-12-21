@@ -281,3 +281,59 @@ func TestPreviewSubscriptionUseProxyWhileStopped(t *testing.T) {
 		t.Fatal("proxy preview should fail while stopped")
 	}
 }
+
+func TestUpdateNodeParams(t *testing.T) {
+	svc, _ := newTestNodesService(t)
+	if _, err := svc.ImportLinks(twoLinks); err != nil {
+		t.Fatal(err)
+	}
+	nodes, _ := svc.ListNodes()
+	var vlessID string
+	for _, n := range nodes {
+		if n.Protocol == "vless" {
+			vlessID = n.ID
+		}
+	}
+	str := func(s string) *string { return &s }
+	port := 9443
+	ok := true
+	sec := "reality"
+	updated, err := svc.UpdateNode(vlessID, NodePatch{
+		Name:      str("新名字"),
+		Port:      &port,
+		Transport: &TransportPatch{Type: str("grpc"), ServiceName: str("svc")},
+		TLS:       &TLSPatch{Enabled: &ok, SNI: str("cdn.example.com"), ALPN: str("h2, http/1.1"), Fingerprint: str(sec)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Name != "新名字" || updated.Port != 9443 || updated.Transport.Type != "grpc" || updated.Transport.ServiceName != "svc" {
+		t.Fatalf("updated = %+v", updated)
+	}
+	if !updated.Renamed || updated.TLS.SNI != "cdn.example.com" || len(updated.TLS.ALPN) != 2 {
+		t.Fatalf("tls = %+v", updated)
+	}
+	// Stored copy matches.
+	list, _ := svc.ListNodes()
+	for _, n := range list {
+		if n.ID == vlessID && (n.Name != "新名字" || n.TLS.SNI != "cdn.example.com") {
+			t.Fatalf("stored = %+v", n)
+		}
+	}
+	// Invalid edits are rejected and leave the node unchanged.
+	if _, err := svc.UpdateNode(vlessID, NodePatch{Port: &[]int{0}[0]}); err == nil {
+		t.Fatal("port 0 accepted")
+	}
+	if _, err := svc.UpdateNode(vlessID, NodePatch{Name: str("   ")}); err == nil {
+		t.Fatal("blank name accepted")
+	}
+	if _, err := svc.UpdateNode(vlessID, NodePatch{Transport: &TransportPatch{Type: str("websocket-typo")}}); err == nil {
+		t.Fatal("bad transport accepted")
+	}
+	after, _ := svc.ListNodes()
+	for _, n := range after {
+		if n.ID == vlessID && (n.Port != 9443 || n.Name != "新名字" || n.Transport.Type != "grpc") {
+			t.Fatalf("rejected edits changed node: %+v", n)
+		}
+	}
+}
