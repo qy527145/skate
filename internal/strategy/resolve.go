@@ -1,6 +1,7 @@
 package strategy
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 	"sync"
@@ -30,10 +31,114 @@ type GroupPreview struct {
 	Nodes   []node.Node `json:"nodes"`
 }
 
-// ResolveGroup returns the enabled nodes that belong to g, in the input
+// GroupLookup returns the groups of the same scope (a strategy or the group
+// library) that group references resolve against. nil means no group
+// references can be followed.
+type GroupLookup func() []model.Group
+
+// ResolveGroupGroup returns the enabled nodes that belong to g, in the input
 // node order. Include regexes are OR-ed; nodeIds are always included on top
-// of the filters.
-func ResolveGroup(g model.Group, nodes []node.Node) ([]node.Node, error) {
+// of the filters. Referenced groups are merged without duplicates. For a
+// fallback (composition) group, the result is the members of its sources in
+// source order, so ordering is preserved for the kernel.
+func ResolveGroup(g model.Group, nodes []node.Node, lookup GroupLookup) ([]node.Node, error) {
+	return resolveMembers(g, nodes, lookup, map[string]bool{})
+}
+
+func resolveMembers(g model.Group, nodes []node.Node, lookup GroupLookup, visiting map[string]bool) ([]node.Node, error) {
+	if visiting[g.ID] {
+		return nil, nil
+	}
+	visiting[g.ID] = true
+	defer delete(visiting, g.ID)
+
+	groups := []model.Group(nil)
+	if lookup != nil {
+		groups = lookup()
+	}
+	byID := make(map[string]model.Group, len(groups))
+	for _, x := range groups {
+		byID[x.ID] = x
+	}
+
+	if IsFallbackMode(strings.ToLower(strings.TrimSpace(g.Mode))) {
+		out := make([]node.Node, 0, len(nodes))
+		seen := map[string]bool{}
+		for _, srcID := range g.Options.Sources {
+			src, ok := byID[srcID]
+			if !ok {
+				continue
+			}
+			sub, err := resolveMembers(src, nodes, lookup, visiting)
+			if err != nil {
+				return nil, err
+			}
+			for _, n := range sub {
+				if !seen[n.ID] {
+					seen[n.ID] = true
+					out = append(out, n)
+				}
+			}
+		}
+		return out, nil
+	}
+
+	own, err := resolveOwn(g, nodes)
+	if err != nil {
+		return nil, err
+	}
+	if len(g.Source.GroupIDs) == 0 {
+		return own, nil
+	}
+	// Merge own members with the members of the referenced groups. The
+	// natural order of own members comes first; referenced group members
+	// fill in afterwards in reference order.
+	out := make([]node.Node, 0, len(own))
+	seen := make(map[string]bool, len(own))
+	for _, n := range own {
+		if !seen[n.ID] {
+			seen[n.ID] = true
+			out = append(out, n)
+		}
+	}
+	for _, refID := range g.Source.GroupIDs {
+		if refID == g.ID {
+			continue
+		}
+		ref, ok := byID[refID]
+		if !ok {
+			continue
+		}
+		sub, err := resolveMembers(ref, nodes, lookup, visiting)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range sub {
+			if !seen[n.ID] {
+				seen[n.ID] = true
+				out = append(out, n)
+			}
+		}
+	}
+	// Keep the input order for a stable, deterministic preview.
+	idx := make(map[string]int, len(nodes))
+	for i, n := range nodes {
+		idx[n.ID] = i
+	}
+	sortNodesBy(out, idx)
+	return out, nil
+}
+
+func sortNodesBy(list []node.Node, idx map[string]int) {
+	for i := 1; i < len(list); i++ {
+		for j := i; j > 0 && idx[list[j].ID] < idx[list[j-1].ID]; j-- {
+			list[j], list[j-1] = list[j-1], list[j]
+		}
+	}
+}
+
+// resolveOwn returns the nodes selected by g's own filters, in input order.
+func resolveOwn(g model.Group, nodes []node.Node) ([]node.Node, error) {
 	include := make([]*regexp.Regexp, 0, len(g.Source.IncludeRegex))
 	for _, p := range g.Source.IncludeRegex {
 		re, err := CompileRegex(p)
@@ -83,9 +188,10 @@ func ResolveGroup(g model.Group, nodes []node.Node) ([]node.Node, error) {
 // ResolveGroups resolves every group of s, attaching previews in strategy
 // order. Groups whose regex fails are skipped here; Validate reports them.
 func ResolveGroups(s model.Strategy, nodes []node.Node) []GroupPreview {
+	lookup := func() []model.Group { return s.Groups }
 	out := make([]GroupPreview, 0, len(s.Groups))
 	for _, g := range s.Groups {
-		members, err := ResolveGroup(g, nodes)
+		members, err := ResolveGroup(g, nodes, lookup)
 		if err != nil {
 			members = []node.Node{}
 		}
@@ -143,7 +249,7 @@ func ApplySelections(g model.Group, members []node.Node, selection map[string]st
 	return out
 }
 
-// ValidateName checks a group or strategy display name for obvious problems.
+// TrimAll trims whitespace and drops empty values.
 func TrimAll(values []string) []string {
 	out := make([]string, 0, len(values))
 	for _, v := range values {
@@ -154,3 +260,120 @@ func TrimAll(values []string) []string {
 	}
 	return out
 }
+
+// GroupGraph describes the reference graph between library groups.
+type GroupGraph struct {
+	// Order is the evaluation order: every group appears after the groups
+	// it references (a topological order, stable by library order).
+	Order []string
+	// Cycles lists the group IDs that take part in a reference cycle.
+	Cycles []string
+	// Unknown lists referenced IDs that do not exist, in first-seen order.
+	Unknown []string
+}
+
+// BuildGroupGraph computes the evaluation order of the library groups and
+// reports reference cycles and dangling group references.
+func BuildGroupGraph(library []model.Group) GroupGraph {
+	byID := make(map[string]model.Group, len(library))
+	pos := make(map[string]int, len(library))
+	for i, g := range library {
+		byID[g.ID] = g
+		pos[g.ID] = i
+	}
+	var graph GroupGraph
+	unknownSeen := map[string]bool{}
+	state := map[string]int{} // 0 unvisited, 1 visiting, 2 done
+	cycleSeen := map[string]bool{}
+
+	var visit func(id string)
+	visit = func(id string) {
+		switch state[id] {
+		case 1:
+			// Back edge: id is on the current stack, so the stack segment
+			// from id to the caller takes part in a cycle.
+			if !cycleSeen[id] {
+				cycleSeen[id] = true
+				graph.Cycles = append(graph.Cycles, id)
+			}
+			return
+		case 2:
+			return
+		}
+		state[id] = 1
+		for _, dep := range DirectGroupIDs(byID[id]) {
+			if _, ok := byID[dep]; !ok {
+				if !unknownSeen[dep] {
+					unknownSeen[dep] = true
+					graph.Unknown = append(graph.Unknown, dep)
+				}
+				continue
+			}
+			if state[dep] == 1 && !cycleSeen[dep] {
+				cycleSeen[dep] = true
+				graph.Cycles = append(graph.Cycles, dep)
+			}
+			visit(dep)
+		}
+		state[id] = 2
+		graph.Order = append(graph.Order, id)
+	}
+	// Stable processing by library order.
+	ids := make([]string, 0, len(library))
+	for _, g := range library {
+		ids = append(ids, g.ID)
+	}
+	for i := range ids {
+		for j := i; j > 0 && pos[ids[j]] < pos[ids[j-1]]; j-- {
+			ids[j], ids[j-1] = ids[j-1], ids[j]
+		}
+	}
+	for _, id := range ids {
+		visit(id)
+	}
+	// Collect every member of a cycle, not just the back-edge target.
+	if len(graph.Cycles) > 0 {
+		graph.Cycles = cycleMembers(library, cycleSeen)
+	}
+	return graph
+}
+
+// cycleMembers returns all group IDs that can reach themselves through group
+// references, in library order.
+func cycleMembers(library []model.Group, candidates map[string]bool) []string {
+	byID := make(map[string]model.Group, len(library))
+	for _, g := range library {
+		byID[g.ID] = g
+	}
+	reaches := func(start string) bool {
+		seen := map[string]bool{}
+		stack := append([]string(nil), DirectGroupIDs(byID[start])...)
+		for len(stack) > 0 {
+			id := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if id == start {
+				return true
+			}
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			g, ok := byID[id]
+			if !ok {
+				continue
+			}
+			stack = append(stack, DirectGroupIDs(g)...)
+		}
+		return false
+	}
+	var out []string
+	for _, g := range library {
+		if reaches(g.ID) {
+			out = append(out, g.ID)
+		}
+	}
+	return out
+}
+
+// ErrGroupCycle is returned when a group reference would create a cycle.
+var ErrGroupCycle = errors.New("代理组引用形成了循环")

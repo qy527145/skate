@@ -41,17 +41,19 @@ type Candidate struct {
 
 // Exit describes where traffic ends up for a resolved action.
 type Exit struct {
-	// ActionType is direct | reject | proxy | missing | empty.
+	// ActionType is direct | reject | proxy | missing | empty | unbalanced.
 	ActionType string `json:"actionType"`
 	GroupID    string `json:"groupId,omitempty"`
 	GroupName  string `json:"groupName,omitempty"`
-	Mode       string `json:"mode,omitempty"`
+	// GroupKind is the logical kind of the group: select | auto | fallback.
+	GroupKind  string `json:"groupKind,omitempty"`
 	NodeID     string `json:"nodeId,omitempty"`
 	NodeName   string `json:"nodeName,omitempty"`
-	// NodeSource explains where the final node came from: manual | default |
-	// first | auto.
-	NodeSource string      `json:"nodeSource,omitempty"`
-	Note       string      `json:"note,omitempty"`
+	NodeSource string `json:"nodeSource,omitempty"`
+	Note       string `json:"note,omitempty"`
+	// Path lists the chain of group names from the referenced group down to
+	// the group that decides the exit (for fallback composition groups).
+	Path       []string    `json:"path,omitempty"`
 	Candidates []Candidate `json:"candidates,omitempty"`
 }
 
@@ -67,6 +69,11 @@ type ResolveOptions struct {
 
 // ResolveExit resolves a proxy action through the strategy's groups into an
 // exit node (or direct/reject).
+//
+// A fallback (composition) group does not have nodes of its own: it orders
+// its sources by list position and uses the first one that is usable in the
+// running kernel. Live kernel state is the source of truth while running;
+// offline the exit is reported as undecided with the ordered candidates.
 func ResolveExit(s model.Strategy, action model.Action, nodes []node.Node, opts ResolveOptions) Exit {
 	switch action.Type {
 	case model.ActionDirect:
@@ -78,37 +85,60 @@ func ResolveExit(s model.Strategy, action model.Action, nodes []node.Node, opts 
 		return Exit{ActionType: "missing", Note: fmt.Sprintf("不支持的动作类型「%s」", action.Type)}
 	}
 
-	idx := -1
-	for i := range s.Groups {
-		if s.Groups[i].ID == action.GroupID {
-			idx = i
-			break
-		}
+	byID := make(map[string]model.Group, len(s.Groups))
+	for _, g := range s.Groups {
+		byID[g.ID] = g
 	}
-	if idx < 0 {
+	root, ok := byID[action.GroupID]
+	if !ok {
 		return Exit{ActionType: "missing", Note: "引用的代理组不存在"}
 	}
-	g := s.Groups[idx]
-	name := g.Name
-	if name == "" {
-		name = "未命名组"
+	lookup := func() []model.Group { return s.Groups }
+
+	g := root
+	path := []string{groupName(root)}
+	// Follow composition (fallback) groups to the group that actually decides
+	// the exit. A cycle is a validation error, but guard against it here too.
+	visited := map[string]bool{root.ID: true}
+	for strategy.IsFallbackMode(g.Mode) {
+		next, ok := firstUsableSource(g, byID, opts.Live)
+		if !ok {
+			exit := Exit{
+				ActionType: "empty",
+				GroupID:    root.ID,
+				GroupName:  groupName(root),
+				GroupKind:  strategy.GroupKind(root),
+				Note:       "该代理组没有可用的来源组（不会生效）",
+				Path:       path,
+			}
+			return exit
+		}
+		if visited[next.ID] {
+			break
+		}
+		visited[next.ID] = true
+		g = next
+		path = append(path, groupName(g))
 	}
-	exit := Exit{
-		ActionType: "proxy",
-		GroupID:    g.ID,
-		GroupName:  name,
-		Mode:       g.Mode,
-	}
-	members, err := strategy.ResolveGroup(g, nodes)
+
+	members, err := strategy.ResolveGroup(g, nodes, lookup)
 	if err != nil {
-		exit.ActionType = "empty"
-		exit.Note = "代理组来源无法解析：" + err.Error()
-		return exit
+		return Exit{ActionType: "empty", GroupID: root.ID, GroupName: groupName(root), GroupKind: strategy.GroupKind(root), Note: "代理组来源无法解析：" + err.Error(), Path: path}
 	}
 	if len(members) == 0 {
-		exit.ActionType = "empty"
-		exit.Note = "该代理组当前没有节点（不会生效）"
-		return exit
+		return Exit{ActionType: "empty", GroupID: root.ID, GroupName: groupName(root), GroupKind: strategy.GroupKind(root), Note: "该代理组当前没有节点（不会生效）", Path: path}
+	}
+
+	exit := Exit{
+		ActionType: "proxy",
+		GroupID:    root.ID,
+		GroupName:  groupName(root),
+		GroupKind:  strategy.GroupKind(root),
+		Path:       path,
+	}
+	if len(path) > 1 {
+		// The deciding group is a nested source; report it for the note.
+		exit.GroupID = root.ID
 	}
 
 	liveGroup := LiveGroup{}
@@ -154,8 +184,14 @@ func ResolveExit(s model.Strategy, action model.Action, nodes []node.Node, opts 
 		return exit
 	}
 
-	switch g.Mode {
-	case model.GroupModeSelect:
+	switch {
+	case strategy.IsAutoMode(g.Mode):
+		if hasLiveGroup && memberIDs[liveGroup.NowNodeID] {
+			return choose(liveGroup.NowNodeID, "auto", "运行时按延迟自动选择")
+		}
+		exit.Note = "运行时按延迟自动选择（离线仅展示候选）"
+		return exit
+	case g.Mode == model.GroupModeSelect || g.Mode == "":
 		// Running kernel state is the source of truth while the strategy is
 		// applied; otherwise use the persisted selection and default.
 		if hasLiveGroup && memberIDs[liveGroup.NowNodeID] {
@@ -176,27 +212,44 @@ func ResolveExit(s model.Strategy, action model.Action, nodes []node.Node, opts 
 			return choose(g.DefaultNodeID, "default", "默认选中")
 		}
 		return choose(members[0].ID, "first", fmt.Sprintf("未手动选择，默认使用 %s", members[0].Name))
-
-	case model.GroupModeURLTest:
-		if hasLiveGroup && memberIDs[liveGroup.NowNodeID] {
-			return choose(liveGroup.NowNodeID, "auto", "运行时按延迟自动选择")
-		}
-		exit.Note = "运行时按延迟自动选择（离线仅展示候选）"
+	case strategy.IsFallbackMode(g.Mode):
+		// A fallback source chain reaching itself; offline there is nothing
+		// to select from.
+		exit.Note = "故障转移组按来源顺序选择第一个可用来源（离线仅展示顺序候选）"
 		return exit
-
-	case model.GroupModeFallback:
-		if hasLiveGroup && memberIDs[liveGroup.NowNodeID] {
-			return choose(liveGroup.NowNodeID, "auto", "自动选用顺序中第一个可用节点")
-		}
-		exit.Note = "按顺序选用第一个可用节点（离线仅展示顺序候选）"
-		return exit
-
-	case model.GroupModeLoadBalance:
+	case g.Mode == model.GroupModeLoadBalance:
+		exit.ActionType = "unbalanced"
 		exit.Note = "按负载均衡策略分发到组内节点"
 		return exit
-
 	default:
 		exit.Note = fmt.Sprintf("不支持的组模式「%s」", g.Mode)
 		return exit
 	}
+}
+
+func groupName(g model.Group) string {
+	if g.Name == "" {
+		return "未命名组"
+	}
+	return g.Name
+}
+
+// firstUsableSource picks the first source of a fallback group that can be
+// used: when the running kernel reports a source with a live node, use its
+// NowNodeID to tell whether it is healthy; sources the kernel does not report
+// are assumed available; when offline the first source is used.
+func firstUsableSource(g model.Group, byID map[string]model.Group, live *LiveState) (model.Group, bool) {
+	for _, srcID := range g.Options.Sources {
+		src, ok := byID[srcID]
+		if !ok {
+			continue
+		}
+		if live != nil {
+			if lg, ok := live.Groups[src.ID]; ok && lg.NowNodeID == "" {
+				continue
+			}
+		}
+		return src, true
+	}
+	return model.Group{}, false
 }

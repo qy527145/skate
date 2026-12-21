@@ -26,12 +26,14 @@ type GroupSummary struct {
 	ID          string       `json:"id"`
 	Name        string       `json:"name"`
 	Mode        string       `json:"mode"`
+	Kind        string       `json:"kind"`
 	Builtin     bool         `json:"builtin"`
 	Edited      bool         `json:"edited"`
 	BasedOn     string       `json:"basedOn,omitempty"`
 	MemberCount int          `json:"memberCount"`
 	UsedBy      []GroupUsage `json:"usedBy"`
 	UpdatedAt   int64        `json:"updatedAt"`
+	Group       model.Group  `json:"group"`
 }
 
 // GroupDetail is a full proxy group with live validation, matched nodes and
@@ -82,9 +84,9 @@ func scanGroupRow(sc interface{ Scan(...any) error }) (groupRow, error) {
 	return row, nil
 }
 
-// ensureGroups seeds the built-in proxy group library and migrates group
-// definitions that used to be embedded in strategy documents into the
-// independent library. Embedded definitions are then stripped from strategies.
+// ensureGroups seeds the built-in proxy group library, migrates the retired
+// group-library layout, merges embedded group definitions from legacy
+// strategies into the library and strips them from stored strategies.
 func (c *Core) ensureGroups() error {
 	st, err := c.db()
 	if err != nil {
@@ -103,6 +105,54 @@ func (c *Core) ensureGroups() error {
 		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO proxy_groups(id,name,builtin,edited,based_on,position,data,created_at,updated_at)
 			VALUES(?,?,1,0,'',?,?,?,?)`, g.ID, g.Name, i, string(raw), now, now); err != nil {
+			return err
+		}
+	}
+
+	// Consolidate the retired built-in groups:
+	//   g_proxy    代理 (select, same membership as g_all)
+	//   g_auto     自动选择 (url-test over all nodes)
+	//   g_fallback 故障转移 (node-sourced fallback)
+	// A group now has one logical kind (select / auto) or composes other
+	// groups (fallback). g_all stays as the select group of all nodes and
+	// g_fallback becomes the composition chain 全部节点 → 香港 → 日本 → 美国.
+	// Untouched built-in rows are refreshed in place, and strategies that
+	// referenced g_proxy / g_auto are re-pointed to the consolidated fallback.
+	for _, tpl := range strategy.BuiltinGroups() {
+		raw, _ := json.Marshal(tpl)
+		var storedRaw string
+		var storedEdited int
+		err := tx.QueryRow(`SELECT edited, data FROM proxy_groups WHERE id=?`, tpl.ID).Scan(&storedEdited, &storedRaw)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var stored model.Group
+		_ = json.Unmarshal([]byte(storedRaw), &stored)
+		stale := storedEdited == 0
+		// The fallback group changed shape: it used to pick nodes by regex
+		// and now chains source groups. Rows stored in the old node-sourced
+		// shape are refreshed even when they were marked edited, because the
+		// old shape can no longer be compiled as-is.
+		if tpl.ID == strategy.BuiltinFallbackGroupID && stored.Mode == model.GroupModeFallback && len(stored.Options.Sources) == 0 {
+			stale = true
+		}
+		if !stale {
+			continue
+		}
+		if _, err := tx.Exec(`UPDATE proxy_groups SET data=?, updated_at=? WHERE id=?`, string(raw), now, tpl.ID); err != nil {
+			return err
+		}
+	}
+	legacyTarget := map[string]string{
+		"g_proxy":    strategy.BuiltinFallbackGroupID,
+		"g_auto":     strategy.BuiltinFallbackGroupID,
+		"g_all_auto": strategy.BuiltinFallbackGroupID,
+	}
+	for _, aliasID := range []string{"g_proxy", "g_auto", "g_all_auto"} {
+		if _, err := tx.Exec(`DELETE FROM proxy_groups WHERE id=?`, aliasID); err != nil {
 			return err
 		}
 	}
@@ -138,60 +188,79 @@ func (c *Core) ensureGroups() error {
 		if err := json.Unmarshal([]byte(rs.raw), &s); err != nil {
 			continue
 		}
-		if len(s.Groups) == 0 {
-			continue
-		}
-		for _, g := range s.Groups {
-			g = g.Clone()
-			strategy.NormalizeGroup(&g)
-			if g.ID == "" {
-				continue
+		dirty := false
+		for i := range s.Rules {
+			if to, ok := legacyTarget[s.Rules[i].Action.GroupID]; ok && strings.EqualFold(s.Rules[i].Action.Type, model.ActionProxy) {
+				s.Rules[i].Action.GroupID = to
+				dirty = true
 			}
-			var existsBuiltin, existsEdited int
-			var existsRaw string
-			err := tx.QueryRow(`SELECT builtin, edited, data FROM proxy_groups WHERE id=?`, g.ID).Scan(&existsBuiltin, &existsEdited, &existsRaw)
-			switch {
-			case errors.Is(err, sql.ErrNoRows):
-				maxPos++
-				builtin := strategy.IsBuiltinGroup(g.ID)
-				edited := 0
-				if builtin {
-					if tpl, ok := strategy.BuiltinGroup(g.ID); ok && !groupsEqual(tpl, g) {
-						edited = 1
+		}
+		if to, ok := legacyTarget[s.Final.GroupID]; ok && strings.EqualFold(s.Final.Type, model.ActionProxy) {
+			s.Final.GroupID = to
+			dirty = true
+		}
+		// Embedded group definitions from the oldest layout move into the
+		// library once, then are stripped from the strategy document.
+		if len(s.Groups) > 0 {
+			dirty = true
+			for _, g := range s.Groups {
+				g = g.Clone()
+				if _, retired := legacyTarget[g.ID]; retired {
+					continue
+				}
+				strategy.NormalizeGroup(&g)
+				if g.ID == "" {
+					continue
+				}
+				var existsBuiltin, existsEdited int
+				var existsRaw string
+				err := tx.QueryRow(`SELECT builtin, edited, data FROM proxy_groups WHERE id=?`, g.ID).Scan(&existsBuiltin, &existsEdited, &existsRaw)
+				switch {
+				case errors.Is(err, sql.ErrNoRows):
+					maxPos++
+					builtin := strategy.IsBuiltinGroup(g.ID)
+					edited := 0
+					if builtin {
+						if tpl, ok := strategy.BuiltinGroup(g.ID); ok && !groupsEqual(tpl, g) {
+							edited = 1
+						}
 					}
-				}
-				rawG, err := json.Marshal(g)
-				if err != nil {
-					return err
-				}
-				if _, err := tx.Exec(`INSERT INTO proxy_groups(id,name,builtin,edited,based_on,position,data,created_at,updated_at)
-					VALUES(?,?,?,?,?,?,?,?,?)`, g.ID, g.Name, boolInt(builtin), edited, "", maxPos, string(rawG), now, now); err != nil {
-					return err
-				}
-			case err != nil:
-				return err
-			case existsBuiltin != 0 && existsEdited == 0:
-				// A legacy strategy may have customized a built-in group; keep
-				// that edit and mark the library row as edited.
-				var existing model.Group
-				if json.Unmarshal([]byte(existsRaw), &existing) == nil && !groupsEqual(existing, g) {
 					rawG, err := json.Marshal(g)
 					if err != nil {
 						return err
 					}
-					if _, err := tx.Exec(`UPDATE proxy_groups SET name=?, edited=1, data=?, updated_at=? WHERE id=?`,
-						g.Name, string(rawG), now, g.ID); err != nil {
+					if _, err := tx.Exec(`INSERT INTO proxy_groups(id,name,builtin,edited,based_on,position,data,created_at,updated_at)
+						VALUES(?,?,?,?,?,?,?,?,?)`, g.ID, g.Name, boolInt(builtin), edited, "", maxPos, string(rawG), now, now); err != nil {
 						return err
+					}
+				case err != nil:
+					return err
+				case existsBuiltin != 0 && existsEdited == 0:
+					// A legacy strategy may have customized a built-in group; keep
+					// that edit and mark the library row as edited.
+					var existing model.Group
+					if json.Unmarshal([]byte(existsRaw), &existing) == nil && !groupsEqual(existing, g) {
+						rawG, err := json.Marshal(g)
+						if err != nil {
+							return err
+						}
+						if _, err := tx.Exec(`UPDATE proxy_groups SET name=?, edited=1, data=?, updated_at=? WHERE id=?`,
+							g.Name, string(rawG), now, g.ID); err != nil {
+							return err
+						}
 					}
 				}
 			}
+			s.Groups = nil
 		}
-		s.Groups = nil
-		stripped, err := json.Marshal(s)
+		if !dirty {
+			continue
+		}
+		raw, err := json.Marshal(s)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE strategies SET data=? WHERE id=?`, string(stripped), rs.id); err != nil {
+		if _, err := tx.Exec(`UPDATE strategies SET data=? WHERE id=?`, string(raw), rs.id); err != nil {
 			return err
 		}
 	}
@@ -336,7 +405,35 @@ func (s *GroupsService) validate(g model.Group, excludeID string) strategy.Group
 		cp.ID = "draft"
 	}
 	nodes, _ := NewNodesService(s.core).ListNodes()
-	v := strategy.ValidateGroup(cp, nodes)
+	lib, _ := s.core.groupLibrary()
+	// Merge the draft into the library scope so references and cycles are
+	// checked against the edited state.
+	replaced := false
+	for i := range lib {
+		if lib[i].ID == cp.ID {
+			lib[i] = cp
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		lib = append(lib, cp)
+	}
+	v := strategy.ValidateGroupIn(cp, nodes, lib)
+	for _, id := range strategy.BuildGroupGraph(lib).Cycles {
+		if id != cp.ID {
+			continue
+		}
+		v.Errors = append(v.Errors, strategy.FieldError{
+			Path:    "source.groupIds",
+			Section: "group",
+			Index:   -1,
+			Field:   "source.groupIds",
+			Message: "代理组之间的引用形成了循环，无法确定执行顺序",
+		})
+		v.Valid = false
+		break
+	}
 	if name := strings.TrimSpace(cp.Name); name != "" {
 		if exists, err := s.core.groupNameExists(name, excludeID); err == nil && exists {
 			v.Errors = append(v.Errors, strategy.FieldError{
@@ -380,12 +477,27 @@ func (s *GroupsService) List() ([]GroupSummary, error) {
 	if err != nil {
 		return nil, err
 	}
+	lib, _ := s.core.groupLibrary()
+	// Groups referenced by another group count as used, so the UI can tell
+	// which groups block a delete.
+	for _, g := range lib {
+		for _, dep := range strategy.DirectGroupIDs(g) {
+			if dep == g.ID {
+				continue
+			}
+			usage[dep] = append(usage[dep], GroupUsage{
+				StrategyID:   "group:" + g.ID,
+				StrategyName: g.Name,
+			})
+		}
+	}
+	lookup := func() []model.Group { return lib }
 	out := make([]GroupSummary, 0, len(rows))
 	for _, row := range rows {
 		g := row.Data.Clone()
 		strategy.NormalizeGroup(&g)
 		count := 0
-		if members, err := strategy.ResolveGroup(g, nodes); err == nil {
+		if members, err := strategy.ResolveGroup(g, nodes, lookup); err == nil {
 			count = len(members)
 		}
 		used := usage[g.ID]
@@ -396,12 +508,14 @@ func (s *GroupsService) List() ([]GroupSummary, error) {
 			ID:          g.ID,
 			Name:        g.Name,
 			Mode:        g.Mode,
+			Kind:        strategy.GroupKind(g),
 			Builtin:     row.Builtin,
 			Edited:      row.Edited,
 			BasedOn:     row.BasedOn,
 			MemberCount: count,
 			UsedBy:      used,
 			UpdatedAt:   row.UpdatedAt,
+			Group:       g,
 		})
 	}
 	return out, nil
@@ -608,12 +722,24 @@ func (s *GroupsService) Delete(id string) error {
 	if err != nil {
 		return err
 	}
+	if lib, err := s.core.groupLibrary(); err == nil {
+		for _, g := range lib {
+			if g.ID == id {
+				continue
+			}
+			for _, dep := range strategy.DirectGroupIDs(g) {
+				if dep == id {
+					usage = append(usage, GroupUsage{StrategyID: "group:" + g.ID, StrategyName: g.Name})
+				}
+			}
+		}
+	}
 	if len(usage) > 0 {
 		names := make([]string, 0, len(usage))
 		for _, u := range usage {
 			names = append(names, "「"+u.StrategyName+"」")
 		}
-		return fmt.Errorf("代理组正被策略%s使用，请先修改对应规则或出口", strings.Join(names, "、"))
+		return fmt.Errorf("代理组正被%s引用，请先修改引用", strings.Join(names, "、"))
 	}
 	stDB, err := s.core.db()
 	if err != nil {

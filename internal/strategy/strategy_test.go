@@ -49,7 +49,7 @@ func TestBuiltins(t *testing.T) {
 func TestResolveGroup(t *testing.T) {
 	nodes := testNodes()
 	g := model.Group{Source: model.GroupSource{IncludeRegex: []string{"^香港"}, ExcludeRegex: []string{"02"}}}
-	got, err := ResolveGroup(g, nodes)
+	got, err := ResolveGroup(g, nodes, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,18 +58,18 @@ func TestResolveGroup(t *testing.T) {
 	}
 	// Multiple include regexes are OR-ed.
 	g.Source.IncludeRegex = []string{"^香港", "^日本"}
-	got, _ = ResolveGroup(g, nodes)
+	got, _ = ResolveGroup(g, nodes, nil)
 	if len(got) != 2 || got[0].ID != "n1" || got[1].ID != "n3" {
 		t.Fatalf("or resolved = %+v", got)
 	}
 	// Subscription and protocol filters.
 	g = model.Group{Source: model.GroupSource{SubscriptionIDs: []string{"s2"}}}
-	got, _ = ResolveGroup(g, nodes)
+	got, _ = ResolveGroup(g, nodes, nil)
 	if len(got) != 1 || got[0].ID != "n3" {
 		t.Fatalf("sub resolved = %+v", got)
 	}
 	g = model.Group{Source: model.GroupSource{Protocols: []string{"vmess", "trojan"}}}
-	got, _ = ResolveGroup(g, nodes)
+	got, _ = ResolveGroup(g, nodes, nil)
 	if len(got) != 2 || got[0].ID != "n2" || got[1].ID != "n3" {
 		t.Fatalf("proto resolved = %+v", got)
 	}
@@ -80,13 +80,13 @@ func TestResolveGroup(t *testing.T) {
 		ExcludeRegex: []string{"日本"},
 		NodeIDs:      []string{"n1", "n4"},
 	}}
-	got, _ = ResolveGroup(g, nodes)
+	got, _ = ResolveGroup(g, nodes, nil)
 	if len(got) != 1 || got[0].ID != "n1" {
 		t.Fatalf("manual resolved = %+v", got)
 	}
 	// Invalid regex is reported.
 	g = model.Group{Source: model.GroupSource{IncludeRegex: []string{"("}}}
-	if _, err := ResolveGroup(g, nodes); err == nil {
+	if _, err := ResolveGroup(g, nodes, nil); err == nil {
 		t.Fatal("expected regex error")
 	}
 }
@@ -106,28 +106,38 @@ func TestValidateLocatesErrors(t *testing.T) {
 		return false
 	}
 
-	// Empty group membership.
+	// Empty membership of a group the strategy routes to directly is an error.
 	s := base()
-	s.Groups[0].Source.IncludeRegex = []string{"^不存在"}
+	s.Final = model.Action{Type: model.ActionProxy, GroupID: "g_empty"}
+	s.Groups = append(s.Groups, model.Group{ID: "g_empty", Name: "空组", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^不存在"}}})
 	v := Validate(s, nodes)
-	if v.Valid || !hasErr(v, "group", "groups[0]") {
+	if v.Valid || !hasErr(v, "group", "groups[5].source") {
 		t.Fatalf("empty group validation = %+v", v.Errors)
+	}
+	// A region source pulled into the fallback chain may be empty: it is
+	// skipped at runtime, so it only warns.
+	s = base()
+	v = Validate(s, nodes)
+	if !v.Valid || len(v.Warnings) == 0 {
+		t.Fatalf("empty source group should warn only: valid=%v errors=%+v warnings=%+v", v.Valid, v.Errors, v.Warnings)
 	}
 
 	// Invalid regex.
 	s = base()
-	s.Groups[1].Source.IncludeRegex = []string{"["}
+	s.Groups = append(s.Groups, model.Group{ID: "g_rx", Name: "正则坏组", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"["}}})
 	v = Validate(s, nodes)
-	if v.Valid || !hasErr(v, "group", "groups[1].source.includeRegex[0]") {
+	if v.Valid || !hasErr(v, "group", "groups[5].source.includeRegex[0]") {
 		t.Fatalf("regex validation = %+v", v.Errors)
 	}
 
 	// Reserved and duplicate group names.
 	s = base()
-	s.Groups[1].Name = "DIRECT"
-	s.Groups[2].Name = "代理"
+	s.Groups = append(s.Groups,
+		model.Group{ID: "g_res", Name: "DIRECT", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
+		model.Group{ID: "g_dup", Name: "全部节点", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
+	)
 	v = Validate(s, nodes)
-	if !hasErr(v, "group", "groups[1].name") || !hasErr(v, "group", "groups[2].name") {
+	if !hasErr(v, "group", "groups[5].name") || !hasErr(v, "group", "groups[6].name") {
 		t.Fatalf("name validation = %+v", v.Errors)
 	}
 
@@ -245,7 +255,7 @@ func TestNormalize(t *testing.T) {
 	if g.Options.URL != DefaultTestURL || g.Options.IntervalSec != DefaultIntervalSec || g.Options.ToleranceMs != DefaultToleranceMs || g.Options.TimeoutMs != DefaultTimeoutMs {
 		t.Fatalf("url-test defaults = %+v", g.Options)
 	}
-	if s.Groups[1].Options != (model.GroupOptions{}) {
+	if s.Groups[1].Options.URL != "" || s.Groups[1].Options.IntervalSec != 0 || s.Groups[1].Options.ToleranceMs != 0 || s.Groups[1].Options.TimeoutMs != 0 || len(s.Groups[1].Options.Sources) != 0 {
 		t.Fatalf("select options not cleared: %+v", s.Groups[1].Options)
 	}
 	r1 := s.Rules[0]
@@ -287,7 +297,7 @@ func TestApplySelections(t *testing.T) {
 
 func TestBuiltinGroups(t *testing.T) {
 	gs := BuiltinGroups()
-	if len(gs) != 12 {
+	if len(gs) != 10 {
 		t.Fatalf("builtin groups = %d", len(gs))
 	}
 	seen := map[string]bool{}
@@ -332,7 +342,7 @@ func TestBuiltinGroups(t *testing.T) {
 		matched := ""
 		for _, id := range regionIDs {
 			g, _ := BuiltinGroup(id)
-			members, err := ResolveGroup(g, []node.Node{n})
+			members, err := ResolveGroup(g, []node.Node{n}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

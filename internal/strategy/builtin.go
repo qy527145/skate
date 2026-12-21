@@ -11,12 +11,19 @@ const (
 	BuiltinDirectID = "builtin:direct"
 )
 
-// Stable group IDs used by the built-in strategies.
+// Stable group IDs used by the built-in strategies and the built-in group
+// library.
 const (
 	BuiltinAllGroupID      = "g_all"
-	BuiltinProxyGroupID    = "g_proxy"
-	BuiltinAutoGroupID     = "g_auto"
 	BuiltinFallbackGroupID = "g_fallback"
+	BuiltinHKGroupID       = "g_hk"
+	BuiltinTWGroupID       = "g_tw"
+	BuiltinJPGroupID       = "g_jp"
+	BuiltinSGGroupID       = "g_sg"
+	BuiltinUSGroupID       = "g_us"
+	BuiltinKRGroupID       = "g_kr"
+	BuiltinUKGroupID       = "g_uk"
+	BuiltinDEGroupID       = "g_de"
 )
 
 // Defaults for group options.
@@ -65,33 +72,23 @@ func builtinRuleStrategy() model.Strategy {
 	return model.Strategy{
 		ID:          BuiltinRuleID,
 		Name:        "规则",
-		Description: "局域网与国内地址直连，其余流量使用延迟自动选择。",
+		Description: "局域网与国内地址直连，其余流量使用自动选择。",
 		Builtin:     true,
+		// The strategy carries the full closure of the groups it references:
+		// the fallback chain has to resolve its sources (and their members)
+		// even when the strategy is evaluated on its own.
 		Groups: []model.Group{
-			{ID: BuiltinProxyGroupID, Name: "代理", Source: allNodesSource(), Mode: model.GroupModeSelect},
-			{
-				ID:     BuiltinAutoGroupID,
-				Name:   "自动选择",
-				Source: allNodesSource(),
-				Mode:   model.GroupModeURLTest,
-				Options: model.GroupOptions{
-					URL:         DefaultTestURL,
-					IntervalSec: DefaultIntervalSec,
-					ToleranceMs: DefaultToleranceMs,
-					TimeoutMs:   DefaultTimeoutMs,
-				},
-			},
-			{
-				ID:     BuiltinFallbackGroupID,
-				Name:   "故障转移",
-				Source: allNodesSource(),
-				Mode:   model.GroupModeFallback,
+			{ID: BuiltinAllGroupID, Name: "全部节点", Source: allNodesSource(), Mode: model.GroupModeSelect},
+			regionGroup(BuiltinHKGroupID, "香港", `(?i)(香港|hong\s*kong|\bHK\b|🇭🇰)`),
+			regionGroup(BuiltinJPGroupID, "日本", `(?i)(日本|东京|東京|大阪|名古屋|japan|tokyo|osaka|nagoya|\bJP\b|🇯🇵)`),
+			regionGroup(BuiltinUSGroupID, "美国", `(?i)(美国|美國|洛杉矶|洛杉磯|圣何塞|聖何塞|硅谷|矽谷|纽约|紐約|西雅图|西雅圖|芝加哥|达拉斯|達拉斯|united\s*states|\bUSA?\b|🇺🇸)`),
+			{ID: BuiltinFallbackGroupID, Name: "故障转移", Source: model.GroupSource{}, Mode: model.GroupModeFallback,
 				Options: model.GroupOptions{
 					URL:         DefaultTestURL,
 					IntervalSec: DefaultIntervalSec,
 					TimeoutMs:   DefaultTimeoutMs,
-				},
-			},
+					Sources:     []string{BuiltinAllGroupID, BuiltinHKGroupID, BuiltinJPGroupID, BuiltinUSGroupID},
+				}},
 		},
 		Rules: []model.Rule{
 			{
@@ -113,7 +110,7 @@ func builtinRuleStrategy() model.Strategy {
 				Action:  model.Action{Type: model.ActionDirect},
 			},
 		},
-		Final: model.Action{Type: model.ActionProxy, GroupID: BuiltinAutoGroupID},
+		Final: model.Action{Type: model.ActionProxy, GroupID: BuiltinFallbackGroupID},
 	}
 }
 

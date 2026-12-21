@@ -47,8 +47,8 @@ type Strategy struct {
 	Final       Action  `json:"final"`
 }
 
-// Group extracts a subset of nodes by name regex and filters, and declares
-// how the kernel picks a member of the group.
+// Group extracts a subset of nodes by name regex and filters, or references
+// other groups, and declares how the kernel picks a member of the group.
 type Group struct {
 	ID            string       `json:"id"`
 	Name          string       `json:"name"`
@@ -60,21 +60,27 @@ type Group struct {
 
 // GroupSource selects which enabled nodes belong to a group. Include
 // regexes are OR-ed; an empty include list matches every node. NodeIDs are
-// always included on top of the filters.
+// always included on top of the filters. GroupIDs reference other library
+// groups whose members are merged into this group.
 type GroupSource struct {
 	IncludeRegex    []string `json:"includeRegex,omitempty"`
 	ExcludeRegex    []string `json:"excludeRegex,omitempty"`
 	SubscriptionIDs []string `json:"subscriptionIds,omitempty"`
 	Protocols       []string `json:"protocols,omitempty"`
 	NodeIDs         []string `json:"nodeIds,omitempty"`
+	GroupIDs        []string `json:"groupIds,omitempty"`
 }
 
-// GroupOptions are the tuning parameters of url-test / fallback groups.
+// GroupOptions are the tuning parameters executed by a composition group:
+// the member picked by "fallback" (always an auto group) is the first
+// available group in Sources order, and auto groups measure their own
+// candidate nodes.
 type GroupOptions struct {
-	URL         string `json:"url,omitempty"`
-	IntervalSec int    `json:"intervalSec,omitempty"`
-	ToleranceMs int    `json:"toleranceMs,omitempty"`
-	TimeoutMs   int    `json:"timeoutMs,omitempty"`
+	URL         string   `json:"url,omitempty"`
+	IntervalSec int      `json:"intervalSec,omitempty"`
+	ToleranceMs int      `json:"toleranceMs,omitempty"`
+	TimeoutMs   int      `json:"timeoutMs,omitempty"`
+	Sources     []string `json:"sources,omitempty"`
 }
 
 // Rule is one ordered routing decision.
@@ -124,6 +130,8 @@ func (g Group) Clone() Group {
 	out.Source.SubscriptionIDs = append([]string(nil), g.Source.SubscriptionIDs...)
 	out.Source.Protocols = append([]string(nil), g.Source.Protocols...)
 	out.Source.NodeIDs = append([]string(nil), g.Source.NodeIDs...)
+	out.Source.GroupIDs = append([]string(nil), g.Source.GroupIDs...)
+	out.Options.Sources = append([]string(nil), g.Options.Sources...)
 	return out
 }
 

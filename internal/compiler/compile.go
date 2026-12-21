@@ -51,6 +51,9 @@ type GroupInfo struct {
 	Type        string   `json:"type"`
 	MemberIDs   []string `json:"memberIds"`
 	MemberNames []string `json:"memberNames"`
+	// Sources are the member group IDs of a fallback (composition) group,
+	// in the order the kernel's selector lists their members.
+	Sources []string `json:"sources,omitempty"`
 }
 
 // CompiledRule is one kernel rule line mapped back to its model rule.
@@ -67,17 +70,20 @@ type Result struct {
 	KernelNames  map[string]string // node ID -> kernel proxy name
 	GroupNames   map[string]string // group ID -> kernel group name
 	Groups       []GroupInfo
-	Rules        []CompiledRule
-	Final        string // kernel target of the MATCH rule
-	FinalGroupID string
-	MixedPort    int
-	ProbePort    int
-	Controller   string
-	TestURL      string
-	Kernel       string
-	TUN          bool
-	AllowLan     bool
-	Warnings     []string
+	// FallbackSources maps a fallback (composition) group ID to its source
+	// group IDs in order.
+	FallbackSources map[string][]string
+	Rules           []CompiledRule
+	Final           string // kernel target of the MATCH rule
+	FinalGroupID    string
+	MixedPort       int
+	ProbePort       int
+	Controller      string
+	TestURL         string
+	Kernel          string
+	TUN             bool
+	AllowLan        bool
+	Warnings        []string
 }
 
 // ValidationError wraps strategy field errors produced before compiling.
@@ -157,6 +163,10 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 		return nil, &ValidationError{Errors: val.Errors}
 	}
 	previews := make(map[string][]node.Node, len(val.Groups))
+	byID := make(map[string]model.Group, len(st.Groups))
+	for _, g := range st.Groups {
+		byID[g.ID] = g
+	}
 	for _, p := range val.Groups {
 		previews[p.GroupID] = p.Nodes
 	}
@@ -210,25 +220,68 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 	}
 
 	res := &Result{
-		StrategyID:   st.ID,
-		StrategyName: st.Name,
-		KernelNames:  nodeNames,
-		GroupNames:   groupNames,
-		FinalGroupID: st.Final.GroupID,
-		MixedPort:    opts.MixedPort,
-		ProbePort:    opts.ProbePort,
-		Controller:   opts.Controller,
-		TestURL:      opts.TestURL,
+		StrategyID:      st.ID,
+		StrategyName:    st.Name,
+		KernelNames:     nodeNames,
+		GroupNames:      groupNames,
+		FallbackSources: map[string][]string{},
+		FinalGroupID:    st.Final.GroupID,
+		MixedPort:       opts.MixedPort,
+		ProbePort:       opts.ProbePort,
+		Controller:      opts.Controller,
+		TestURL:         opts.TestURL,
 	}
 
+	// Kernel groups are flat: every group becomes a selector over concrete
+	// nodes. A select group keeps its persisted selection first; an auto
+	// group is a url-test over its own candidate nodes; a fallback
+	// (composition) group becomes a selector whose member order follows its
+	// sources, so the first available source is used (mihomo select starts
+	// at the first healthy member).
 	groupConfigs := make([]map[string]any, 0, len(st.Groups)+1)
-	for _, g := range st.Groups {
-		members := strategy.ApplySelections(g, previews[g.ID], opts.Selections)
+	emitted := make(map[string]bool, len(st.Groups))
+	var emitGroup func(g model.Group) error
+	emitGroup = func(g model.Group) error {
+		if emitted[g.ID] {
+			return nil
+		}
+		emitted[g.ID] = true
+		members := previews[g.ID]
+		isFallback := strategy.IsFallbackMode(g.Mode)
+		kernelType := "select"
+		if strategy.IsAutoMode(g.Mode) && !isFallback {
+			kernelType = "url-test"
+		} else if !isFallback {
+			members = strategy.ApplySelections(g, members, opts.Selections)
+		}
 		info := GroupInfo{
 			ID:         g.ID,
 			Name:       g.Name,
 			KernelName: groupNames[g.ID],
-			Type:       g.Mode,
+			Type:       kernelType,
+		}
+		if strategy.IsFallbackMode(g.Mode) && len(g.Options.Sources) > 0 {
+			sources := make([]string, 0, len(g.Options.Sources))
+			seen := map[string]bool{}
+			for _, src := range g.Options.Sources {
+				if src == "" || seen[src] {
+					continue
+				}
+				if _, ok := byID[src]; !ok {
+					continue
+				}
+				seen[src] = true
+				sources = append(sources, src)
+			}
+			if len(sources) > 0 {
+				res.FallbackSources[g.ID] = sources
+				info.Sources = sources
+				// The selector must contain the source members in source order,
+				// which is the order previews[g.ID] resolves to.
+				info.MemberIDs = nil
+				info.MemberNames = nil
+				members = orderedFallbackMembers(sources, previews)
+			}
 		}
 		memberKernel := make([]string, 0, len(members))
 		for _, n := range members {
@@ -240,8 +293,43 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 			info.MemberNames = append(info.MemberNames, kn)
 			memberKernel = append(memberKernel, kn)
 		}
+		if len(memberKernel) == 0 {
+			if strategy.IsFallbackMode(g.Mode) {
+				return &ValidationError{Errors: []strategy.FieldError{{
+					Path: "groups", Section: "group", ItemID: g.ID, Index: -1, Field: "options.sources",
+					Message: fmt.Sprintf("代理组「%s」的来源组都没有可用节点", g.Name),
+				}}}
+			}
+			// A source-only region group may have no members yet (no node
+			// from that region); it is skipped and is not emitted to the
+			// kernel. Groups the strategy routes to directly were already
+			// rejected by Validate.
+			emitted[g.ID] = true
+			return nil
+		}
 		res.Groups = append(res.Groups, info)
-		groupConfigs = append(groupConfigs, groupYAML(g, groupNames[g.ID], memberKernel, opts.TestURL))
+		groupConfigs = append(groupConfigs, groupYAML(g, kernelType, groupNames[g.ID], memberKernel, opts.TestURL))
+		return nil
+	}
+	// Emit referenced groups before the groups that reference them.
+	var visitGroup func(g model.Group) error
+	visitGroup = func(g model.Group) error {
+		if emitted[g.ID] {
+			return nil
+		}
+		for _, dep := range strategy.DirectGroupIDs(g) {
+			if dg, ok := byID[dep]; ok {
+				if err := visitGroup(dg); err != nil {
+					return err
+				}
+			}
+		}
+		return emitGroup(g)
+	}
+	for _, g := range st.Groups {
+		if err := visitGroup(g); err != nil {
+			return nil, err
+		}
 	}
 	// The hidden probe group and listener exist in every configuration.
 	probeGroup := map[string]any{
@@ -458,10 +546,10 @@ func probeListener(port int) map[string]any {
 	}
 }
 
-func groupYAML(g model.Group, kernelName string, members []string, defaultURL string) map[string]any {
+func groupYAML(g model.Group, kernelType, kernelName string, members []string, defaultURL string) map[string]any {
 	m := map[string]any{
 		"name":    kernelName,
-		"type":    g.Mode,
+		"type":    kernelType,
 		"proxies": members,
 	}
 	opts := g.Options
@@ -469,25 +557,32 @@ func groupYAML(g model.Group, kernelName string, members []string, defaultURL st
 	if url == "" {
 		url = defaultURL
 	}
-	switch g.Mode {
-	case model.GroupModeURLTest:
+	switch kernelType {
+	case model.GroupModeURLTest, model.GroupModeLoadBalance:
 		m["url"] = url
 		m["interval"] = positiveOr(opts.IntervalSec, strategy.DefaultIntervalSec)
 		m["tolerance"] = positiveOr(opts.ToleranceMs, strategy.DefaultToleranceMs)
 		m["timeout"] = positiveOr(opts.TimeoutMs, strategy.DefaultTimeoutMs)
 		m["lazy"] = true
-	case model.GroupModeFallback:
-		m["url"] = url
-		m["interval"] = positiveOr(opts.IntervalSec, strategy.DefaultIntervalSec)
-		m["timeout"] = positiveOr(opts.TimeoutMs, strategy.DefaultTimeoutMs)
-		m["lazy"] = true
-	case model.GroupModeLoadBalance:
-		m["url"] = url
-		m["interval"] = positiveOr(opts.IntervalSec, strategy.DefaultIntervalSec)
-		m["timeout"] = positiveOr(opts.TimeoutMs, strategy.DefaultTimeoutMs)
-		m["lazy"] = true
 	}
 	return m
+}
+
+// orderedFallbackMembers returns the unique members of the fallback sources
+// in source order. This is the order the compiled selector lists them in, so
+// the first available source is tried first by the kernel.
+func orderedFallbackMembers(sources []string, previews map[string][]node.Node) []node.Node {
+	out := make([]node.Node, 0)
+	seen := map[string]bool{}
+	for _, src := range sources {
+		for _, n := range previews[src] {
+			if !seen[n.ID] {
+				seen[n.ID] = true
+				out = append(out, n)
+			}
+		}
+	}
+	return out
 }
 
 func positiveOr(v, def int) int {
@@ -545,4 +640,29 @@ func SanitizeName(raw string) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// ContainsNode reports whether groupID contains the node (by node ID).
+func (r *Result) ContainsNode(groupID, nodeID string) bool {
+	for _, g := range r.Groups {
+		if g.ID != groupID {
+			continue
+		}
+		for _, id := range g.MemberIDs {
+			if id == nodeID {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// FallbackSourcesFor returns the ordered source group IDs of a fallback
+// (composition) group.
+func (r *Result) FallbackSourcesFor(groupID string) []string {
+	if r == nil || r.FallbackSources == nil {
+		return nil
+	}
+	return r.FallbackSources[groupID]
 }

@@ -58,11 +58,12 @@ export interface Exit {
   actionType: string;
   groupId?: string;
   groupName?: string;
-  mode?: string;
+  groupKind?: string;
   nodeId?: string;
   nodeName?: string;
   nodeSource?: string;
   note?: string;
+  path?: string[];
   candidates?: Candidate[];
 }
 
@@ -97,9 +98,14 @@ export interface GroupDetail {
   usedBy: GroupUsage[];
 }
 
-/** GroupMember maps a group member node to its kernel proxy name. */
+/**
+ * GroupMember maps a group member to its kernel proxy name. GroupID is set
+ * when the member is a referenced group inside a fallback source rather than
+ * a concrete node.
+ */
 export interface GroupMember {
-  nodeId: string;
+  nodeId?: string;
+  groupId?: string;
   name: string;
 }
 
@@ -108,6 +114,7 @@ export interface GroupOptions {
   intervalSec?: number;
   toleranceMs?: number;
   timeoutMs?: number;
+  sources?: string[];
 }
 
 export interface GroupPreview {
@@ -131,6 +138,7 @@ export interface GroupSource {
   subscriptionIds?: string[];
   protocols?: string[];
   nodeIds?: string[];
+  groupIds?: string[];
 }
 
 /** GroupSummary is the list view of one proxy group in the global library. */
@@ -138,12 +146,14 @@ export interface GroupSummary {
   id: string;
   name: string;
   mode: string;
+  kind: string;
   builtin: boolean;
   edited: boolean;
   basedOn?: string;
   memberCount: number;
   usedBy: GroupUsage[];
   updatedAt: number;
+  group: Group;
 }
 
 /** GroupUsage names one strategy that references a group. */

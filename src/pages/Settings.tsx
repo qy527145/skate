@@ -451,7 +451,7 @@ export function Settings() {
               </Field>
               <Field
                 label={t("代理内核")}
-                hint={t("sing-box 不支持负载均衡代理组，故障转移将按自动测优运行；切换内核会重启运行中的代理。")}
+                hint={t("sing-box 不支持负载均衡代理组，会按自动测优运行；切换内核会重启运行中的代理。")}
               >
                 <Select
                   className="w-full"

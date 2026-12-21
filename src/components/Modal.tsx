@@ -14,18 +14,35 @@ export function Modal({
   footer?: ReactNode;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  // Keep the latest onClose in a ref: callers usually pass an inline arrow
+  // function, so depending on it directly would re-run the focus effect on
+  // every render and pull focus back out of the first input while typing.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
-    dialogRef.current?.focus();
+    const root = dialogRef.current;
+    if (!root) return;
+    // Focus the first form control (or the dialog itself if there is none)
+    // so typing can start immediately.
+    const firstField = root.querySelector<HTMLElement>(
+      'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])',
+    );
+    (firstField ?? root).focus();
+    // Select any existing text so typing replaces it.
+    if (firstField instanceof HTMLInputElement && firstField.value) {
+      firstField.select();
+    }
+
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        onClose();
+        onCloseRef.current();
         return;
       }
-      if (e.key !== "Tab" || !dialogRef.current) return;
+      if (e.key !== "Tab") return;
       const focusable = Array.from(
-        dialogRef.current.querySelectorAll<HTMLElement>(
+        root.querySelectorAll<HTMLElement>(
           'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
         ),
       ).filter((el) => el.offsetParent !== null);
@@ -36,7 +53,7 @@ export function Modal({
       const first = focusable[0]!;
       const last = focusable[focusable.length - 1]!;
       const active = document.activeElement;
-      if (e.shiftKey && (active === first || active === dialogRef.current)) {
+      if (e.shiftKey && (active === first || active === root)) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && active === last) {
@@ -49,7 +66,7 @@ export function Modal({
       window.removeEventListener("keydown", onKey);
       previous?.focus?.();
     };
-  }, [onClose]);
+  }, []);
 
   return (
     <div

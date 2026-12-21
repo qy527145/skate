@@ -39,8 +39,16 @@ const GROUP_TYPE_LABEL: Record<string, string> = {
   select: "手动选择",
   "url-test": "自动测优",
   fallback: "故障转移",
-  "load-balance": "负载均衡",
+  "load-balance": "自动测优",
+  selector: "手动选择",
+  urltest: "自动测优",
 };
+
+function kindOfGroup(g: GroupView): "select" | "auto" | "fallback" {
+  if (g.type === "fallback") return "fallback";
+  if (g.type === "url-test" || g.type === "load-balance" || g.type === "urltest") return "auto";
+  return "select";
+}
 
 function DelayBadge({ test }: { test?: NodeTest }) {
   if (!test) return null;
@@ -74,7 +82,8 @@ function GroupRow({
   onSelect: (groupID: string, nodeID: string) => void;
 }) {
   const members = group.members ?? [];
-  const isSelect = group.type === "select";
+  const kind = kindOfGroup(group);
+  const isSelect = kind === "select" || kind === "fallback";
   if (!isSelect) {
     return (
       <li className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0">
@@ -97,16 +106,18 @@ function GroupRow({
       </li>
     );
   }
-  const options = members.map((m) => ({
-    id: m.nodeId,
-    name: m.name,
-    meta: <DelayBadge test={tests[m.nodeId]?.delay} />,
-  }));
+  const options = members
+    .filter((m) => !!m.nodeId)
+    .map((m) => ({
+      id: m.nodeId ?? "",
+      name: m.name,
+      meta: <DelayBadge test={tests[m.nodeId ?? ""]?.delay} />,
+    }));
   return (
     <li className="py-3 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center gap-2">
         <span className="truncate text-[13px] font-medium text-fg">{group.name}</span>
-        <Badge tone="accent">{t("手动选择")}</Badge>
+        <Badge tone={kind === "fallback" ? "ok" : "accent"}>{t(GROUP_TYPE_LABEL[group.type] ?? group.type)}</Badge>
         <span className="text-[11px] text-faint">{t("{n} 个节点", { n: members.length })}</span>
         <span className="ml-auto text-[11px] text-muted">{t("点击节点即可切换")}</span>
       </div>
@@ -365,20 +376,22 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
       const detail: StrategyDetail = await StrategiesService.get(strategyID);
       const previews = new Map((detail.validation.groups ?? []).map((p) => [p.groupId, p.nodes ?? []]));
       const selections = detail.selections ?? {};
-      const groups: GroupView[] = (detail.strategy.groups ?? []).map((g) => {
-        const members = (previews.get(g.id) ?? []).map((n) => ({ nodeId: n.id, name: n.name }));
-        const chosen = selections[g.id] || g.defaultNodeId || members[0]?.nodeId || "";
-        const now = members.find((m) => m.nodeId === chosen)?.name ?? "";
-        return {
-          id: g.id,
-          name: g.name,
-          type: g.mode,
-          now,
-          nowNodeId: chosen,
-          all: members.map((m) => m.name),
-          members,
-        };
-      });
+      const groups: GroupView[] = (detail.strategy.groups ?? [])
+        .filter((g) => g.mode === "select")
+        .map((g) => {
+          const members = (previews.get(g.id) ?? []).map((n) => ({ nodeId: n.id, name: n.name }));
+          const chosen = selections[g.id] || g.defaultNodeId || members[0]?.nodeId || "";
+          const now = members.find((m) => m.nodeId === chosen)?.name ?? "";
+          return {
+            id: g.id,
+            name: g.name,
+            type: g.mode,
+            now,
+            nowNodeId: chosen,
+            all: members.map((m) => m.name),
+            members,
+          };
+        });
       setOfflineGroups(groups);
     } catch {
       setOfflineGroups([]);
@@ -1025,7 +1038,13 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
             </>
           }
         >
-          <div className="space-y-3">
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!portBusy) void savePort();
+            }}
+          >
             <p className="text-[12px] leading-relaxed text-muted">
               {running
                 ? t("代理正在运行，保存后内核会重启并切换到新端口，系统代理状态会自动保留。")
@@ -1039,7 +1058,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
               placeholder="7890"
             />
             {portError && <Alert tone="danger">{portError}</Alert>}
-          </div>
+          </form>
         </Modal>
       )}
     </div>

@@ -17,7 +17,7 @@ func TestGroupsSeededAndListed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) < 12 {
+	if len(list) < 10 {
 		t.Fatalf("group library too small: %d", len(list))
 	}
 	byID := map[string]GroupSummary{}
@@ -25,8 +25,7 @@ func TestGroupsSeededAndListed(t *testing.T) {
 		byID[g.ID] = g
 	}
 	for _, id := range []string{
-		strategy.BuiltinAllGroupID, strategy.BuiltinProxyGroupID,
-		strategy.BuiltinAutoGroupID, strategy.BuiltinFallbackGroupID,
+		strategy.BuiltinAllGroupID, strategy.BuiltinFallbackGroupID,
 		strategy.BuiltinHKGroupID, strategy.BuiltinTWGroupID,
 		strategy.BuiltinJPGroupID, strategy.BuiltinSGGroupID,
 		strategy.BuiltinUSGroupID, strategy.BuiltinKRGroupID,
@@ -40,6 +39,14 @@ func TestGroupsSeededAndListed(t *testing.T) {
 	if byID[strategy.BuiltinAllGroupID].MemberCount != 2 {
 		t.Fatalf("all-nodes members = %d", byID[strategy.BuiltinAllGroupID].MemberCount)
 	}
+	// The consolidated fallback chain resolves to all nodes when no region
+	// matches.
+	if byID[strategy.BuiltinFallbackGroupID].Kind != strategy.GroupKindFallback {
+		t.Fatalf("fallback kind = %q", byID[strategy.BuiltinFallbackGroupID].Kind)
+	}
+	if byID[strategy.BuiltinAllGroupID].Kind != strategy.GroupKindSelect {
+		t.Fatalf("all-nodes kind = %q", byID[strategy.BuiltinAllGroupID].Kind)
+	}
 	// Region presets stay in the library even when no node matches.
 	if byID[strategy.BuiltinHKGroupID].MemberCount != 0 {
 		t.Fatalf("hk members = %d", byID[strategy.BuiltinHKGroupID].MemberCount)
@@ -50,6 +57,11 @@ func TestGroupsSeededAndListed(t *testing.T) {
 	}
 	if !d.Validation.Valid || len(d.Validation.Warnings) != 1 {
 		t.Fatalf("empty region group should warn, not fail: %+v", d.Validation)
+	}
+	// The fallback chain references region presets, so they are listed as
+	// used by another group and cannot be deleted until the reference goes.
+	if len(byID[strategy.BuiltinHKGroupID].UsedBy) == 0 {
+		t.Fatalf("hk group usedBy = %+v", byID[strategy.BuiltinHKGroupID].UsedBy)
 	}
 }
 
@@ -71,7 +83,7 @@ func TestGroupsSaveCopyRestoreDelete(t *testing.T) {
 		t.Fatalf("reserved name accepted: %+v", reserved)
 	}
 	// Duplicate names are rejected case-insensitively.
-	dup := svc.Save(model.Group{Name: "自动选择", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}})
+	dup := svc.Save(model.Group{Name: "香港", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}})
 	if dup.OK || !strings.Contains(dup.Error, "已存在") {
 		t.Fatalf("duplicate name accepted: %+v", dup)
 	}
@@ -223,4 +235,103 @@ func TestGroupsMigrateLegacyEmbeddedGroups(t *testing.T) {
 	if len(doc.Groups) != 0 {
 		t.Fatalf("stored strategy still embeds groups: %+v", doc.Groups)
 	}
+}
+
+// TestGroupsReferenceAndCycle: an auto group can reference other groups and
+// merges their members; a cycle is rejected; a select group cannot reference
+// groups; a referenced group cannot be deleted.
+func TestGroupsReferenceAndCycle(t *testing.T) {
+	core, _ := newRuntimeTestCore(t)
+	svc := NewGroupsService(core)
+	a := svc.Save(model.Group{Name: "A 来源", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"A$"}}})
+	if !a.OK {
+		t.Fatalf("save A: %+v", a)
+	}
+	// Auto group that references the select group: members merge.
+	merged := svc.Save(model.Group{
+		Name:   "合并组",
+		Mode:   model.GroupModeURLTest,
+		Source: model.GroupSource{IncludeRegex: []string{"B$"}, GroupIDs: []string{a.Detail.Group.ID}},
+	})
+	if !merged.OK {
+		t.Fatalf("save merged: %+v", merged)
+	}
+	if len(merged.Detail.Validation.Preview) != 2 {
+		t.Fatalf("merged preview = %+v", merged.Detail.Validation.Preview)
+	}
+	// A select group cannot reference groups.
+	badSel := svc.Save(model.Group{Name: "选择引用", Mode: model.GroupModeSelect, Source: model.GroupSource{GroupIDs: []string{a.Detail.Group.ID}}})
+	if badSel.OK {
+		t.Fatal("select group with groupIds accepted")
+	}
+	// Cycle: an auto group referencing merged, which already references A;
+	// then A referencing merged back would form A → merged → A. A select
+	// group cannot hold group references, so build the cycle between two
+	// auto groups.
+	b2 := svc.Save(model.Group{Name: "B 自动", Mode: model.GroupModeURLTest, Source: model.GroupSource{IncludeRegex: []string{"B$"}}})
+	if !b2.OK {
+		t.Fatalf("save b2: %+v", b2)
+	}
+	a2 := svc.Save(model.Group{Name: "A 自动", Mode: model.GroupModeURLTest, Source: model.GroupSource{IncludeRegex: []string{"A$"}, GroupIDs: []string{b2.Detail.Group.ID}}})
+	if !a2.OK {
+		t.Fatalf("save a2: %+v", a2)
+	}
+	b2Doc, _ := svc.Get(b2.Detail.Group.ID)
+	b2Doc.Group.Source.GroupIDs = []string{a2.Detail.Group.ID}
+	cyc := svc.Save(b2Doc.Group)
+	if cyc.OK || !strings.Contains(allErrorText(cyc.Detail.Validation), "循环") {
+		t.Fatalf("cycle accepted: %+v", cyc.Error)
+	}
+	// Self reference is rejected through the draft validation path.
+	selfV := svc.Validate(model.Group{ID: "draft", Name: "自引用", Mode: model.GroupModeURLTest, Source: model.GroupSource{GroupIDs: []string{"draft"}}})
+	if selfV.Valid || !strings.Contains(allErrorText(selfV), "自身") {
+		t.Fatalf("self reference accepted: %+v", selfV.Errors)
+	}
+	// Unknown reference is rejected.
+	unknown := svc.Save(model.Group{Name: "未知引用", Mode: model.GroupModeURLTest, Source: model.GroupSource{GroupIDs: []string{"missing"}}})
+	if unknown.OK || !strings.Contains(firstErrorText(unknown.Detail.Validation), "不存在") {
+		t.Fatalf("unknown reference accepted: %+v", unknown)
+	}
+	// The referenced group cannot be deleted while another group uses it.
+	if err := svc.Delete(a.Detail.Group.ID); err == nil || !strings.Contains(err.Error(), "合并组") {
+		t.Fatalf("delete referenced group err = %v", err)
+	}
+	// Fallback composition: ordered sources, members merged in source order.
+	fb := svc.Save(model.Group{
+		Name:    "我的故障转移",
+		Mode:    model.GroupModeFallback,
+		Options: model.GroupOptions{Sources: []string{merged.Detail.Group.ID, a.Detail.Group.ID}},
+	})
+	if !fb.OK {
+		t.Fatalf("save fallback: %+v", fb)
+	}
+	if len(fb.Detail.Validation.Preview) != 2 {
+		t.Fatalf("fallback preview = %+v", fb.Detail.Validation.Preview)
+	}
+	// Items of a fallback group are its sources, not node filters.
+	list, _ := svc.List()
+	var fbSummary *GroupSummary
+	for i := range list {
+		if list[i].ID == fb.Detail.Group.ID {
+			fbSummary = &list[i]
+		}
+	}
+	if fbSummary == nil || fbSummary.Kind != strategy.GroupKindFallback || fbSummary.MemberCount != 2 {
+		t.Fatalf("fallback summary = %+v", fbSummary)
+	}
+}
+
+func allErrorText(v strategy.GroupValidation) string {
+	out := ""
+	for _, e := range v.Errors {
+		out += e.Message + "\n"
+	}
+	return out
+}
+
+func firstErrorText(v strategy.GroupValidation) string {
+	if len(v.Errors) == 0 {
+		return ""
+	}
+	return v.Errors[0].Message
 }

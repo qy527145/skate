@@ -24,7 +24,7 @@ func TestRuleTestBuiltinChainAndExitOffline(t *testing.T) {
 		t.Fatalf("input/resolved = %+v / %+v", res.Input, res.Resolved)
 	}
 	ev := res.Evaluation
-	if !ev.UsedFinal || ev.HitIndex != -1 || ev.Action.GroupID != strategy.BuiltinAutoGroupID {
+	if !ev.UsedFinal || ev.HitIndex != -1 || ev.Action.GroupID != strategy.BuiltinFallbackGroupID {
 		t.Fatalf("eval = %+v", ev)
 	}
 	if !ev.SkippedIP {
@@ -36,11 +36,17 @@ func TestRuleTestBuiltinChainAndExitOffline(t *testing.T) {
 	if ev.Steps[0].Status != "skipped" || ev.Steps[1].Status != "miss" || ev.Steps[2].Status != "skipped" {
 		t.Fatalf("statuses = %+v", ev.Steps)
 	}
-	if res.Exit.ActionType != "proxy" || res.Exit.GroupID != strategy.BuiltinAutoGroupID || res.Exit.Mode != model.GroupModeURLTest {
+	// The final exit is the fallback chain 全部节点 → 香港 → 日本 → 美国.
+	// Offline none of the region sources match the test nodes, so the chain
+	// resolves to 全部节点 (select) and picks the first enabled node.
+	if res.Exit.ActionType != "proxy" || res.Exit.GroupID != strategy.BuiltinFallbackGroupID || res.Exit.GroupKind != strategy.GroupKindFallback {
 		t.Fatalf("exit = %+v", res.Exit)
 	}
-	if res.Exit.NodeID != "" || !strings.Contains(res.Exit.Note, "离线") || len(res.Exit.Candidates) != 2 {
-		t.Fatalf("offline url-test exit = %+v", res.Exit)
+	if len(res.Exit.Path) != 2 || res.Exit.Path[0] != "故障转移" || res.Exit.Path[1] != "全部节点" {
+		t.Fatalf("fallback path = %+v", res.Exit.Path)
+	}
+	if res.Exit.NodeID == "" || res.Exit.NodeSource != "first" || len(res.Exit.Candidates) != 2 {
+		t.Fatalf("fallback exit = %+v", res.Exit)
 	}
 
 	// An IP literal hits the LAN CIDR rule directly and resolves normally.

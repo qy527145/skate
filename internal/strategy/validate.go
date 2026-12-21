@@ -67,6 +67,7 @@ func Validate(s model.Strategy, nodes []node.Node) Validation {
 
 	groupIDs := map[string]bool{}
 	nameSeen := map[string]int{}
+	scope := make(map[string]model.Group, len(s.Groups))
 	for i := range s.Groups {
 		g := s.Groups[i]
 		base := fmt.Sprintf("groups[%d]", i)
@@ -76,6 +77,7 @@ func Validate(s model.Strategy, nodes []node.Node) Validation {
 				add("group", i, id, base+".id", "id", "代理组 ID 重复")
 			} else {
 				groupIDs[id] = true
+				scope[id] = g
 			}
 		}
 		name := strings.TrimSpace(g.Name)
@@ -87,7 +89,32 @@ func Validate(s model.Strategy, nodes []node.Node) Validation {
 				nameSeen[key] = i
 			}
 		}
-		issues, warns, members := checkGroup(g, nodes, true, fmt.Sprintf("第 %d 个组", i+1))
+	}
+	lookup := func() []model.Group { return s.Groups }
+	directUsed := map[string]bool{}
+	for _, r := range s.Rules {
+		if r.Enabled && proxyGroupID(r.Action) != "" {
+			directUsed[proxyGroupID(r.Action)] = true
+		}
+	}
+	if proxyGroupID(s.Final) != "" {
+		directUsed[proxyGroupID(s.Final)] = true
+	}
+	graph := BuildGroupGraph(s.Groups)
+	cycleIDs := make(map[string]bool, len(graph.Cycles))
+	for _, id := range graph.Cycles {
+		cycleIDs[id] = true
+	}
+	for i := range s.Groups {
+		g := s.Groups[i]
+		base := fmt.Sprintf("groups[%d]", i)
+		id := strings.TrimSpace(g.ID)
+		emptyIsError := groupDirectOrSole(s, g, directUsed)
+		issues, warns, members := checkGroup(g, nodes, emptyIsError, fmt.Sprintf("第 %d 个组", i+1), scope, lookup)
+		if cycleIDs[id] {
+			issues = append(issues, groupIssue{path: "source.groupIds", field: "source.groupIds", message: "代理组之间的引用形成了循环，无法确定执行顺序"})
+		}
+		_ = base
 		for _, is := range issues {
 			path := base
 			if is.path != "" {
@@ -139,6 +166,36 @@ func Validate(s model.Strategy, nodes []node.Node) Validation {
 	return v
 }
 
+// groupDirectOrSole decides whether an empty group is an error for this
+// strategy. A group the strategy routes traffic to directly must have
+// members. A source-only group (one that only feeds another group) may
+// match nothing and be skipped at runtime, so it only warns — unless every
+// other source is empty too, in which case the fallback has nothing to use.
+func groupDirectOrSole(s model.Strategy, g model.Group, directUsed map[string]bool) bool {
+	if directUsed[g.ID] {
+		return true
+	}
+	for _, other := range s.Groups {
+		if other.ID == g.ID {
+			continue
+		}
+		if other.ID == "" {
+			continue
+		}
+		// Only direct-use groups count; every non-direct group being empty
+		// means a fallback chain with nothing to use, so any empty source
+		// would make the whole strategy unusable.
+		if directUsed[other.ID] {
+			continue
+		}
+		return false
+	}
+	// Every group is a source-only group: empty membership is acceptable as
+	// long as at least one other source has members, which the fallback
+	// runtime handles by skipping empty sources.
+	return false
+}
+
 type groupIssue struct {
 	path    string
 	field   string
@@ -149,7 +206,7 @@ type groupIssue struct {
 // emptyIsError controls whether empty membership is an error (a strategy that
 // references the group cannot be applied) or a warning (the group library
 // keeps presets that may match nodes later).
-func checkGroup(g model.Group, nodes []node.Node, emptyIsError bool, fallbackLabel string) (issues []groupIssue, warnings []groupIssue, members []node.Node) {
+func checkGroup(g model.Group, nodes []node.Node, emptyIsError bool, fallbackLabel string, scope map[string]model.Group, lookup GroupLookup) (issues []groupIssue, warnings []groupIssue, members []node.Node) {
 	add := func(path, field, message string) {
 		issues = append(issues, groupIssue{path: path, field: field, message: message})
 	}
@@ -182,6 +239,12 @@ func checkGroup(g model.Group, nodes []node.Node, emptyIsError bool, fallbackLab
 			add("options.url", "options.url", err.Error())
 		}
 	}
+	if mode == model.GroupModeSelect && len(g.Options.Sources) > 0 {
+		add("options.sources", "options.sources", "只有故障转移组可以设置直连来源")
+	}
+	if mode == model.GroupModeSelect && len(g.Source.GroupIDs) > 0 {
+		add("source.groupIds", "source.groupIds", "手动选择组不能引用其它代理组，请改用节点筛选，或改为自动测优 / 故障转移组")
+	}
 	regexOK := true
 	for j, p := range g.Source.IncludeRegex {
 		field := fmt.Sprintf("source.includeRegex[%d]", j)
@@ -207,20 +270,30 @@ func checkGroup(g model.Group, nodes []node.Node, emptyIsError bool, fallbackLab
 			regexOK = false
 		}
 	}
-	if regexOK {
-		if m, err := ResolveGroup(g, nodes); err == nil {
+	// Group references: must exist, be unique and not form cycles. Cycles are
+	// rejected by the caller through groupGraphIssues; this only checks local
+	// shape (existing ids, duplicates, self reference).
+	refOK := checkGroupRefs(g, scope, add)
+	if regexOK && refOK {
+		if m, err := ResolveGroup(g, nodes, lookup); err == nil {
 			members = m
 		}
 	}
 	if members == nil {
 		members = []node.Node{}
 	}
-	if regexOK && len(members) == 0 {
+	if regexOK && refOK && len(members) == 0 {
 		label := name
 		if label == "" {
 			label = fallbackLabel
 		}
-		issue := groupIssue{field: "source", message: fmt.Sprintf("代理组「%s」没有匹配到任何启用的节点，请调整包含正则或先启用节点", label)}
+		field := "source"
+		msg := fmt.Sprintf("代理组「%s」没有匹配到任何启用的节点，请调整包含正则或先启用节点", label)
+		if mode == model.GroupModeFallback {
+			field = "options.sources"
+			msg = fmt.Sprintf("代理组「%s」的来源组都没有可用节点，请先添加来源代理组或启用节点", label)
+		}
+		issue := groupIssue{path: field, field: field, message: msg}
 		if emptyIsError {
 			issues = append(issues, issue)
 		} else {
@@ -228,6 +301,48 @@ func checkGroup(g model.Group, nodes []node.Node, emptyIsError bool, fallbackLab
 		}
 	}
 	return issues, warnings, members
+}
+
+// checkGroupRefs validates the group references of one group: referenced
+// groups must exist in scope, must not be repeated and must not point at the
+// group itself. Cycles are detected separately with GroupGraph.
+func checkGroupRefs(g model.Group, scope map[string]model.Group, add func(path, field, message string)) bool {
+	ok := true
+	seen := map[string]bool{}
+	check := func(ids []string, path, field string) {
+		for j, raw := range ids {
+			id := strings.TrimSpace(raw)
+			p := fmt.Sprintf("%s[%d]", path, j)
+			if id == "" {
+				add(p, field, "引用的代理组不能为空")
+				ok = false
+				continue
+			}
+			if id == g.ID {
+				add(p, field, "代理组不能引用自身")
+				ok = false
+				continue
+			}
+			if scope != nil {
+				if _, exists := scope[id]; !exists {
+					add(p, field, "引用的代理组不存在，请重新选择")
+					ok = false
+					continue
+				}
+			}
+			if seen[id] {
+				add(p, field, "同一个代理组重复引用")
+				ok = false
+				continue
+			}
+			seen[id] = true
+		}
+	}
+	check(g.Source.GroupIDs, "source.groupIds", "source.groupIds")
+	if mode := strings.ToLower(strings.TrimSpace(g.Mode)); mode == model.GroupModeFallback {
+		check(g.Options.Sources, "options.sources", "options.sources")
+	}
+	return ok
 }
 
 // GroupValidation is the result of validating one group from the group
@@ -243,9 +358,44 @@ type GroupValidation struct {
 // Empty membership is a warning here; a strategy referencing the group
 // reports it as an error.
 func ValidateGroup(g model.Group, nodes []node.Node) GroupValidation {
+	return ValidateGroupIn(g, nodes, nil)
+}
+
+// ValidateGroupIn validates g as a member of the group library. scope holds
+// every group of the library (including g) so group references can be
+// checked and resolved; nil means references are not resolved.
+func ValidateGroupIn(g model.Group, nodes []node.Node, library []model.Group) GroupValidation {
 	v := GroupValidation{Errors: []FieldError{}, Preview: []node.Node{}}
 	id := strings.TrimSpace(g.ID)
-	issues, warns, members := checkGroup(g, nodes, false, "该代理组")
+	var scope map[string]model.Group
+	var lookup GroupLookup
+	lib := library
+	if lib != nil {
+		replaced := false
+		for i := range lib {
+			if id != "" && lib[i].ID == id {
+				lib[i] = g
+				replaced = true
+			}
+		}
+		if !replaced && id != "" {
+			lib = append(append([]model.Group(nil), lib...), g)
+		}
+		scope = make(map[string]model.Group, len(lib))
+		for _, x := range lib {
+			scope[x.ID] = x
+		}
+		lookup = func() []model.Group { return lib }
+	}
+	issues, warns, members := checkGroup(g, nodes, false, "该代理组", scope, lookup)
+	if id != "" {
+		for _, cycleID := range BuildGroupGraph(lib).Cycles {
+			if cycleID == id {
+				issues = append(issues, groupIssue{path: "source.groupIds", field: "source.groupIds", message: "代理组之间的引用形成了循环，无法确定执行顺序"})
+				break
+			}
+		}
+	}
 	for _, is := range issues {
 		path := is.path
 		if path == "" {
@@ -487,10 +637,24 @@ func NormalizeGroup(g *model.Group) {
 	g.Source.ExcludeRegex = TrimAll(g.Source.ExcludeRegex)
 	g.Source.SubscriptionIDs = TrimAll(g.Source.SubscriptionIDs)
 	g.Source.NodeIDs = TrimAll(g.Source.NodeIDs)
+	g.Source.GroupIDs = uniqueStrings(TrimAll(g.Source.GroupIDs))
 	g.Source.Protocols = lowerAll(TrimAll(g.Source.Protocols))
 	g.Options.URL = strings.TrimSpace(g.Options.URL)
+	if g.Mode == model.GroupModeFallback {
+		g.Options.Sources = uniqueStrings(TrimAll(g.Options.Sources))
+		// A fallback group is a composition node: it does not filter nodes
+		// itself, its sources decide the members.
+		g.Options.URL = ""
+		g.Options.IntervalSec = 0
+		g.Options.ToleranceMs = 0
+		g.Options.TimeoutMs = 0
+		g.Source = model.GroupSource{}
+		g.DefaultNodeID = ""
+		return
+	}
+	g.Options.Sources = nil
 	switch g.Mode {
-	case model.GroupModeURLTest, model.GroupModeFallback, model.GroupModeLoadBalance:
+	case model.GroupModeURLTest, model.GroupModeLoadBalance:
 		if g.Options.URL == "" {
 			g.Options.URL = DefaultTestURL
 		}
@@ -506,6 +670,22 @@ func NormalizeGroup(g *model.Group) {
 	default:
 		g.Options = model.GroupOptions{}
 	}
+}
+
+func uniqueStrings(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
 }
 
 func normalizeRule(r *model.Rule) {

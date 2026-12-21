@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"skate/internal/model"
+	"skate/internal/node"
 	"skate/internal/strategy"
 )
 
@@ -577,25 +578,38 @@ func (s *StrategiesService) SelectNode(strategyID, groupID, nodeID string) error
 	if group == nil {
 		return fmt.Errorf("代理组不存在：%s", groupID)
 	}
-	if group.Mode != model.GroupModeSelect {
-		return errors.New("只有手动选择分组可以指定节点")
-	}
 	nodes, err := NewNodesService(s.core).ListNodes()
 	if err != nil {
 		return err
 	}
-	members, err := strategy.ResolveGroup(*group, nodes)
+	lookup := func() []model.Group { return row.Data.Groups }
+	// A fallback (composition) group delegates its choice to the first
+	// source that contains the node.
+	target := group
+	if strategy.IsFallbackMode(group.Mode) {
+		for _, srcID := range group.Options.Sources {
+			for i := range row.Data.Groups {
+				src := row.Data.Groups[i]
+				if src.ID != srcID || strategy.IsFallbackMode(src.Mode) {
+					continue
+				}
+				if members, err := strategy.ResolveGroup(src, nodes, lookup); err == nil && containsNode(members, nodeID) {
+					target = &src
+				}
+				break
+			}
+			if target != group {
+				break
+			}
+		}
+	} else if target.Mode != model.GroupModeSelect && !strategy.IsAutoMode(target.Mode) {
+		return errors.New("只有手动选择或自动测优分组可以指定节点")
+	}
+	members, err := strategy.ResolveGroup(*target, nodes, lookup)
 	if err != nil {
 		return err
 	}
-	found := false
-	for _, n := range members {
-		if n.ID == nodeID {
-			found = true
-			break
-		}
-	}
-	if !found {
+	if !containsNode(members, nodeID) {
 		return errors.New("所选节点不在该代理组中")
 	}
 	if strategyID == s.core.activeStrategyID() && s.core.rtm.status().Running {
@@ -610,4 +624,13 @@ func (s *StrategiesService) SelectNode(strategyID, groupID, nodeID string) error
 	_, err = stDB.DB().Exec(`INSERT INTO strategy_selections(strategy_id,group_id,node_id) VALUES(?,?,?)
 		ON CONFLICT(strategy_id,group_id) DO UPDATE SET node_id=excluded.node_id`, strategyID, groupID, nodeID)
 	return err
+}
+
+func containsNode(list []node.Node, id string) bool {
+	for _, n := range list {
+		if n.ID == id {
+			return true
+		}
+	}
+	return false
 }

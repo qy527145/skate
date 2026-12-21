@@ -175,7 +175,7 @@ func TestRuntimeStartSelectStrategyStop(t *testing.T) {
 	if st.Strategy != strategy.BuiltinRuleID || st.MixedPort != mixedPort {
 		t.Fatalf("after strategy switch = %+v", st)
 	}
-	if len(st.Groups) != 1 || st.Groups[0].ID != strategy.BuiltinAutoGroupID {
+	if len(st.Groups) == 0 || st.Groups[len(st.Groups)-1].ID != strategy.BuiltinFallbackGroupID {
 		t.Fatalf("rule groups = %+v", st.Groups)
 	}
 	if body, err := requestThroughProxy(mixedPort, "http://target.invalid/"); err != nil || !strings.HasPrefix(body, "via ") {

@@ -565,6 +565,52 @@ const EN: Record<string, string> = {
   "规则从上到下依次匹配，命中第一条后按它的动作转发；可拖动左侧 ⋮⋮ 调整顺序。出口可选择任意代理组。": "Rules match from top to bottom; the first match applies. Drag ⋮⋮ on the left to reorder. Any proxy group can be the exit.",
   // Inline node list and LAN host hints
   "其他设备可用 {host}:{port} 连接": "Other devices can connect via {host}:{port}",
+  // Simplified group model & nodes page
+  "超时": "Timeout",
+  "代理组描述「出口用什么节点」；策略描述「什么流量走哪个出口」。内置组可以直接复制后改成自己的规则。":
+    "Groups decide which nodes an exit uses; strategies decide which traffic takes which exit. Duplicate a built-in group to make it your own.",
+  "按节点筛选或引用其它组来构建出口，再决定组内如何选择节点。策略的规则和默认出口直接引用这里的代理组。":
+    "Build an exit by filtering nodes or referencing other groups, then choose how the group picks a node. Rules and the final exit reference groups from here.",
+  "决定这个组如何从成员里选出一个出口。": "Decides how the group picks an exit from its members.",
+
+  "手动选择组不能引用其它代理组": "A select group cannot reference other groups",
+  "来源组（按顺序）": "Source groups (in order)",
+  "从上到下依次尝试，流量使用第一个可用的来源组里的当前节点。来源组可以是手动选择或自动测优组。":
+    "Tried top to bottom; traffic uses the current node of the first available source. Sources can be select or auto groups.",
+  "还没有来源组，点击下方按钮添加。": "No source groups yet. Add one below.",
+  "添加来源组": "Add source group",
+  "执行顺序：": "Order:",
+  "这些来源组目前都没有可用节点。请先为来源组添加节点或调整它们的来源。":
+    "None of these source groups has a usable node right now. Add nodes to the sources or adjust their sources.",
+  "被这些代理组引用：": "Referenced by these groups:",
+  "被 {n} 处引用": "Used in {n} places",
+  "代理组正被引用，无法删除": "The group is referenced and cannot be deleted",
+  "代理组之间的引用形成了循环，无法确定执行顺序": "Group references form a cycle; the evaluation order cannot be determined",
+  "只有故障转移组可以设置直连来源": "Only fallback groups can set source groups",
+  "引用其它代理组": "Reference other groups",
+  "引用代理组": "Reference group",
+  "引用组的成员会加入本组；被引用的组不能再引用本组，否则会校验为循环引用。":
+    "Members of referenced groups join this group. A referenced group cannot reference this group back; that would be a cycle.",
+  "没有可添加的代理组": "No groups available to add",
+  "成员预览": "Member preview",
+  "实时计算这个组最终包含的启用节点。": "Live preview of the enabled nodes this group contains.",
+  "在成员中搜索…": "Search members…",
+  "还没有可选的节点，先在下方添加节点来源。": "No nodes to choose from yet. Add a node source below.",
+  "节点来源": "Node sources",
+  "可以用正则、订阅、协议筛选节点，也可以引用其它代理组；这些来源的结果会合并去重。":
+    "Filter nodes by regex, subscription and protocol, or reference other groups; results are merged and deduplicated.",
+  "默认选中节点在总览页、规则测试里都会作为这个组的初始出口。":
+    "The default node is the initial exit of this group on the Overview page and in rule tests.",
+  "被引用的组不能再引用本组（保存时会校验循环引用）。":
+    "A source group cannot reference this group back; cycles are rejected on save.",
+  "测试此节点": "Test this node",
+  "更多操作": "More actions",
+  "勾选要测试的节点，再选择测试方式（未勾选则测试全部启用节点）。行尾的数字为最近一次延迟测试结果，失败时显示红色提示。":
+    "Tick the nodes to test, then pick a test (all enabled nodes when nothing is ticked). The number on the right is the latest latency result; failures show in red.",
+  "sing-box 不支持负载均衡代理组，会按自动测优运行；切换内核会重启运行中的代理。":
+    "sing-box does not support load-balance groups and runs them as auto (url-test); switching cores restarts a running proxy.",
+  "模块": "Module",
+
   "点击节点即可切换": "Click a node to switch",
   "点击列表中的节点即可设为默认": "Click a node in the list to set it as default",
   "局域网可见：其他设备可通过 {host}:{port} 使用代理。": "LAN visible: other devices can use the proxy at {host}:{port}.",

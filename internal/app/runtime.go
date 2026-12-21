@@ -45,10 +45,13 @@ const (
 	defaultSpeedTestURL = "https://speed.cloudflare.com/__down?bytes=25000000"
 )
 
-// GroupMember maps a group member node to its kernel proxy name.
+// GroupMember maps a group member to its kernel proxy name. GroupID is set
+// when the member is a referenced group inside a fallback source rather than
+// a concrete node.
 type GroupMember struct {
-	NodeID string `json:"nodeId"`
-	Name   string `json:"name"`
+	NodeID  string `json:"nodeId,omitempty"`
+	GroupID string `json:"groupId,omitempty"`
+	Name    string `json:"name"`
 }
 
 // GroupView describes one proxy group of the running strategy.
@@ -845,7 +848,9 @@ func (r *runtimeManager) startPreparedLocked(rt kernelRuntime, plan *compiler.Re
 }
 
 // selectNode switches a select group of the active strategy to the given
-// node ID through the kernel controller.
+// node ID through the kernel controller. A fallback (composition) group is
+// resolved to its source group holding the node; the node is selected inside
+// the source that the failure chain reaches first.
 func (r *runtimeManager) selectNode(groupID, nodeID string) error {
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
@@ -857,17 +862,22 @@ func (r *runtimeManager) selectNode(groupID, nodeID string) error {
 	if !running || plan == nil || rt == nil {
 		return errors.New("代理未运行")
 	}
-	kernelGroup, ok := plan.GroupNames[groupID]
-	if !ok {
-		return fmt.Errorf("代理组不存在：%s", groupID)
-	}
 	kernelNode, ok := plan.KernelNames[nodeID]
 	if !ok {
 		return errors.New("所选节点不在内核配置中")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return rt.Select(ctx, kernelGroup, kernelNode)
+	if _, ok := plan.GroupNames[groupID]; ok {
+		return rt.Select(ctx, plan.GroupNames[groupID], kernelNode)
+	}
+	for _, src := range plan.FallbackSourcesFor(groupID) {
+		if _, ok := plan.GroupNames[src]; !ok || !plan.ContainsNode(src, nodeID) {
+			continue
+		}
+		return rt.Select(ctx, plan.GroupNames[src], kernelNode)
+	}
+	return fmt.Errorf("代理组不存在：%s", groupID)
 }
 
 func (r *runtimeManager) setSystemProxy(enabled bool) (RuntimeStatus, error) {

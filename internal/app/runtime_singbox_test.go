@@ -77,8 +77,17 @@ func TestRuntimeWithSingBoxKernel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("set rule strategy: %v", err)
 	}
-	if st.Strategy != strategy.BuiltinRuleID || st.MixedPort != mixedPort || len(st.Groups) != 1 || st.Groups[0].ID != strategy.BuiltinAutoGroupID {
+	if st.Strategy != strategy.BuiltinRuleID || st.MixedPort != mixedPort || len(st.Groups) == 0 {
 		t.Fatalf("rule status = %+v", st)
+	}
+	hasFallback := false
+	for _, g := range st.Groups {
+		if g.ID == strategy.BuiltinFallbackGroupID {
+			hasFallback = true
+		}
+	}
+	if !hasFallback {
+		t.Fatalf("rule groups = %+v", st.Groups)
 	}
 	if body, err := requestThroughProxy(mixedPort, "http://target.invalid/"); err != nil || !strings.HasPrefix(body, "via ") {
 		t.Fatalf("through rule strategy = %q, %v", body, err)
@@ -184,7 +193,7 @@ func TestReloadSwitchesKernelWhileRunning(t *testing.T) {
 	}
 }
 
-func TestSingBoxRejectsLoadBalanceStrategy(t *testing.T) {
+func TestSingBoxLoadBalanceEnabledGroup(t *testing.T) {
 	requireSingBox(t)
 	core, _ := newRuntimeTestCore(t)
 	if err := core.setSetting(settingKernel, compiler.KernelSingBox); err != nil {
@@ -202,11 +211,13 @@ func TestSingBoxRejectsLoadBalanceStrategy(t *testing.T) {
 		t.Fatalf("save load-balance group: %s", res.Error)
 	}
 	rt := NewRuntimeService(core)
-	if _, err := rt.Start(strategy.BuiltinGlobalID, false); err == nil || !strings.Contains(err.Error(), "负载均衡") {
+	st, err := rt.Start(strategy.BuiltinGlobalID, false)
+	if err != nil {
 		t.Fatalf("start load-balance strategy err = %v", err)
 	}
-	if st := rt.Status(); st.Running {
-		t.Fatalf("kernel should not run: %+v", st)
+	defer rt.Stop()
+	if !st.Running {
+		t.Fatalf("kernel should run with urltest fallback: %+v", st)
 	}
 }
 

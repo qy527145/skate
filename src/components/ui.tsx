@@ -191,11 +191,19 @@ export function PortInput({
         value={value}
         disabled={disabled}
         inputMode="numeric"
+        pattern="[0-9]*"
         autoComplete="off"
         spellCheck={false}
         aria-label={ariaLabel}
         placeholder={placeholder}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => onChange(e.target.value.replace(/[^0-9]/g, "").slice(0, 5))}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !disabled) {
+            e.preventDefault();
+            const form = e.currentTarget.closest("form");
+            if (form) form.requestSubmit();
+          }
+        }}
         className="min-w-0 flex-1 bg-transparent py-0 pr-3 pl-1.5 font-mono text-[13px] tabular-nums text-fg outline-none placeholder:text-faint disabled:cursor-not-allowed"
       />
     </div>

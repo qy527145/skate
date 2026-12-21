@@ -70,6 +70,7 @@ function sourceLabel(source?: string): string {
 }
 
 function ExitCard({ exit }: { exit: Exit }) {
+  const path = exit.path ?? [];
   return (
     <div className="rounded-xl border border-line bg-panel-2/40 p-3.5">
       <div className="flex flex-wrap items-center gap-2">
@@ -77,6 +78,16 @@ function ExitCard({ exit }: { exit: Exit }) {
         {exit.actionType === "proxy" ? (
           <>
             <Badge tone="accent">{exit.groupName || t("代理组")}</Badge>
+            {path.length > 1 && (
+              <>
+                {path.slice(1).map((name, i) => (
+                  <span key={i} className="inline-flex items-center gap-2">
+                    <Icon name="chevronRight" className="size-3.5 text-faint" />
+                    <Badge tone="neutral">{name}</Badge>
+                  </span>
+                ))}
+              </>
+            )}
             {exit.nodeName ? (
               <>
                 <Icon name="chevronRight" className="size-3.5 text-faint" />

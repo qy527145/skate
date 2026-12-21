@@ -71,9 +71,8 @@ func TestCompileSingBoxBuiltinRule(t *testing.T) {
 	if res.Kernel != KernelSingBox {
 		t.Fatalf("kernel = %q", res.Kernel)
 	}
-	if len(res.Warnings) == 0 {
-		t.Fatalf("expected a warning for fallback downgrade")
-	}
+	// The fallback chain is compiled into a plain selector, so no downgrade
+	// warning is needed any more.
 
 	inbounds, _ := root["inbounds"].([]any)
 	if len(inbounds) != 2 {
@@ -104,8 +103,9 @@ func TestCompileSingBoxBuiltinRule(t *testing.T) {
 	if probeOutbound == nil || probeOutbound["type"] != "selector" {
 		t.Fatalf("probe outbound = %#v", probeOutbound)
 	}
-	// Built-in rule has three groups; fallback is approximated with urltest.
-	if groupTypes["代理"] != "selector" || groupTypes["自动选择"] != "urltest" || groupTypes["故障转移"] != "urltest" {
+	// Built-in rule compiles to 全部节点 and 故障转移 selectors; region
+	// sources with no matching nodes are skipped.
+	if groupTypes["全部节点"] != "selector" || groupTypes["故障转移"] != "selector" || len(groupTypes) != 3 {
 		t.Fatalf("group types = %#v", groupTypes)
 	}
 
@@ -277,7 +277,7 @@ func TestCompileSingBoxLogicalAndPorts(t *testing.T) {
 	}
 }
 
-func TestCompileSingBoxRejectsLoadBalance(t *testing.T) {
+func TestCompileSingBoxLoadBalanceDowngrades(t *testing.T) {
 	st := model.Strategy{
 		ID: "s", Name: "均衡",
 		Groups: []model.Group{
@@ -285,13 +285,23 @@ func TestCompileSingBoxRejectsLoadBalance(t *testing.T) {
 		},
 		Final: model.Action{Type: model.ActionProxy, GroupID: "g1"},
 	}
-	_, err := CompileStrategy(st, testNodes(), singBoxOpts(t))
-	ve, ok := AsValidationError(err)
-	if !ok || len(ve.Errors) == 0 || ve.Errors[0].Field != "mode" || velMessages(ve) == "" {
+	res, err := CompileStrategy(st, testNodes(), singBoxOpts(t))
+	if err != nil {
 		t.Fatalf("err = %v", err)
 	}
-	if !strings.Contains(ve.Errors[0].Message, "负载均衡") {
-		t.Fatalf("message = %q", ve.Errors[0].Message)
+	if len(res.Warnings) == 0 || !strings.Contains(strings.Join(res.Warnings, "\n"), "负载均衡") {
+		t.Fatalf("warnings = %+v", res.Warnings)
+	}
+	root := parseSingBoxJSON(t, res.Config)
+	var urltest map[string]any
+	for _, raw := range root["outbounds"].([]any) {
+		ob := raw.(map[string]any)
+		if ob["tag"] == "均衡组" {
+			urltest = ob
+		}
+	}
+	if urltest == nil || urltest["type"] != "urltest" {
+		t.Fatalf("urltest = %#v", urltest)
 	}
 }
 

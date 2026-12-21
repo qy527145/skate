@@ -1,14 +1,34 @@
 import type { Action, Match, Rule } from "../mygo";
 import { t } from "./i18n";
 
-export const MODE_META: Record<string, { label: string; desc: string }> = {
-  select: { label: "手动选择", desc: "你自己从组内节点中挑一个，不会自动切换。" },
-  "url-test": { label: "自动测优", desc: "定期测试组内节点的延迟，自动选用延迟最低的节点。" },
-  fallback: { label: "故障转移", desc: "按顺序使用第一个可用节点，不可用时自动切到下一个。" },
-  "load-balance": { label: "负载均衡", desc: "把连接分散到组内多个节点（实验性）。" },
+export type GroupKind = "select" | "auto" | "fallback";
+
+export const KIND_META: Record<GroupKind, { label: string; desc: string }> = {
+  select: { label: "手动选择", desc: "由你指定组内的一个节点作为出口，不会自动切换。" },
+  auto: { label: "自动测优", desc: "定时测试组内节点的延迟，自动使用延迟最低的节点；节点来源可以是节点筛选，也可以引用其它组。" },
+  fallback: { label: "故障转移", desc: "把其它组按顺序排成一条链，流量走第一个可用的组组内的当前节点。" },
 };
 
-export const MODE_ORDER = ["select", "url-test", "fallback", "load-balance"];
+export const KIND_ORDER: GroupKind[] = ["select", "auto", "fallback"];
+
+/** kindOf maps a persisted mode to the logical group kind. */
+export function kindOf(mode?: string): GroupKind {
+  if (mode === "fallback") return "fallback";
+  if (mode === "url-test" || mode === "load-balance") return "auto";
+  return "select";
+}
+
+/** modeForKind maps a logical group kind to the persisted mode value. */
+export function modeForKind(kind: GroupKind): string {
+  return kind === "auto" ? "url-test" : kind;
+}
+
+export const MODE_META: Record<string, { label: string; desc: string }> = {
+  select: KIND_META.select,
+  "url-test": KIND_META.auto,
+  "load-balance": KIND_META.auto,
+  fallback: KIND_META.fallback,
+};
 
 export type MatchKind = "values" | "value" | "network" | "logical";
 

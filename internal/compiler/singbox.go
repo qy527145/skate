@@ -88,6 +88,10 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		return nil, &ValidationError{Errors: val.Errors}
 	}
 	previews := make(map[string][]node.Node, len(val.Groups))
+	byID := make(map[string]model.Group, len(st.Groups))
+	for _, g := range st.Groups {
+		byID[g.ID] = g
+	}
 	for _, p := range val.Groups {
 		previews[p.GroupID] = p.Nodes
 	}
@@ -103,20 +107,9 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		}}}
 	}
 
-	// Reject group modes sing-box cannot represent before doing any work.
-	for i, g := range st.Groups {
-		if strings.ToLower(g.Mode) == model.GroupModeLoadBalance {
-			return nil, &ValidationError{Errors: []strategy.FieldError{{
-				Path:    fmt.Sprintf("groups[%d].mode", i),
-				Section: "group",
-				ItemID:  g.ID,
-				Index:   i,
-				Field:   "mode",
-				Message: "sing-box 内核不支持「负载均衡」代理组，请改用自动测优或手动选择",
-			}}}
-		}
-	}
-
+	// Group composition is flattened before this point: every user group
+	// compiles to a selector or a url-test, so no kernel-side group modes
+	// need rejecting here. Load-balance is approximated by url-test below.
 	used := sbReservedNames()
 	groupNames := make(map[string]string, len(st.Groups))
 	for _, g := range st.Groups {
@@ -147,27 +140,62 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 	}
 
 	res := &Result{
-		StrategyID:   st.ID,
-		StrategyName: st.Name,
-		KernelNames:  nodeNames,
-		GroupNames:   groupNames,
-		FinalGroupID: st.Final.GroupID,
-		MixedPort:    opts.MixedPort,
-		ProbePort:    opts.ProbePort,
-		Controller:   opts.Controller,
-		TestURL:      opts.TestURL,
-		Kernel:       KernelSingBox,
-		TUN:          opts.TUN,
-		AllowLan:     opts.AllowLan,
+		StrategyID:      st.ID,
+		StrategyName:    st.Name,
+		KernelNames:     nodeNames,
+		GroupNames:      groupNames,
+		FallbackSources: map[string][]string{},
+		FinalGroupID:    st.Final.GroupID,
+		MixedPort:       opts.MixedPort,
+		ProbePort:       opts.ProbePort,
+		Controller:      opts.Controller,
+		TestURL:         opts.TestURL,
+		Kernel:          KernelSingBox,
+		TUN:             opts.TUN,
+		AllowLan:        opts.AllowLan,
 	}
 
-	for _, g := range st.Groups {
-		members := strategy.ApplySelections(g, previews[g.ID], opts.Selections)
+	// sing-box groups are flat too: url-test for auto groups and selector
+	// for select and fallback (composition) groups.
+	emitted := make(map[string]bool, len(st.Groups))
+	var emitGroup func(g model.Group) error
+	emitGroup = func(g model.Group) error {
+		if emitted[g.ID] {
+			return nil
+		}
+		emitted[g.ID] = true
+		members := previews[g.ID]
+		isFallback := strategy.IsFallbackMode(g.Mode)
+		kernelType := "selector"
+		if strategy.IsAutoMode(g.Mode) && !isFallback {
+			kernelType = "urltest"
+		} else if !isFallback {
+			members = strategy.ApplySelections(g, members, opts.Selections)
+		}
 		info := GroupInfo{
 			ID:         g.ID,
 			Name:       g.Name,
 			KernelName: groupNames[g.ID],
-			Type:       g.Mode,
+			Type:       kernelType,
+		}
+		if isFallback && len(g.Options.Sources) > 0 {
+			sources := make([]string, 0, len(g.Options.Sources))
+			seen := map[string]bool{}
+			for _, src := range g.Options.Sources {
+				if src == "" || seen[src] {
+					continue
+				}
+				if _, ok := byID[src]; !ok {
+					continue
+				}
+				seen[src] = true
+				sources = append(sources, src)
+			}
+			if len(sources) > 0 {
+				res.FallbackSources[g.ID] = sources
+				info.Sources = sources
+				members = orderedFallbackMembers(sources, previews)
+			}
 		}
 		memberKernel := make([]string, 0, len(members))
 		for _, n := range members {
@@ -180,15 +208,19 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 			memberKernel = append(memberKernel, kn)
 		}
 		if len(memberKernel) == 0 {
-			return nil, &ValidationError{Errors: []strategy.FieldError{{
-				Path: "groups", Section: "group", ItemID: g.ID, Index: -1, Field: "source",
-				Message: fmt.Sprintf("代理组「%s」没有匹配到任何启用的节点", g.Name),
-			}}}
+			if isFallback {
+				return &ValidationError{Errors: []strategy.FieldError{{
+					Path: "groups", Section: "group", ItemID: g.ID, Index: -1, Field: "options.sources",
+					Message: fmt.Sprintf("代理组「%s」的来源组都没有可用节点", g.Name),
+				}}}
+			}
+			emitted[g.ID] = true
+			return nil
 		}
 		res.Groups = append(res.Groups, info)
-		ob, warn, err := singBoxGroup(g, groupNames[g.ID], memberKernel, opts.TestURL)
+		ob, warn, err := singBoxGroup(g, kernelType, groupNames[g.ID], memberKernel, opts.TestURL)
 		if err != nil {
-			return nil, &ValidationError{Errors: []strategy.FieldError{{
+			return &ValidationError{Errors: []strategy.FieldError{{
 				Path: "groups", Section: "group", ItemID: g.ID, Index: -1, Field: "mode", Message: err.Error(),
 			}}}
 		}
@@ -196,6 +228,26 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 			res.Warnings = append(res.Warnings, warn)
 		}
 		outbounds = append(outbounds, ob)
+		return nil
+	}
+	var visitGroup func(g model.Group) error
+	visitGroup = func(g model.Group) error {
+		if emitted[g.ID] {
+			return nil
+		}
+		for _, dep := range strategy.DirectGroupIDs(g) {
+			if dg, ok := byID[dep]; ok {
+				if err := visitGroup(dg); err != nil {
+					return err
+				}
+			}
+		}
+		return emitGroup(g)
+	}
+	for _, g := range st.Groups {
+		if err := visitGroup(g); err != nil {
+			return nil, err
+		}
 	}
 	outbounds = append(outbounds, map[string]any{"type": "direct", "tag": "direct"})
 	// Hidden probe selector: the probe listener routes here and tests switch it.
@@ -474,31 +526,28 @@ func singBoxLogLevel(level string) string {
 	}
 }
 
-func singBoxGroup(g model.Group, tag string, members []string, defaultURL string) (map[string]any, string, error) {
-	mode := strings.ToLower(g.Mode)
+func singBoxGroup(g model.Group, kernelType, tag string, members []string, defaultURL string) (map[string]any, string, error) {
 	url := strings.TrimSpace(g.Options.URL)
 	if url == "" {
 		url = defaultURL
 	}
-	switch mode {
-	case model.GroupModeSelect:
+	switch kernelType {
+	case "selector":
 		return map[string]any{
 			"type":      "selector",
 			"tag":       tag,
 			"outbounds": members,
 			"default":   members[0],
 		}, "", nil
-	case model.GroupModeURLTest, model.GroupModeFallback:
+	case "urltest", "url-test", "load-balance":
 		interval := positiveOr(g.Options.IntervalSec, strategy.DefaultIntervalSec)
 		tolerance := positiveOr(g.Options.ToleranceMs, strategy.DefaultToleranceMs)
 		if tolerance > 65535 {
 			tolerance = 65535
 		}
 		warn := ""
-		if mode == model.GroupModeFallback {
-			// sing-box only ships selector and urltest groups; an ordered
-			// failover group is approximated by latency-based selection.
-			warn = fmt.Sprintf("sing-box 内核没有故障转移组，代理组「%s」已按延迟自动选择（urltest）运行", g.Name)
+		if strings.EqualFold(g.Mode, model.GroupModeLoadBalance) {
+			warn = fmt.Sprintf("sing-box 内核不支持「负载均衡」代理组，代理组「%s」已按延迟自动选择（urltest）运行", g.Name)
 		}
 		return map[string]any{
 			"type":      "urltest",
@@ -508,8 +557,6 @@ func singBoxGroup(g model.Group, tag string, members []string, defaultURL string
 			"interval":  fmt.Sprintf("%ds", interval),
 			"tolerance": tolerance,
 		}, warn, nil
-	case model.GroupModeLoadBalance:
-		return nil, "", errors.New("sing-box 内核不支持「负载均衡」代理组")
 	default:
 		return nil, "", fmt.Errorf("sing-box 不支持代理组模式 %q", g.Mode)
 	}

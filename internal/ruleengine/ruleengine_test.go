@@ -13,6 +13,7 @@ import (
 	core "skate/internal/core/mihomo"
 	"skate/internal/model"
 	"skate/internal/node"
+	"skate/internal/strategy"
 	"skate/internal/ruleengine"
 )
 
@@ -278,9 +279,11 @@ func TestResolveExit(t *testing.T) {
 			{ID: "sel", Name: "手动", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^香港"}}},
 			{ID: "sel_default", Name: "默认", Mode: model.GroupModeSelect, DefaultNodeID: "n2", Source: model.GroupSource{IncludeRegex: []string{"^香港"}}},
 			{ID: "auto", Name: "自动", Mode: model.GroupModeURLTest, Source: model.GroupSource{IncludeRegex: []string{"^香港"}}},
-			{ID: "fb", Name: "故障", Mode: model.GroupModeFallback, Source: model.GroupSource{IncludeRegex: []string{"^香港"}}},
 			{ID: "lb", Name: "负载", Mode: model.GroupModeLoadBalance, Source: model.GroupSource{IncludeRegex: []string{"^香港"}}},
 			{ID: "empty", Name: "空组", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^不存在"}}},
+			{ID: "hk", Name: "香港组", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^香港"}}},
+			{ID: "fb", Name: "故障", Mode: model.GroupModeFallback, Options: model.GroupOptions{Sources: []string{"hk", "sel_default"}}},
+			{ID: "emptyfb", Name: "空故障", Mode: model.GroupModeFallback, Options: model.GroupOptions{Sources: []string{"empty"}}},
 		},
 	}
 	resolve := func(groupID string, opts ruleengine.ResolveOptions) ruleengine.Exit {
@@ -340,19 +343,26 @@ func TestResolveExit(t *testing.T) {
 		t.Fatalf("candidate alive = %+v", e.Candidates[1])
 	}
 
-	// fallback offline vs live.
+	// fallback (composition) chains into its first source.
 	e = resolve("fb", ruleengine.ResolveOptions{})
-	if e.NodeID != "" || !strings.Contains(e.Note, "顺序") {
-		t.Fatalf("fallback offline = %+v", e)
+	if e.NodeID != "n1" || e.NodeSource != "first" || len(e.Path) != 2 || e.Path[1] != "香港组" {
+		t.Fatalf("fallback default = %+v", e)
 	}
-	e = resolve("fb", ruleengine.ResolveOptions{Live: &ruleengine.LiveState{Groups: map[string]ruleengine.LiveGroup{"fb": {NowNodeID: "n1"}}}})
-	if e.NodeID != "n1" || e.NodeSource != "auto" {
-		t.Fatalf("fallback live = %+v", e)
+	// With persisted selections the chain follows the source's selection.
+	e = resolve("fb", ruleengine.ResolveOptions{Selections: map[string]string{"hk": "n2"}})
+	if e.NodeID != "n2" || e.NodeSource != "manual" {
+		t.Fatalf("fallback selected = %+v", e)
+	}
+	// A fallback with no usable source is empty.
+	e = resolve("emptyfb", ruleengine.ResolveOptions{})
+	if e.ActionType != "empty" {
+		t.Fatalf("empty fallback = %+v", e)
 	}
 
-	// load-balance has no single node.
+	// load-balance is approximated by an auto (url-test) group: the kernel
+	// picks by latency, not a single pinned node.
 	e = resolve("lb", ruleengine.ResolveOptions{})
-	if e.NodeID != "" || len(e.Candidates) != 2 || !strings.Contains(e.Note, "负载均衡") {
+	if e.NodeID != "" || len(e.Candidates) != 2 || e.GroupKind != strategy.GroupKindAuto {
 		t.Fatalf("lb = %+v", e)
 	}
 

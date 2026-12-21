@@ -1,17 +1,16 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { NodesService, type NodeTest, type Subscription } from "../mygo";
 import { PageHeader } from "../components/Card";
 import { EmptyState } from "../components/EmptyState";
 import { ImportDialog } from "../components/ImportDialog";
 import { Modal } from "../components/Modal";
 import { Toggle } from "../components/Toggle";
-import { Icon } from "../components/Icon";
+import { Icon, type IconName } from "../components/Icon";
 import {
   Alert,
   Badge,
   Field,
   IconButton,
-  Select,
   Spinner,
   cn,
   inputCls,
@@ -28,33 +27,159 @@ const KIND_LABEL: Record<TestKind, string> = {
   speed: "测速",
 };
 
-function ResultBadge({ label, test, speed }: { label: string; test?: NodeTest; speed?: boolean }) {
-  if (!test) {
+/** The single number shown on a row: latency from a real delay test, else TCP. */
+function primaryDelay(test?: Record<string, NodeTest>): { text: string; tone: string; title: string; kind: "delay" | "tcping" } | null {
+  const d = test?.delay;
+  if (d && !d.error && d.value > 0) {
+    const ms = Math.round(d.value);
+    return {
+      text: `${ms} ms`,
+      tone: latencyClass(d.error, d.value),
+      title: `${t("延迟测试")} ${ms} ms${d.testedAt ? ` · ${formatTime(d.testedAt)}` : ""}`,
+      kind: "delay",
+    };
+  }
+  const tc = test?.tcping;
+  if (tc && !tc.error && tc.value > 0) {
+    const ms = Math.round(tc.value);
+    return {
+      text: `${ms} ms`,
+      tone: latencyClass(tc.error, tc.value),
+      title: `${t("TCP 测活")} ${ms} ms${tc.testedAt ? ` · ${formatTime(tc.testedAt)}` : ""}`,
+      kind: "tcping",
+    };
+  }
+  return null;
+}
+
+function RowStatus({ test }: { test?: Record<string, NodeTest> }) {
+  const primary = primaryDelay(test);
+  const speed = test?.speed;
+  const failed = test?.delay?.error || test?.tcping?.error;
+  if (primary) {
     return (
       <span
-        className="inline-flex h-5 min-w-[64px] items-center justify-center rounded-md border border-line bg-panel-2/50 px-1.5 font-mono text-[10px] text-faint"
-        title={t("尚未测试")}
+        className={cn(
+          "inline-flex shrink-0 items-center justify-end gap-1.5 font-mono text-[12px] font-medium tabular-nums",
+          primary.tone,
+        )}
+        title={primary.title}
       >
-        {label} —
+        {speed && !speed.error && speed.value > 0 && (
+          <span className={cn("text-[10px]", speedClass(speed.error, speed.value))}>↓{formatMbps(speed.value)}</span>
+        )}
+        <span>{primary.text}</span>
       </span>
     );
   }
-  const cls = speed ? speedClass(test.error, test.value) : latencyClass(test.error, test.value);
-  const valueText = speed ? formatMbps(test.value) : `${Math.round(test.value)} ms`;
-  const text = test.error ? `${label} ${t("失败")}` : `${label} ${valueText}`;
-  const title = test.error
-    ? `${test.error}${test.testedAt ? ` · ${formatTime(test.testedAt)}` : ""}`
-    : `${valueText}${test.testedAt ? ` · ${formatTime(test.testedAt)}` : ""}`;
+  if (failed) {
+    const err = test?.delay?.error || test?.tcping?.error || "";
+    const at = test?.delay?.testedAt || test?.tcping?.testedAt;
+    return (
+      <span
+        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-danger/25 bg-danger/8 px-1.5 py-0.5 text-[11px] font-medium text-danger"
+        title={`${t("失败")}${err ? ` · ${err}` : ""}${at ? ` · ${formatTime(at)}` : ""}`}
+      >
+        <Icon name="alert" className="size-3" />
+        {t("超时")}
+      </span>
+    );
+  }
+  return <span className="shrink-0 font-mono text-[12px] text-faint">—</span>;
+}
+
+function RowMenu({
+  node,
+  onTest,
+  onToggleEnable,
+  onDelete,
+}: {
+  node: { id: string; enabled: boolean };
+  onTest: (id: string) => void;
+  onToggleEnable: () => void;
+  onDelete: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent | TouchEvent) => {
+      if (!ref.current?.contains(e.target as globalThis.Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("touchstart", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("touchstart", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const item =
+    "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-fg transition-colors hover:bg-panel-2";
+
   return (
-    <span
-      className={cn(
-        "inline-flex h-5 min-w-[64px] items-center justify-center rounded-md border px-1.5 font-mono text-[10px] font-medium tabular-nums",
-        cls,
+    <div ref={ref} className="relative shrink-0">
+      <button
+        type="button"
+        aria-label={t("更多操作")}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="grid size-7 place-items-center rounded-lg text-faint transition-colors hover:bg-panel-2 hover:text-fg"
+      >
+        <Icon name="more" className="size-4" />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 z-40 mt-1 w-36 overflow-hidden rounded-xl border border-line-strong bg-panel p-1 shadow-pop"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className={item}
+            onClick={() => {
+              setOpen(false);
+              onTest(node.id);
+            }}
+          >
+            <Icon name="zap" className="size-3.5 text-accent" />
+            {t("测试此节点")}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={item}
+            onClick={() => {
+              setOpen(false);
+              onToggleEnable();
+            }}
+          >
+            <Icon name={node.enabled ? "x" : "check"} className="size-3.5 text-muted" />
+            {node.enabled ? t("停用") : t("启用")}
+          </button>
+          <div className="my-1 h-px bg-line" />
+          <button
+            type="button"
+            role="menuitem"
+            className={cn(item, "text-danger hover:bg-danger/10")}
+            onClick={() => {
+              setOpen(false);
+              onDelete();
+            }}
+          >
+            <Icon name="trash" className="size-3.5" />
+            {t("删除")}
+          </button>
+        </div>
       )}
-      title={title}
-    >
-      {text}
-    </span>
+    </div>
   );
 }
 
@@ -110,16 +235,6 @@ export function Nodes() {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
-      return next;
-    });
-  };
-
-  const toggleAll = (list: typeof nodes) => {
-    setSelected((prev) => {
-      const allSelected = list.length > 0 && list.every((n) => prev.has(n.id));
-      const next = new Set(prev);
-      if (allSelected) list.forEach((n) => next.delete(n.id));
-      else list.forEach((n) => next.add(n.id));
       return next;
     });
   };
@@ -219,6 +334,12 @@ export function Nodes() {
     selected.size > 0 ? t("已选 {n} 个", { n: selected.size }) : t("全部启用（{n} 个）", { n: enabledCount });
   const pct = task && task.total > 0 ? Math.min(100, (task.done / task.total) * 100) : 0;
 
+  const testActions: { kind: TestKind; label: string; icon: IconName; title: string }[] = [
+    { kind: "tcping", label: "TCP 测活", icon: "activity", title: t("直接探测节点服务器的 TCP 端口是否可达") },
+    { kind: "delay", label: "延迟测试", icon: "zap", title: t("通过内核向测试地址发起请求，测量真实代理延迟") },
+    { kind: "speed", label: "测速", icon: "gauge", title: t("经探针节点下载测速文件，耗时较长，可随时取消") },
+  ];
+
   return (
     <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
       <PageHeader
@@ -257,13 +378,10 @@ export function Nodes() {
       {subscriptions.length > 0 && (
         <section className="mb-6">
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 px-0.5">
-            <div>
-              <h2 className="flex items-center gap-1.5 text-[14px] font-semibold tracking-tight text-fg">
-                <Icon name="wifi" className="size-4 text-accent" />
-                {t("订阅")}
-              </h2>
-              <p className="mt-0.5 text-[11px] text-muted">{t("自动刷新间隔可在设置页配置。")}</p>
-            </div>
+            <h2 className="flex items-center gap-1.5 text-[14px] font-semibold tracking-tight text-fg">
+              <Icon name="wifi" className="size-4 text-accent" />
+              {t("订阅")}
+            </h2>
             <button type="button" disabled={busy} onClick={() => void refreshAll()} className={smallBtnCls}>
               {busy ? <Spinner /> : <Icon name="refresh" className="size-3.5" />}
               {t("刷新全部")}
@@ -374,8 +492,13 @@ export function Nodes() {
               />
             </div>
             <span className="text-[12px] text-muted">
-              {t("共 {n} 个节点", { n: nodes.length })} · {t("测试范围：")}
-              <span className={cn("font-medium", selected.size > 0 ? "text-accent" : "text-fg")}>{scopeText}</span>
+              {t("共 {n} 个节点", { n: nodes.length })}
+              {selected.size > 0 && (
+                <>
+                  {" · "}
+                  <span className="font-medium text-accent">{t("已选 {n} 个", { n: selected.size })}</span>
+                </>
+              )}
             </span>
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
               {selected.size > 0 && (
@@ -384,30 +507,22 @@ export function Nodes() {
                   onClick={() => setSelected(new Set())}
                   className="rounded-lg px-2 py-1 text-[12px] text-muted transition-colors hover:bg-panel-2 hover:text-fg"
                 >
-                  {t("清除选择（{n}）", { n: selected.size })}
+                  {t("清除选择")}
                 </button>
               )}
-              <div className="flex items-center gap-1 rounded-xl border border-line bg-panel/70 p-1">
-                {(
-                  [
-                    ["tcping", "TCP 测活", t("直接探测节点服务器的 TCP 端口是否可达")],
-                    ["delay", "延迟测试", t("通过内核向测试地址发起请求，测量真实代理延迟")],
-                    ["speed", "测速", t("经探针节点下载测速文件，耗时较长，可随时取消")],
-                  ] as const
-                ).map(([kind, label, title]) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    disabled={!!task}
-                    onClick={() => startTest(kind)}
-                    title={title}
-                    className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium text-fg transition-colors hover:bg-panel-2 disabled:opacity-40"
-                  >
-                    <Icon name={kind === "speed" ? "gauge" : kind === "delay" ? "zap" : "activity"} className="size-3.5 text-accent" />
-                    {t(label)}
-                  </button>
-                ))}
-              </div>
+              {testActions.map((a) => (
+                <button
+                  key={a.kind}
+                  type="button"
+                  disabled={!!task}
+                  onClick={() => startTest(a.kind)}
+                  title={a.title}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-panel/70 px-2.5 text-[12px] font-medium text-fg transition-colors hover:border-line-strong hover:bg-panel-2 disabled:opacity-40"
+                >
+                  <Icon name={a.icon} className="size-3.5 text-accent" />
+                  {t(a.label)}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -442,83 +557,60 @@ export function Nodes() {
             </div>
           )}
 
-          <div className="space-y-6">
-            {grouped.map(([subId, list]) => {
-              const allChecked = list.length > 0 && list.every((n) => selected.has(n.id));
-              return (
-                <section key={subId || "manual"}>
-                  <div className="mb-2 flex items-center gap-2 px-1">
-                    <h3 className="text-[12px] font-semibold tracking-wide text-muted uppercase">
-                      {subName(subId || undefined)}
-                    </h3>
-                    <span className="text-[11px] text-faint">{list.length}</span>
-                    <button
-                      type="button"
-                      onClick={() => toggleAll(list)}
-                      className="ml-auto text-[11px] text-muted transition-colors hover:text-fg"
-                    >
-                      {allChecked ? t("取消全选") : t("全选")}
-                    </button>
-                  </div>
-                  <ul className="divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel/85 shadow-card backdrop-blur-sm">
-                    {list.map((n) => {
-                      const tr = tests[n.id] ?? {};
-                      const checked = selected.has(n.id);
-                      return (
-                        <li
-                          key={n.id}
-                          className={cn(
-                            "group flex flex-wrap items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-panel-2/40",
-                            !n.enabled && "opacity-55",
-                            checked && "bg-accent/[0.04]",
-                          )}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggle(n.id)}
-                            aria-label={t("选择 {name}", { name: n.name })}
-                            className="size-3.5 shrink-0 accent-[var(--color-accent)]"
-                          />
-                          <span className="w-16 shrink-0 rounded-md border border-line bg-panel-2 px-1.5 py-0.5 text-center font-mono text-[10px] font-medium uppercase text-muted">
-                            {n.protocol}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-[13px] font-medium text-fg">{n.name}</div>
-                            <div className="mt-0.5 truncate font-mono text-[11px] text-faint lg:hidden">
-                              {n.server}:{n.port}
-                            </div>
+          <div className="space-y-5">
+            {grouped.map(([subId, list]) => (
+              <section key={subId || "manual"}>
+                <div className="mb-2 flex items-center gap-2 px-1">
+                  <h3 className="text-[12px] font-semibold tracking-wide text-muted uppercase">
+                    {subName(subId || undefined)}
+                  </h3>
+                  <span className="text-[11px] text-faint">{list.length}</span>
+                </div>
+                <ul className="divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel/85 shadow-card backdrop-blur-sm">
+                  {list.map((n) => {
+                    const tr = tests[n.id] ?? {};
+                    const checked = selected.has(n.id);
+                    return (
+                      <li
+                        key={n.id}
+                        className={cn(
+                          "group flex items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-panel-2/40",
+                          !n.enabled && "opacity-55",
+                          checked && "bg-accent/[0.04]",
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggle(n.id)}
+                          aria-label={t("选择 {name}", { name: n.name })}
+                          className="size-3.5 shrink-0 accent-[var(--color-accent)]"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[13px] font-medium text-fg">{n.name}</div>
+                          <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-faint">
+                            <span className="uppercase">{n.protocol}</span>
+                            <span className="text-faint/60">·</span>
+                            <span className="truncate">{n.server}:{n.port}</span>
                           </div>
-                          <span className="hidden w-44 shrink-0 truncate font-mono text-[11px] text-muted lg:block">
-                            {n.server}:{n.port}
-                          </span>
-                          <div className="flex shrink-0 items-center gap-1">
-                            <ResultBadge label="TCP" test={tr.tcping} />
-                            <ResultBadge label={t("延迟")} test={tr.delay} />
-                            <ResultBadge label={t("测速")} test={tr.speed} speed />
-                          </div>
-                          <div className="flex shrink-0 items-center gap-1 pl-1">
-                            <Toggle
-                              checked={n.enabled}
-                              onChange={() => void toggleNode(n.id, !n.enabled)}
-                              label={n.enabled ? t("停用") : t("启用")}
-                            />
-                            <IconButton
-                              icon="trash"
-                              label={t("删除")}
-                              size="sm"
-                              tone="danger"
-                              onClick={() => void removeNode(n.id)}
-                            />
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </section>
-              );
-            })}
+                        </div>
+                        <RowStatus test={tr} />
+                        <RowMenu
+                          node={{ id: n.id, enabled: n.enabled }}
+                          onTest={(id) => void runTest("delay", [id])}
+                          onToggleEnable={() => void toggleNode(n.id, !n.enabled)}
+                          onDelete={() => void removeNode(n.id)}
+                        />
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
           </div>
+          <p className="mt-3 px-1 text-[11px] leading-relaxed text-faint">
+            {t("勾选要测试的节点，再选择测试方式（未勾选则测试全部启用节点）。行尾的数字为最近一次延迟测试结果，失败时显示红色提示。")}
+          </p>
         </>
       )}
 

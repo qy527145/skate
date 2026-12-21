@@ -110,36 +110,38 @@ func TestCompileBuiltinRuleStrategy(t *testing.T) {
 		t.Fatalf("proxy[0] = %+v", pc.Proxies[0])
 	}
 
-	// Groups: 3 user groups + hidden probe group.
-	if len(pc.Groups) != 4 {
+	// Groups: 全部节点 and 故障转移 (the composition chain). The region
+	// sources of the fallback match no node in testNodes, so they are
+	// skipped instead of emitting empty kernel groups; the fallback is a
+	// flat selector over its source members in source order, then the hidden
+	// probe group.
+	if len(pc.Groups) != 3 {
 		t.Fatalf("groups = %+v", pc.Groups)
 	}
-	wantNames := []string{"代理", "自动选择", "故障转移", mihomo.ProbeGroupName}
-	wantTypes := []string{"select", "url-test", "fallback", "select"}
+	wantNames := []string{"全部节点", "故障转移", mihomo.ProbeGroupName}
+	wantTypes := []string{"select", "select", "select"}
 	for i, g := range pc.Groups {
 		if g["name"] != wantNames[i] || g["type"] != wantTypes[i] {
 			t.Fatalf("group[%d] = %+v", i, g)
 		}
-		members, _ := g["proxies"].([]any)
+	}
+	for i := 0; i < 2; i++ {
+		members, _ := pc.Groups[i]["proxies"].([]any)
 		if len(members) != 2 {
-			t.Fatalf("group %v members = %v", g["name"], g["proxies"])
+			t.Fatalf("group %v members = %v", pc.Groups[i]["name"], pc.Groups[i]["proxies"])
 		}
 	}
-	auto := pc.Groups[1]
-	if auto["url"] != strategy.DefaultTestURL || auto["interval"] != 300 || auto["tolerance"] != 50 || auto["timeout"] != 5000 || auto["lazy"] != true {
-		t.Fatalf("url-test options = %+v", auto)
+	if fb := pc.Groups[1]; fb["url"] != nil || fb["interval"] != nil {
+		t.Fatalf("fallback selector has health-check options: %+v", fb)
 	}
-	if fb := pc.Groups[2]; fb["url"] != strategy.DefaultTestURL || fb["interval"] != 300 || fb["timeout"] != 5000 || fb["lazy"] != true {
-		t.Fatalf("fallback options = %+v", fb)
-	}
-	if pc.Groups[3]["hidden"] != true {
-		t.Fatalf("probe group not hidden: %+v", pc.Groups[3])
+	if pc.Groups[2]["hidden"] != true {
+		t.Fatalf("probe group not hidden: %+v", pc.Groups[2])
 	}
 	if pc.Groups[0]["url"] != nil || pc.Groups[0]["interval"] != nil {
 		t.Fatalf("select group has health-check options: %+v", pc.Groups[0])
 	}
 
-	// Rules: 6 LAN CIDRs, geosite, geoip, then MATCH on 自动选择.
+	// Rules: 6 LAN CIDRs, geosite, geoip, then MATCH on 故障转移.
 	if len(pc.Rules) != len(strategy.BuiltinRuleCIDRs)+3 {
 		t.Fatalf("rules = %d: %v", len(pc.Rules), pc.Rules)
 	}
@@ -151,11 +153,14 @@ func TestCompileBuiltinRuleStrategy(t *testing.T) {
 	if pc.Rules[6] != "GEOSITE,cn,DIRECT" || pc.Rules[7] != "GEOIP,cn,DIRECT" {
 		t.Fatalf("geo rules = %v", pc.Rules[6:])
 	}
-	if pc.Rules[len(pc.Rules)-1] != "MATCH,自动选择" || res.Final != "自动选择" {
+	if pc.Rules[len(pc.Rules)-1] != "MATCH,故障转移" || res.Final != "故障转移" {
 		t.Fatalf("final rule = %q / %q", pc.Rules[len(pc.Rules)-1], res.Final)
 	}
-	if res.FinalGroupID != strategy.BuiltinAutoGroupID {
+	if res.FinalGroupID != strategy.BuiltinFallbackGroupID {
 		t.Fatalf("final group id = %q", res.FinalGroupID)
+	}
+	if got := res.FallbackSources[strategy.BuiltinFallbackGroupID]; len(got) != 4 || got[0] != strategy.BuiltinAllGroupID || got[1] != strategy.BuiltinHKGroupID {
+		t.Fatalf("fallback sources = %+v", got)
 	}
 
 	// Compiled rule mapping keeps one entry per line pointing at the rule.
@@ -216,7 +221,7 @@ func TestCompileNamesAndSelections(t *testing.T) {
 		Groups: []model.Group{
 			{ID: "g1", Name: "代理", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
 			{ID: "g2", Name: "代理 2", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
-			{ID: "g3", Name: "Group / 1", Mode: model.GroupModeURLTest, Source: model.GroupSource{IncludeRegex: []string{"^不存在"}, NodeIDs: []string{"n1", "n2"}},
+			{ID: "g3", Name: "Group / 1", Mode: model.GroupModeURLTest, Source: model.GroupSource{IncludeRegex: []string{"^其他"}, NodeIDs: []string{"n1", "n2"}},
 				Options: model.GroupOptions{URL: "http://probe.local/204", IntervalSec: 60, ToleranceMs: 10, TimeoutMs: 3000}},
 		},
 		Rules: []model.Rule{},
@@ -351,7 +356,7 @@ func TestCompileInvalidStrategyReturnsLocatedErrors(t *testing.T) {
 		ID: "s", Name: "坏策略",
 		Groups: []model.Group{{ID: "g1", Name: "代理", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^不存在"}}}},
 		Rules:  []model.Rule{{ID: "r1", Enabled: true, Match: model.Match{Type: model.MatchDomain, Values: []string{"bad domain"}}, Action: model.Action{Type: model.ActionDirect}}},
-		Final:  model.Action{Type: model.ActionDirect},
+		Final:  model.Action{Type: model.ActionProxy, GroupID: "g1"},
 	}
 	_, err := CompileStrategy(st, testNodes(), baseOpts())
 	ve, ok := AsValidationError(err)
@@ -640,12 +645,12 @@ func TestRuntimeCompiledGeoRulesLoadBundledData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("proxies: %v", err)
 	}
-	for _, name := range []string{"代理", "自动选择", "故障转移"} {
+	for _, name := range []string{"全部节点", "故障转移"} {
 		p, ok := proxies[name]
 		if !ok {
 			t.Fatalf("missing group %q in %+v", name, proxies)
 		}
-		if p.Type != "Selector" && p.Type != "URLTest" && p.Type != "Fallback" {
+		if p.Type != "Selector" && p.Type != "URLTest" {
 			t.Fatalf("group %q type = %q", name, p.Type)
 		}
 	}
@@ -736,5 +741,60 @@ func TestCompileTunInbound(t *testing.T) {
 	noTunCfg := parseYAML(t, noTun.Config)
 	if noTunCfg.Sniffer != nil || noTunCfg.DNS != nil {
 		t.Fatalf("non-TUN config gained dns/sniffer: %#v %#v", noTunCfg.DNS, noTunCfg.Sniffer)
+	}
+}
+
+// TestCompileFallbackComposition: fallback groups compile to flat selectors
+// ordered by their sources; auto groups stay url-test; referenced groups are
+// emitted before the group that references them.
+func TestCompileFallbackComposition(t *testing.T) {
+	nodes := []node.Node{
+		{ID: "n1", Name: "节点 A", Protocol: node.ProtoHTTP, Server: "a.test", Port: 80, Enabled: true},
+		{ID: "n2", Name: "节点 B", Protocol: node.ProtoHTTP, Server: "a.test", Port: 81, Enabled: true},
+	}
+	st := model.Strategy{
+		ID: "s", Name: "组合",
+		Groups: []model.Group{
+			{ID: "fb", Name: "故障转移", Mode: model.GroupModeFallback, Options: model.GroupOptions{Sources: []string{"b", "a"}}},
+			{ID: "a", Name: "A 自动", Mode: model.GroupModeURLTest, Source: model.GroupSource{IncludeRegex: []string{"A$"}}},
+			{ID: "b", Name: "B 手动", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"B$"}}},
+			{ID: "all", Name: "合并自动", Mode: model.GroupModeURLTest, Source: model.GroupSource{GroupIDs: []string{"a", "b"}}},
+		},
+		Final: model.Action{Type: model.ActionProxy, GroupID: "fb"},
+	}
+	res, err := CompileStrategy(st, nodes, baseOpts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc := parseYAML(t, res.Config)
+	byName := map[string]map[string]any{}
+	for _, g := range pc.Groups {
+		byName[g["name"].(string)] = g
+	}
+	if byName["故障转移"]["type"] != "select" {
+		t.Fatalf("fallback group = %+v", byName["故障转移"])
+	}
+	fbMembers, _ := byName["故障转移"]["proxies"].([]any)
+	if len(fbMembers) != 2 || fbMembers[0] != "节点 B" || fbMembers[1] != "节点 A" {
+		t.Fatalf("fallback members = %v, want source order [节点 B 节点 A]", fbMembers)
+	}
+	if byName["A 自动"]["type"] != "url-test" {
+		t.Fatalf("auto group = %+v", byName["A 自动"])
+	}
+	merged, _ := byName["合并自动"]["proxies"].([]any)
+	if len(merged) != 2 {
+		t.Fatalf("merged auto group = %+v", byName["合并自动"])
+	}
+	// Sources are recorded for the runtime.
+	if got := res.FallbackSources["fb"]; len(got) != 2 || got[0] != "b" || got[1] != "a" {
+		t.Fatalf("fallback sources = %+v", got)
+	}
+	// The group order puts referenced groups before their referrer.
+	order := map[string]int{}
+	for i, g := range pc.Groups {
+		order[g["name"].(string)] = i
+	}
+	if order["A 自动"] > order["合并自动"] || order["B 手动"] > order["故障转移"] {
+		t.Fatalf("group order = %v", order)
 	}
 }
