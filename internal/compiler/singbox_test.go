@@ -469,11 +469,12 @@ func TestCompileSingBoxTunInbound(t *testing.T) {
 func TestCompileSingBoxTunUsesFakeIPDNS(t *testing.T) {
 	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
 	for _, tc := range []struct {
-		preset string
-		real   string
+		preset   string
+		real     string
+		contains string
 	}{
-		{"system", "local"},
-		{"anti-poison", "ali"},
+		{"system", "sys-1", "sys-1"},
+		{"anti-poison", "ali", "ali"},
 	} {
 		opts := singBoxOpts(t)
 		opts.TUN = true
@@ -502,7 +503,8 @@ func TestCompileSingBoxTunUsesFakeIPDNS(t *testing.T) {
 			t.Fatalf("%s: dns rules = %#v", tc.preset, dns["rules"])
 		}
 		first := rules[0].(map[string]any)
-		if first["action"] != "route" || first["server"] != tc.real {
+		firstServer, _ := first["server"].(string)
+		if first["action"] != "route" || !strings.HasPrefix(firstServer, tc.contains) {
 			t.Fatalf("%s: first dns rule = %#v", tc.preset, first)
 		}
 		if sets, _ := first["rule_set"].([]any); len(sets) == 0 {

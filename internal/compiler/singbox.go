@@ -385,6 +385,13 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		if tag, err := ctx.ensureRuleSet("geosite", "cn"); err == nil {
 			td.ruleSets = append(td.ruleSets, tag)
 		}
+		// Proxy node server domains must resolve with real DNS, otherwise the
+		// outbound itself would dial a fake-ip address.
+		for _, n := range nodes {
+			if server := strings.TrimSpace(n.Server); server != "" && net.ParseIP(strings.Trim(server, "[]")) == nil {
+				td.domains = append(td.domains, server)
+			}
+		}
 		for _, r := range st.Rules {
 			if !r.Enabled || r.Action.Type != model.ActionDirect {
 				continue
@@ -434,7 +441,7 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 	if opts.TUN && dnsCfg == nil {
 		dnsCfg = &DNSConfig{Preset: "system"}
 	}
-	dnsBlock, dnsWarn, err := singBoxDNS(dnsCfg, tunDNS)
+	dnsBlock, dnsWarn, err := singBoxDNS(dnsCfg, tunDNS, opts.SystemDNS)
 	if err != nil {
 		return nil, err
 	}
@@ -1132,7 +1139,7 @@ func tunFakeIPDNSServers(realServers []map[string]any) []map[string]any {
 // singBoxDNS converts the shared DNS preset into the sing-box 1.12+ DNS
 // server format. When tunDNS is non-nil (TUN mode with system/anti-poison
 // preset), non-direct domains are answered from a fake-ip pool.
-func singBoxDNS(cfg *DNSConfig, tunDNS *singBoxTunDNS) (map[string]any, string, error) {
+func singBoxDNS(cfg *DNSConfig, tunDNS *singBoxTunDNS, systemDNS []string) (map[string]any, string, error) {
 	if cfg == nil {
 		return nil, "", nil
 	}
@@ -1143,11 +1150,23 @@ func singBoxDNS(cfg *DNSConfig, tunDNS *singBoxTunDNS) (map[string]any, string, 
 	switch preset {
 	case "system":
 		if tunDNS != nil {
-			local := []map[string]any{{"type": "local", "tag": "local"}}
+			upstreams := uniqueStrings(systemDNS)
+			if len(upstreams) == 0 {
+				upstreams = []string{"223.5.5.5", "119.29.29.29"}
+			}
+			realServers := make([]map[string]any, 0, len(upstreams))
+			realTag := ""
+			for i, server := range upstreams {
+				tag := fmt.Sprintf("sys-%d", i+1)
+				if realTag == "" {
+					realTag = tag
+				}
+				realServers = append(realServers, map[string]any{"type": "udp", "tag": tag, "server": server})
+			}
 			return map[string]any{
-				"servers": tunFakeIPDNSServers(local),
-				"rules":   tunDNS.rules("local"),
-				"final":   "local",
+				"servers": tunFakeIPDNSServers(realServers),
+				"rules":   tunDNS.rules(realTag),
+				"final":   realTag,
 			}, "", nil
 		}
 		return map[string]any{

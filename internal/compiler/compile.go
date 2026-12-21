@@ -26,6 +26,10 @@ type Options struct {
 	LogLevel   string
 	// DNS configures the kernel resolver. Nil leaves the kernel defaults.
 	DNS *DNSConfig
+	// SystemDNS lists the system DNS upstreams captured before TUN mode
+	// points the system resolver at the local relay. Used by sing-box under
+	// TUN so real (non-fake-ip) resolution never loops back into the relay.
+	SystemDNS []string
 	// Selections maps group ID to the selected node ID for select groups.
 	// The selected node is placed first so the kernel selects it by default.
 	Selections map[string]string

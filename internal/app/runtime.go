@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -127,6 +129,7 @@ type runtimeManager struct {
 	ctrlPort  int
 	ctrlAddr  string
 	secret    string
+	sysDNS    []string
 
 	running       bool
 	probeOnly     bool
@@ -430,6 +433,50 @@ func (r *runtimeManager) ensureRuntimeLocked() (kernelRuntime, error) {
 	return r.ensureRuntimeForLocked(r.core.kernelSetting(), r.desiredBackend())
 }
 
+// systemDNSUpstreams returns the system DNS servers captured before TUN mode
+// redirects the resolver to 127.0.0.1. The list is cached so reloads while the
+// override is active still compile with the real upstreams.
+func (r *runtimeManager) systemDNSUpstreams() []string {
+	if found := readSystemDNSServers(); len(found) > 0 {
+		r.mu.Lock()
+		r.sysDNS = found
+		r.mu.Unlock()
+		return found
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.sysDNS...)
+}
+
+func readSystemDNSServers() []string {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	out, err := exec.Command("/usr/sbin/scutil", "--dns").Output()
+	if err != nil {
+		return nil
+	}
+	var servers []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "nameserver[") {
+			continue
+		}
+		_, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		server := strings.TrimSpace(value)
+		if server == "" || strings.HasPrefix(server, "127.") || seen[server] {
+			continue
+		}
+		seen[server] = true
+		servers = append(servers, server)
+	}
+	return servers
+}
+
 // compileStrategy loads a strategy and its persisted selections and
 // compiles it into a kernel configuration bound to the given ports.
 func (r *runtimeManager) compileStrategy(strategyID string, mixedPort, probePort int) (*compiler.Result, model.Strategy, error) {
@@ -458,6 +505,7 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 		TestURL:    r.testURL(),
 		LogLevel:   r.logLevel(),
 		DNS:        r.core.dnsConfig(),
+		SystemDNS:  r.systemDNSUpstreams(),
 		Selections: sel,
 		Kernel:     kernel,
 		TUN:        r.core.tunSetting(),
