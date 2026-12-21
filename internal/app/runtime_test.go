@@ -96,6 +96,9 @@ func newRuntimeTestCore(t *testing.T) (*Core, *NodesService) {
 	if _, err := ns.ImportLinks(links); err != nil {
 		t.Fatalf("import: %v", err)
 	}
+	if err := core.setSetting(settingMixedPort, fmt.Sprint(freePortForTest(t))); err != nil {
+		t.Fatal(err)
+	}
 	if err := core.setSetting(settingSpeedURL, "http://speed.test/big"); err != nil {
 		t.Fatal(err)
 	}

@@ -100,6 +100,14 @@ func (p *Process) Err() error {
 // Output returns the captured stdout/stderr of the launcher process.
 func (p *Process) Output() string { return p.out.String() }
 
+// PID returns the launcher process id, or 0 if it was not started.
+func (p *Process) PID() int {
+	if p == nil || p.cmd == nil || p.cmd.Process == nil {
+		return 0
+	}
+	return p.cmd.Process.Pid
+}
+
 // Kill terminates the launcher process.
 func (p *Process) Kill() {
 	if p != nil && p.cmd != nil && p.cmd.Process != nil {

@@ -60,3 +60,9 @@ func Reload(addr, secret, configPath string) error {
 func Stop(addr, secret string) error {
 	return SendControl(addr, secret, "stop", "", 30*time.Second)
 }
+
+// StopKernel asks the kernel helper to stop the kernel but stay alive so a
+// later start can reuse the already-authorized elevated process.
+func StopKernel(addr, secret string) error {
+	return SendControl(addr, secret, "stop-kernel", "", 30*time.Second)
+}

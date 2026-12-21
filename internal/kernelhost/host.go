@@ -154,6 +154,12 @@ func serveControl(ln net.Listener, rt hostRuntime, spec Spec, stopCh chan<- stru
 				chownTree(spec.HomeDir, spec.ParentUID, spec.ParentGID)
 				log.Printf("内核配置已热加载")
 				writeControlResponse(c, nil)
+			case "stop-kernel":
+				err := rt.Stop()
+				if err != nil {
+					log.Printf("停止内核失败：%v", err)
+				}
+				writeControlResponse(c, err)
 			case "stop":
 				err := rt.Stop()
 				if err != nil {

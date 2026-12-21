@@ -97,7 +97,9 @@ func (h *helperRuntime) Start(cfg []byte) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.proc != nil && !h.proc.Exited() {
-		return errors.New("内核辅助进程已在运行")
+		// Reuse the already-authorized helper process instead of launching a
+		// new elevated one (which would prompt for the admin password again).
+		return h.reloadLocked(cfg)
 	}
 	if err := writeFileAtomic(h.configPath, cfg, 0o600); err != nil {
 		return fmt.Errorf("写入内核配置失败：%w", err)
@@ -202,13 +204,15 @@ func (h *helperRuntime) helperError(proc *kernelhost.Process) error {
 func (h *helperRuntime) Reload(cfg []byte) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.running || h.proc == nil {
+	if h.proc == nil || h.proc.Exited() {
+		h.running = false
 		return errors.New("内核辅助进程未运行")
 	}
-	if h.proc.Exited() {
-		h.running = false
-		return h.helperError(h.proc)
-	}
+	return h.reloadLocked(cfg)
+}
+
+// reloadLocked applies cfg to the existing helper process. h.mu must be held.
+func (h *helperRuntime) reloadLocked(cfg []byte) error {
 	oldCfg := append([]byte(nil), h.lastGoodCfg...)
 	if err := writeFileAtomic(h.configPath, cfg, 0o600); err != nil {
 		return fmt.Errorf("写入内核配置失败：%w", err)
@@ -217,17 +221,34 @@ func (h *helperRuntime) Reload(cfg []byte) error {
 		if len(oldCfg) > 0 {
 			_ = writeFileAtomic(h.configPath, oldCfg, 0o600)
 		}
-		if h.proc.Exited() {
+		if h.proc == nil || h.proc.Exited() {
 			h.running = false
 		}
 		return fmt.Errorf("热加载内核配置失败：%w", err)
 	}
+	h.running = true
 	h.lastGoodCfg = append(h.lastGoodCfg[:0], cfg...)
 	h.probePort = parseHelperProbePort(cfg, h.kernel)
 	return nil
 }
 
+// Stop stops the kernel but keeps the elevated helper process alive so the
+// next start can reuse it without asking for the administrator password again.
 func (h *helperRuntime) Stop() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.running = false
+	h.probePort = 0
+	h.lastGoodCfg = nil
+	if h.proc == nil || h.proc.Exited() {
+		return nil
+	}
+	return kernelhost.StopKernel(h.controlAddr, h.controlSecret)
+}
+
+// Terminate stops the kernel and exits the helper process. Used when the
+// helper will no longer be reused (runtime switch, app shutdown).
+func (h *helperRuntime) Terminate() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	proc := h.proc
@@ -235,19 +256,34 @@ func (h *helperRuntime) Stop() error {
 	h.running = false
 	h.probePort = 0
 	h.lastGoodCfg = nil
-	if proc == nil {
-		return nil
-	}
-	if proc.Exited() {
+	if proc == nil || proc.Exited() {
 		return nil
 	}
 	stopErr := kernelhost.Stop(h.controlAddr, h.controlSecret)
 	select {
 	case <-proc.Done():
 	case <-time.After(15 * time.Second):
+		proc.Kill()
 		return errors.New("停止内核辅助进程超时")
 	}
 	return stopErr
+}
+
+// ProcAlive reports whether the elevated helper process is still running.
+func (h *helperRuntime) ProcAlive() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.proc != nil && !h.proc.Exited()
+}
+
+// SetController switches the helper runtime to a new controller address and
+// secret, e.g. after rotating the internal controller port.
+func (h *helperRuntime) SetController(addr, secret string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.controllerAddr = addr
+	h.secret = secret
+	h.Client = clashapi.New(addr, secret)
 }
 
 func (h *helperRuntime) WaitReady(ctx context.Context) error {

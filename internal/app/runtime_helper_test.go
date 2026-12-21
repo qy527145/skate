@@ -107,6 +107,23 @@ func TestHelperRuntimeLifecycle(t *testing.T) {
 			if err := h.Stop(); err != nil {
 				t.Fatalf("second stop: %v", err)
 			}
+			if !h.ProcAlive() {
+				t.Fatalf("helper process should stay alive after Stop for reuse")
+			}
+			// Reusing the idle helper starts the kernel again without launching
+			// a new elevated process.
+			if err := h.Start(next); err != nil {
+				t.Fatalf("restart with reused helper: %v", err)
+			}
+			if err := h.WaitReady(probeCtx); err != nil {
+				t.Fatalf("wait ready after reuse: %v", err)
+			}
+			if err := h.Terminate(); err != nil {
+				t.Fatalf("terminate helper: %v", err)
+			}
+			if h.ProcAlive() {
+				t.Fatalf("helper process should exit after Terminate")
+			}
 		})
 	}
 }

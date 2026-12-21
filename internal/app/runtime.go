@@ -311,21 +311,47 @@ func lanIPv4() string {
 
 func (r *runtimeManager) desiredBackend() string {
 	if !IsElevated() {
+		kernel := r.core.kernelSetting()
 		if r.core.tunSetting() {
 			return backendHelper
 		}
-		// Keep an already running helper for the same kernel when TUN is
-		// turned off, so toggling TUN off and on again only hot-reloads the
-		// helper instead of launching a new elevated process (which would
-		// prompt for the administrator password every time).
+		// Keep using an already-authorized helper for the same kernel even
+		// when TUN is off or the proxy is stopped, so toggling TUN or
+		// restarting the proxy never prompts for the admin password again.
 		r.mu.Lock()
-		keepHelper := r.running && r.rt != nil && r.rtBackend == backendHelper && r.rtKernel == r.core.kernelSetting()
+		rt := r.rt
+		backend := r.rtBackend
+		rtKernel := r.rtKernel
 		r.mu.Unlock()
-		if keepHelper {
-			return backendHelper
+		if backend == backendHelper && rtKernel == kernel {
+			if h, ok := rt.(*helperRuntime); ok && h.ProcAlive() {
+				return backendHelper
+			}
 		}
 	}
 	return backendEmbedded
+}
+
+// newControllerAddr allocates a fresh internal controller port and secret.
+func newControllerAddr() (int, string, string, error) {
+	port, err := mihomo.ManagedPort()
+	if err != nil {
+		return 0, "", "", err
+	}
+	return port, fmt.Sprintf("127.0.0.1:%d", port), randomSecret(), nil
+}
+
+// terminateRuntime fully releases a runtime. Helper runtimes are asked to
+// exit, because their elevated process must not linger once no longer used.
+func terminateRuntime(rt kernelRuntime) {
+	if rt == nil {
+		return
+	}
+	if h, ok := rt.(*helperRuntime); ok {
+		_ = h.Terminate()
+		return
+	}
+	_ = rt.Stop()
 }
 
 // newRuntimeLocked constructs a runtime object for the given kernel and
@@ -370,7 +396,7 @@ func (r *runtimeManager) ensureRuntimeForLocked(kernel, backend string) (kernelR
 		if same {
 			return rt, nil
 		}
-		_ = rt.Stop()
+		terminateRuntime(rt)
 		r.mu.Lock()
 		r.rt = nil
 		r.rtKernel = ""
@@ -378,13 +404,13 @@ func (r *runtimeManager) ensureRuntimeForLocked(kernel, backend string) (kernelR
 		r.mu.Unlock()
 	}
 	if r.ctrlAddr == "" {
-		port, err := mihomo.ManagedPort()
+		port, addr, secret, err := newControllerAddr()
 		if err != nil {
 			return nil, err
 		}
 		r.ctrlPort = port
-		r.ctrlAddr = fmt.Sprintf("127.0.0.1:%d", port)
-		r.secret = randomSecret()
+		r.ctrlAddr = addr
+		r.secret = secret
 	}
 	rt, err := r.newRuntimeLocked(kernel, backend)
 	if err != nil {
@@ -518,9 +544,7 @@ func (r *runtimeManager) start(strategyID string, systemProxy bool) (RuntimeStat
 // port. Stale listeners (for example a just-exited helper's controller) can
 // otherwise linger and make the next start fail with "address already in use".
 func (r *runtimeManager) resetRuntimeLocked() {
-	if rt := r.runtimePtr(); rt != nil {
-		_ = rt.Stop()
-	}
+	terminateRuntime(r.runtimePtr())
 	r.mu.Lock()
 	r.rt = nil
 	r.rtKernel = ""
@@ -548,20 +572,53 @@ func (r *runtimeManager) startLocked(strategyID string, systemProxy bool, prefer
 		return r.status(), errors.New("代理已在运行")
 	}
 
-	// Always start from a clean runtime and a fresh controller port.
-	r.resetRuntimeLocked()
-	if _, err := r.ensureRuntimeLocked(); err != nil {
-		r.setError(err)
-		return r.status(), err
+	// Keep an already-authorized helper process across stop/start (rotating
+	// only the internal controller port); otherwise start from a clean runtime.
+	reuseHelper := false
+	if rt := r.runtimePtr(); rt != nil {
+		if h, ok := rt.(*helperRuntime); ok && h.ProcAlive() && r.desiredBackend() == backendHelper {
+			r.mu.Lock()
+			sameKernel := r.rtKernel == r.core.kernelSetting()
+			r.mu.Unlock()
+			reuseHelper = sameKernel
+		}
+	}
+	if reuseHelper {
+		h := r.runtimePtr().(*helperRuntime)
+		port, addr, secret, err := newControllerAddr()
+		if err != nil {
+			r.setError(err)
+			return r.status(), err
+		}
+		r.mu.Lock()
+		r.ctrlPort = port
+		r.ctrlAddr = addr
+		r.secret = secret
+		r.mu.Unlock()
+		h.SetController(addr, secret)
+	} else {
+		r.resetRuntimeLocked()
+		if _, err := r.ensureRuntimeLocked(); err != nil {
+			r.setError(err)
+			return r.status(), err
+		}
 	}
 	preferred := preferredPort
 	if preferred <= 0 {
 		preferred = parsePortSetting(r.core, settingMixedPort, mihomo.DefaultMixedPort)
 	}
-	mixedPort, err := mihomo.FreePort(preferred)
-	if err != nil {
-		r.setError(err)
-		return r.status(), err
+	mixedPort := preferred
+	// The configured port is user-visible; never silently fall back to a
+	// random port. Allow a short grace period for a previous kernel's
+	// listener to finish closing.
+	deadline := time.Now().Add(2 * time.Second)
+	for !mihomo.PortAvailable(mixedPort) {
+		if time.Now().After(deadline) {
+			err := fmt.Errorf("混合端口 %d 已被占用，请更换端口或关闭占用它的程序", mixedPort)
+			r.setError(err)
+			return r.status(), err
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	var plan *compiler.Result
 	var st model.Strategy
@@ -592,6 +649,21 @@ func (r *runtimeManager) startLocked(strategyID string, systemProxy bool, prefer
 		}
 		// The controller port was taken between allocation and bind; rotate
 		// to a fresh port and try again.
+		if reuseHelper {
+			h := r.runtimePtr().(*helperRuntime)
+			port, addr, secret, err := newControllerAddr()
+			if err != nil {
+				r.setError(err)
+				return r.status(), err
+			}
+			r.mu.Lock()
+			r.ctrlPort = port
+			r.ctrlAddr = addr
+			r.secret = secret
+			r.mu.Unlock()
+			h.SetController(addr, secret)
+			continue
+		}
 		r.resetRuntimeLocked()
 		if _, err := r.ensureRuntimeLocked(); err != nil {
 			r.setError(err)
@@ -836,7 +908,7 @@ func (r *runtimeManager) switchRuntimeLocked(strategyID string, oldPlan *compile
 		return fmt.Errorf("切换内核失败：%w", err)
 	}
 	if oldRT != nil {
-		_ = oldRT.Stop()
+		terminateRuntime(oldRT)
 	}
 	if r.core.logs != nil {
 		r.core.logs.detach()
@@ -854,7 +926,7 @@ func (r *runtimeManager) switchRuntimeLocked(strategyID string, oldPlan *compile
 		r.mu.Unlock()
 		return nil
 	}
-	_ = newRT.Stop()
+	terminateRuntime(newRT)
 	// Restore the previous kernel, backend and config.
 	restoreRT, restoreErr := r.newRuntimeLocked(oldKernel, oldBackend)
 	if restoreErr == nil {
@@ -865,7 +937,7 @@ func (r *runtimeManager) switchRuntimeLocked(strategyID string, oldPlan *compile
 		r.mu.Unlock()
 		restoreErr = r.startPreparedLocked(restoreRT, oldPlan)
 		if restoreErr != nil {
-			_ = restoreRT.Stop()
+			terminateRuntime(restoreRT)
 		}
 	}
 	if restoreErr != nil {
@@ -1145,6 +1217,7 @@ func (r *runtimeManager) shutdown() {
 	defer r.opMu.Unlock()
 	_ = r.disableSystemProxyLocked()
 	r.stopKernelLocked()
+	terminateRuntime(r.runtimePtr())
 	r.mu.Lock()
 	r.rt = nil
 	r.rtKernel = ""
@@ -1281,7 +1354,13 @@ func (r *runtimeManager) planForTestLocked(nodes []node.Node) (*compiler.Result,
 		return probePlan, false, nil
 	}
 	kernel := r.core.kernelSetting()
-	rt, err := r.ensureRuntimeForLocked(kernel, backendEmbedded)
+	backend := backendEmbedded
+	if existing := r.runtimePtr(); existing != nil {
+		if h, ok := existing.(*helperRuntime); ok && h.ProcAlive() && r.kernelOfRuntime() == kernel {
+			backend = backendHelper
+		}
+	}
+	rt, err := r.ensureRuntimeForLocked(kernel, backend)
 	if err != nil {
 		return nil, false, err
 	}
