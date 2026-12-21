@@ -16,7 +16,7 @@
     "vet:go": "bun scripts/go.mjs vet ./..."
   },
   "dependencies": {
-    "mygo-runtime": "^1.0.0-beta.10",
+    "mygo-runtime": "^1.0.0-beta.14",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zustand": "^5.1.0"
@@ -26,9 +26,9 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
-    "mygo-cli": "^1.0.0-beta.10",
+    "mygo-cli": "^1.0.0-beta.14",
     "tailwindcss": "^4.3.5",
-    "typescript": "^7",
-    "vite": "^8"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
   }
 }
