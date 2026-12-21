@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"skate/internal/compiler"
@@ -406,6 +409,9 @@ func (s *NodesService) mergeSubscriptionNodes(subID string, incoming []node.Node
 	seen := map[string]bool{}
 	for _, n := range incoming {
 		fp := n.ComputeFingerprint()
+		if seen[fp] {
+			continue // duplicate entry within the same subscription
+		}
 		seen[fp] = true
 		n.Fingerprint = fp
 		n.SubscriptionID = subID
@@ -461,9 +467,14 @@ func (s *NodesService) ImportLinks(text string) (PreviewResult, error) {
 		return PreviewResult{}, err
 	}
 	defer tx.Rollback()
+	seen := map[string]bool{}
 	for i := range res.Nodes {
 		n := &res.Nodes[i]
 		fp := n.ComputeFingerprint()
+		if seen[fp] {
+			continue
+		}
+		seen[fp] = true
 		n.Fingerprint = fp
 		var exists string
 		err := tx.QueryRow(`SELECT id FROM nodes WHERE fingerprint=? AND subscription_id=''`, fp).Scan(&exists)
@@ -691,8 +702,19 @@ func (s *NodesService) saveTest(tr NodeTest) error {
 	return err
 }
 
+var newIDCounter atomic.Uint64
+
+// newID returns a unique ID. A timestamp alone is not enough: Windows clock
+// resolution is coarse enough that a tight loop inserting nodes (e.g. a large
+// subscription import) can produce identical UnixNano values and hit the
+// nodes.id primary key. Random bytes plus a process-local counter make
+// collisions practically impossible.
 func newID(prefix string) string {
-	return fmt.Sprintf("%s_%d", prefix, time.Now().UnixNano())
+	var b [6]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("%s_%d_%d", prefix, time.Now().UnixNano(), newIDCounter.Add(1))
+	}
+	return fmt.Sprintf("%s_%s%x", prefix, hex.EncodeToString(b[:]), newIDCounter.Add(1))
 }
 
 func mustJSON(v any) string {

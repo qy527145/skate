@@ -1,8 +1,10 @@
 package app
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -335,5 +337,35 @@ func TestUpdateNodeParams(t *testing.T) {
 		if n.ID == vlessID && (n.Port != 9443 || n.Name != "新名字" || n.Transport.Type != "grpc") {
 			t.Fatalf("rejected edits changed node: %+v", n)
 		}
+	}
+}
+
+func TestSubscriptionImportManyNodesUniqueIDs(t *testing.T) {
+	var sb strings.Builder
+	for i := 0; i < 80; i++ {
+		fmt.Fprintf(&sb, "trojan://pw%d@h%d.example.com:443?sni=h%d.example.com#N%d\n", i, i, i, i)
+	}
+	// Same endpoint twice within one subscription: should be deduplicated.
+	fmt.Fprintf(&sb, "trojan://pw0@h0.example.com:443?sni=h0.example.com#N0-dup\n")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(sb.String()))
+	}))
+	defer srv.Close()
+
+	svc, _ := newTestNodesService(t)
+	sub, err := svc.AddSubscription("大订阅", srv.URL, "clash.meta", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sub.NodeCount != 80 {
+		t.Fatalf("node count = %d, want 80", sub.NodeCount)
+	}
+	nodes, _ := svc.ListNodes()
+	ids := map[string]bool{}
+	for _, n := range nodes {
+		if n.ID == "" || ids[n.ID] {
+			t.Fatalf("duplicate or empty node id %q", n.ID)
+		}
+		ids[n.ID] = true
 	}
 }
