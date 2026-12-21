@@ -28,6 +28,7 @@
 ## 平台范围
 
 - **macOS**：支持系统代理设置与异常退出残留恢复、TUN 模式（按需请求管理员授权）、托盘、开机自启。
+- **Windows**：支持 TUN 模式；首次开启时会请求一次管理员授权以安装并启动 `SkateKernelService` 辅助服务，之后（包括重启后）由该服务以 SYSTEM 身份启动内核，不再重复弹 UAC；辅助服务不可用时会回退到单次 UAC 提权启动。系统代理尚未支持，可通过本地混合端口使用。
 - 其他平台目前不作为发布目标；系统代理在非 macOS 平台上为不支持状态，可通过本地混合端口使用。
 
 ## 快速上手
@@ -70,7 +71,7 @@
 
 - 在 **总览** 或 **设置 → 基础** 中开启「TUN 模式」，会用 TUN 入站接管系统流量，可与本地混合端口同时存在；代理停止时做节点测试不会启用 TUN。
 - macOS 下创建 utun 需要管理员权限，首次开启或关闭时会弹出系统授权窗口；辅助进程以 root 运行内核，授权失败或取消会保持原运行状态。
-- 运行中切换 TUN 模式或代理内核对运行中的内核做重启切换；停止代理或退出应用会清理 TUN 路由。Linux 使用 `pkexec` 提权，其他平台暂未支持自动提权。
+- 运行中切换 TUN 模式或代理内核对运行中的内核做重启切换；停止代理或退出应用会清理 TUN 路由。Linux 使用 `pkexec` 提权。Windows 首次开启会通过 UAC 安装 `SkateKernelService` 辅助服务（开机自启、以 SYSTEM 运行内核辅助进程），取消授权会保持原运行状态；服务通过本机回环 TCP + 随机令牌通信，并限定只允许启动应用数据目录内的内核实例。
 - TUN 模式下 DNS 预设仍然生效：mihomo 会通过 `dns-hijack` 处理 DNS，sing-box 使用其 TUN 默认 DNS 劫持行为。
 
 ### 备份与恢复
@@ -130,7 +131,7 @@ bun run build:web
 - `internal/ruleengine`：规则求值、规则链、出口解析。
 - `internal/core/clashapi`：mihomo 与 sing-box 共用的 Clash API 客户端。
 - `internal/core/mihomo` / `internal/core/singbox`：mihomo 与 sing-box 内嵌适配（生命周期、控制器 API、连接与日志、sing-box `.srs` 规则集生成）。
-- `internal/kernelhost`：TUN 模式下的提权辅助进程（macOS osascript / Linux pkexec）、控制协议与清理逻辑。
+- `internal/kernelhost`：TUN 模式下的提权辅助进程（macOS osascript / Linux pkexec / Windows UAC 或 `SkateKernelService` 服务）、控制协议与清理逻辑。
 - `scripts/mygo.mjs` / `scripts/go.mjs` / `scripts/singbox-tags.mjs`：为 mygo 与 Go 命令注入 sing-box 构建标记及 CGO 默认值。
 - `internal/probe` / `internal/sysproxy` / `internal/store`：测活测速、系统代理、SQLite 存储。
 - `src/`：React + TypeScript 前端（页面、组件、i18n、绑定封装）。

@@ -33,3 +33,14 @@ func chownTree(root string, uid, gid int) {
 		return nil
 	})
 }
+
+// reexecIdleProcess replaces the helper with an idle copy of itself, keeping
+// its elevated credentials, PID and parent process.
+func reexecIdleProcess() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	env := append(os.Environ(), helperIdleEnv+"=1")
+	return syscall.Exec(exe, os.Args, env)
+}

@@ -2,8 +2,9 @@ package app
 
 import (
 	"context"
-	"net"
+	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +33,10 @@ func TestKernelHostHelperProcess(t *testing.T) {
 
 func testHelperLauncher(t *testing.T) func(string, string) (*kernelhost.Process, error) {
 	t.Helper()
+	// Tests run the helper directly; never touch the real Windows service.
+	oldService := helperServiceLauncher
+	helperServiceLauncher = func(string, string, string) (int, error) { return 0, kernelhost.ErrServiceUnavailable }
+	t.Cleanup(func() { helperServiceLauncher = oldService })
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -351,5 +356,82 @@ func TestNewHelperRuntimeAdoptsResidentHelper(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		_ = h1.Terminate()
 		t.Fatalf("adopted helper did not exit after terminate")
+	}
+}
+
+func TestHelperRuntimeUsesServiceLauncher(t *testing.T) {
+	tmp := t.TempDir()
+	controller := fmt.Sprintf("127.0.0.1:%d", freePortForTest(t))
+	h, err := newHelperRuntime(compiler.KernelMihomo, filepath.Join(tmp, compiler.KernelMihomo), controller, "secret", tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct := testHelperLauncher(t)
+	launches := 0
+	h.serviceLauncher = func(dataDir, exePath, specPath string) (int, error) {
+		launches++
+		raw, err := os.ReadFile(specPath)
+		if err != nil {
+			return 0, err
+		}
+		var spec kernelhost.Spec
+		if err := json.Unmarshal(raw, &spec); err != nil {
+			return 0, err
+		}
+		proc, err := direct(exePath, specPath)
+		if err != nil {
+			return 0, err
+		}
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			if err := kernelhost.Ping(spec.ControlAddr, spec.ControlSecret, 300*time.Millisecond); err == nil {
+				return proc.PID(), nil
+			}
+			if proc.Exited() {
+				return 0, fmt.Errorf("helper exited: %s", proc.Output())
+			}
+			if time.Now().After(deadline) {
+				return 0, fmt.Errorf("helper not ready")
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	h.launch = func(string, string) (*kernelhost.Process, error) {
+		return nil, fmt.Errorf("direct elevated launch should not be used")
+	}
+	h.launchTimeout = 20 * time.Second
+	cfg := testHelperConfig(t, compiler.KernelMihomo, controller, "secret", freePortForTest(t))
+	if err := h.Start(cfg); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	t.Cleanup(func() { _ = h.Terminate() })
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if err := h.WaitReady(ctx); err != nil {
+		t.Fatalf("wait ready: %v", err)
+	}
+	if !h.Running() || !h.ProcAlive() {
+		t.Fatal("helper should be running via the service launcher")
+	}
+	if err := h.Stop(); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if !h.ProcAlive() {
+		t.Fatal("idle service helper should stay alive for reuse")
+	}
+	if err := h.Start(cfg); err != nil {
+		t.Fatalf("restart with idle service helper: %v", err)
+	}
+	if err := h.WaitReady(ctx); err != nil {
+		t.Fatalf("wait ready after restart: %v", err)
+	}
+	if launches != 1 {
+		t.Fatalf("service launcher calls = %d, want 1", launches)
+	}
+	if err := h.Terminate(); err != nil {
+		t.Fatalf("terminate: %v", err)
+	}
+	if h.ProcAlive() {
+		t.Fatal("helper should exit after terminate")
 	}
 }

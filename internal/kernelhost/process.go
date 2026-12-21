@@ -35,6 +35,10 @@ type Process struct {
 	cmd  *exec.Cmd
 	out  *lockedBuffer
 	done chan struct{}
+	// pid, kill and wait are set for processes that are not os/exec children
+	// (e.g. ShellExecute-launched elevated helpers or service-backed helpers).
+	pid  int
+	kill func()
 
 	mu  sync.Mutex
 	err error
@@ -56,6 +60,20 @@ func startProcess(cmd *exec.Cmd) (*Process, error) {
 		close(p.done)
 	}()
 	return p, nil
+}
+
+// newManagedProcess wraps an externally launched process given its pid, an
+// optional kill function and a wait function that returns when it has exited.
+func newManagedProcess(pid int, kill func(), wait func() error) *Process {
+	p := &Process{out: &lockedBuffer{}, pid: pid, kill: kill, done: make(chan struct{})}
+	go func() {
+		err := wait()
+		p.mu.Lock()
+		p.err = err
+		p.mu.Unlock()
+		close(p.done)
+	}()
+	return p
 }
 
 // StartDirect starts a helper executable directly, without elevation.
@@ -102,15 +120,25 @@ func (p *Process) Output() string { return p.out.String() }
 
 // PID returns the launcher process id, or 0 if it was not started.
 func (p *Process) PID() int {
-	if p == nil || p.cmd == nil || p.cmd.Process == nil {
+	if p == nil {
 		return 0
 	}
-	return p.cmd.Process.Pid
+	if p.cmd != nil && p.cmd.Process != nil {
+		return p.cmd.Process.Pid
+	}
+	return p.pid
 }
 
 // Kill terminates the launcher process.
 func (p *Process) Kill() {
-	if p != nil && p.cmd != nil && p.cmd.Process != nil {
+	if p == nil {
+		return
+	}
+	if p.kill != nil {
+		p.kill()
+		return
+	}
+	if p.cmd != nil && p.cmd.Process != nil {
 		_ = p.cmd.Process.Kill()
 	}
 }

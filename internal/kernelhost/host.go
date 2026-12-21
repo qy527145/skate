@@ -194,31 +194,30 @@ func Run(specPath string) error {
 			log.Printf("收到退出信号，停止内核")
 		}
 
-		_ = ln.Close()
-		if reason != "reexec" {
-			cleanup()
-		} else {
-			cleanup()
-		}
-
 		if reason == "reexec" {
+			cleanup()
 			// Replace this process image (keeping its root privileges, PID and
 			// parent) with an idle helper. Exec closes all kernel sockets, so
 			// ports such as the mixed port are released immediately, while the
 			// already-authorized helper survives for the next start.
 			log.Printf("内核已停止，helper 转入空闲待命")
 			_ = os.Stdout.Sync()
-			exe, err := os.Executable()
+			err := reexecIdleProcess()
+			if errors.Is(err, errReexecUnsupported) {
+				// Platforms without exec (Windows) stay in the same process:
+				// the kernel is stopped and the control listener keeps serving
+				// until the next reload or stop command.
+				continue
+			}
 			if err != nil {
 				log.Printf("helper 切换空闲模式失败：%v", err)
+				_ = ln.Close()
 				return err
 			}
-			env := append(os.Environ(), helperIdleEnv+"=1")
-			if err := syscall.Exec(exe, os.Args, env); err != nil {
-				log.Printf("helper 切换空闲模式失败：%v", err)
-				return err
-			}
+			// exec replaces this process and does not return on success.
 		}
+		_ = ln.Close()
+		cleanup()
 		log.Printf("skate kernel helper 已退出")
 		_ = os.Stdout.Sync()
 		return nil
@@ -326,14 +325,21 @@ func serveControl(ln net.Listener, state *hostState, spec Spec, stopCh chan<- st
 	}
 }
 
-// flushSystemDNSCache clears the macOS DNS cache so stale (possibly poisoned)
+// errReexecUnsupported is returned by reexecIdleProcess on platforms where a
+// process cannot replace its own image (Windows); the helper stays idle in the
+// same process instead.
+var errReexecUnsupported = errors.New("reexec unsupported on this platform")
+
+// flushSystemDNSCache clears the OS DNS cache so stale (possibly poisoned)
 // answers do not survive a TUN mode switch to the fake-ip resolver.
 func flushSystemDNSCache() {
-	if runtime.GOOS != "darwin" {
-		return
+	switch runtime.GOOS {
+	case "darwin":
+		_ = exec.Command("/usr/bin/dscacheutil", "-flushcache").Run()
+		_ = exec.Command("/usr/bin/killall", "-HUP", "mDNSResponder").Run()
+	case "windows":
+		_ = exec.Command("ipconfig", "/flushdns").Run()
 	}
-	_ = exec.Command("/usr/bin/dscacheutil", "-flushcache").Run()
-	_ = exec.Command("/usr/bin/killall", "-HUP", "mDNSResponder").Run()
 }
 
 func writeControlResponse(conn net.Conn, err error) {

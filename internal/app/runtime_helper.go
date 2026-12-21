@@ -33,21 +33,28 @@ func IsElevated() bool { return kernelhost.IsElevated() }
 // helper process.
 var helperLauncher = kernelhost.StartElevated
 
+// helperServiceLauncher is a test seam for the Windows privileged helper
+// service. On platforms without the service it returns
+// kernelhost.ErrServiceUnavailable and the plain elevated launch is used.
+var helperServiceLauncher = kernelhost.StartServiceHelper
+
 type helperRuntime struct {
 	*clashapi.Client
 
-	kernel         string
-	homeDir        string
-	controllerAddr string
-	secret         string
-	configPath     string
-	specPath       string
-	logPath        string
-	controlAddr    string
-	controlSecret  string
-	exePath        string
-	launch         func(exePath, specPath string) (*kernelhost.Process, error)
-	launchTimeout  time.Duration
+	kernel          string
+	homeDir         string
+	dataDir         string
+	controllerAddr  string
+	secret          string
+	configPath      string
+	specPath        string
+	logPath         string
+	controlAddr     string
+	controlSecret   string
+	exePath         string
+	launch          func(exePath, specPath string) (*kernelhost.Process, error)
+	serviceLauncher func(dataDir, exePath, specPath string) (int, error)
+	launchTimeout   time.Duration
 
 	mu          sync.Mutex
 	proc        *kernelhost.Process
@@ -79,6 +86,7 @@ func newHelperRuntime(kernel, homeDir, controllerAddr, secret, dataDir string) (
 		Client:         clashapi.New(controllerAddr, secret),
 		kernel:         kernel,
 		homeDir:        homeDir,
+		dataDir:        dataDir,
 		controllerAddr: controllerAddr,
 		secret:         secret,
 		configPath:     filepath.Join(dir, "kernel-"+kernel+ext),
@@ -210,6 +218,24 @@ func (h *helperRuntime) Start(cfg []byte) error {
 	_ = logFile.Close()
 	if err := h.writeSpecLocked(); err != nil {
 		return err
+	}
+	// On Windows, prefer the privileged helper service: after a one-time
+	// install it starts the helper as SYSTEM without any further UAC prompts
+	// and keeps working across reboots. The service-hosted helper is not our
+	// child, so it is tracked like an adopted resident helper (proc == nil).
+	serviceLaunch := h.serviceLauncher
+	if serviceLaunch == nil {
+		serviceLaunch = helperServiceLauncher
+	}
+	if pid, err := serviceLaunch(h.dataDir, h.exePath, h.specPath); err == nil {
+		_ = pid
+		h.proc = nil
+		h.running = true
+		h.lastGoodCfg = append(h.lastGoodCfg[:0], cfg...)
+		h.probePort = parseHelperProbePort(cfg, h.kernel)
+		return nil
+	} else if !errors.Is(err, kernelhost.ErrServiceUnavailable) {
+		return fmt.Errorf("启动内核失败：%w", err)
 	}
 	proc, err := h.launch(h.exePath, h.specPath)
 	if err != nil {

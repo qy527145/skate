@@ -19,6 +19,20 @@ func main() {
 		}
 		return
 	}
+	if handled, err := kernelhost.MaybeRunService(os.Args); handled {
+		if err != nil {
+			log.Printf("kernel service: %v", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if handled, err := kernelhost.MaybeInstallService(os.Args); handled {
+		if err != nil {
+			log.Printf("install kernel service: %v", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
