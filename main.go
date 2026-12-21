@@ -61,6 +61,15 @@ func main() {
 		}
 
 		var quitting atomic.Bool
+		// Mark the quit before any window close runs: Cmd+Q and the app menu
+		// close windows as part of the quit sequence, and the window's OnClose
+		// handler must not turn those closes into hide-to-tray.
+		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+			quitting.Store(true)
+		})
+		mygo.App.OnQuitCanceled(func() {
+			quitting.Store(false)
+		})
 		mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 			quitting.Store(true)
 			core.Close()

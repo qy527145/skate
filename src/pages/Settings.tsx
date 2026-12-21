@@ -247,6 +247,19 @@ export function Settings() {
     }
   };
 
+  const quitApp = async () => {
+    if (
+      !(await confirm({
+        title: t("退出 skate"),
+        message: t("退出后将停止代理并恢复系统代理设置，确定退出吗？"),
+        confirmLabel: t("退出"),
+        danger: true,
+      }))
+    )
+      return;
+    await DesktopService.quit();
+  };
+
   const toggleOpenAtLogin = async () => {
     const next = !openAtLogin;
     setBusy("login");
@@ -829,7 +842,18 @@ export function Settings() {
             </div>
           </Card>
 
-          <Card id="settings-about" icon={cardIcon("info")} title={t("关于")} subtitle={t("应用版本与数据位置。")}>
+          <Card
+            id="settings-about"
+            icon={cardIcon("info")}
+            title={t("关于")}
+            subtitle={t("应用版本与数据位置。")}
+            actions={
+              <button type="button" onClick={() => void quitApp()} className={dangerBtnCls}>
+                <Icon name="power" className="size-3.5" />
+                {t("退出 skate")}
+              </button>
+            }
+          >
             <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-[13px]">
               <dt className="text-muted">{t("版本信息")}</dt>
               <dd className="font-mono text-[12px] text-fg">

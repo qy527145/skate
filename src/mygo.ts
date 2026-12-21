@@ -800,4 +800,6 @@ export const DesktopService = {
   openAtLogin: bind<[], boolean>("DesktopService.OpenAtLogin", () => []),
   /** SetOpenAtLogin enables or disables starting the app at login. */
   setOpenAtLogin: bind<[boolean], void>("DesktopService.SetOpenAtLogin", (enabled: boolean) => [enabled]),
+  /** Quit requests a full application quit. */
+  quit: bind<[], void>("DesktopService.Quit", () => []),
 } as const;

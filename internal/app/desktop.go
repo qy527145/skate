@@ -17,3 +17,8 @@ func (s *DesktopService) OpenAtLogin() bool {
 func (s *DesktopService) SetOpenAtLogin(enabled bool) error {
 	return mygo.App.SetOpenAtLogin(enabled)
 }
+
+// Quit requests a full application quit, running the normal quit sequence.
+func (s *DesktopService) Quit() {
+	mygo.App.Quit()
+}
