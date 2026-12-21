@@ -766,6 +766,7 @@ func (r *runtimeManager) setStrategy(strategyID string) (RuntimeStatus, error) {
 		// strategy is still active.
 		return r.status(), fmt.Errorf("切换策略失败：%w", err)
 	}
+	r.syncTunDNS(rt, newPlan.TUN)
 	if r.core.logs != nil {
 		r.core.logs.attach(rt, r.logLevel())
 	}
@@ -816,6 +817,7 @@ func (r *runtimeManager) reloadRunningLocked() error {
 	if err := rt.Reload(newPlan.Config); err != nil {
 		return err
 	}
+	r.syncTunDNS(rt, newPlan.TUN)
 	if r.core.logs != nil {
 		r.core.logs.attach(rt, r.logLevel())
 	}
@@ -951,6 +953,41 @@ func (r *runtimeManager) switchRuntimeLocked(strategyID string, oldPlan *compile
 	return fmt.Errorf("切换内核失败：%w", startErr)
 }
 
+type dnSCacheFlusher interface {
+	FlushDNSCache() error
+}
+
+type systemDNSSyncer interface {
+	EnableSystemDNS(controllerAddr, secret string) error
+	DisableSystemDNS() error
+}
+
+// syncTunDNS keeps the macOS system resolver in sync with TUN mode. On macOS,
+// mDNSResponder scopes its DNS queries to the physical interface and bypasses
+// the TUN routes, so a root helper runs a local loopback DNS relay backed by
+// the kernel's DNS API and temporarily points the system resolver at it.
+func (r *runtimeManager) syncTunDNS(rt kernelRuntime, tun bool) {
+	if f, ok := rt.(dnSCacheFlusher); ok {
+		_ = f.FlushDNSCache()
+	}
+	syncer, ok := rt.(systemDNSSyncer)
+	if !ok {
+		return
+	}
+	var err error
+	if tun {
+		r.mu.Lock()
+		addr, secret := r.ctrlAddr, r.secret
+		r.mu.Unlock()
+		err = syncer.EnableSystemDNS(addr, secret)
+	} else {
+		err = syncer.DisableSystemDNS()
+	}
+	if err != nil && r.core.logs != nil {
+		r.core.logs.app("warn", "同步 TUN 系统 DNS 失败：%v", err)
+	}
+}
+
 // startPreparedLocked starts an already constructed runtime and waits for its
 // controller. Logs are re-attached on success.
 func (r *runtimeManager) startPreparedLocked(rt kernelRuntime, plan *compiler.Result) error {
@@ -967,6 +1004,9 @@ func (r *runtimeManager) startPreparedLocked(rt kernelRuntime, plan *compiler.Re
 	r.mu.Lock()
 	r.kernelVersion = ver
 	r.mu.Unlock()
+	if plan.TUN {
+		r.syncTunDNS(rt, true)
+	}
 	if r.core.logs != nil {
 		for _, w := range plan.Warnings {
 			r.core.logs.app("warn", "%s", w)

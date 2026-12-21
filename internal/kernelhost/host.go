@@ -9,7 +9,9 @@ import (
 	"log"
 	"net"
 	"os"
+	"os/exec"
 	"os/signal"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -31,9 +33,11 @@ type hostRuntime interface {
 const helperIdleEnv = "SKATE_HELPER_IDLE"
 
 type hostState struct {
-	spec    Spec
-	rt      hostRuntime
-	running bool
+	spec     Spec
+	rt       hostRuntime
+	running  bool
+	dnsMu    sync.Mutex
+	dnsRelay *systemDNSRelay
 }
 
 func (s *hostState) reload(cfg []byte) error {
@@ -91,6 +95,7 @@ func Run(specPath string) error {
 	}
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 
+	restoreSystemDNSBackup(spec)
 	idle := os.Getenv(helperIdleEnv) == "1"
 	state := &hostState{spec: spec}
 	if idle {
@@ -146,6 +151,7 @@ func Run(specPath string) error {
 	go func() {
 		cmdMu.Lock()
 		state.close()
+		state.disableSystemDNS()
 		chownTree(spec.HomeDir, spec.ParentUID, spec.ParentGID)
 		cmdMu.Unlock()
 		close(cleanupDone)
@@ -239,6 +245,18 @@ func serveControl(ln net.Listener, state *hostState, spec Spec, stopCh chan<- st
 				}
 				log.Printf("内核配置已热加载")
 				writeControlResponse(c, nil)
+			case "flush-dns":
+				flushSystemDNSCache()
+				writeControlResponse(c, nil)
+			case "system-dns-on":
+				err := state.enableSystemDNS(req.ControllerAddr, req.ControllerSecret)
+				if err != nil {
+					log.Printf("配置 TUN 系统 DNS 失败：%v", err)
+				}
+				writeControlResponse(c, err)
+			case "system-dns-off":
+				state.disableSystemDNS()
+				writeControlResponse(c, nil)
 			case "stop-kernel":
 				err := state.stopKernel()
 				if err != nil {
@@ -266,6 +284,16 @@ func serveControl(ln net.Listener, state *hostState, spec Spec, stopCh chan<- st
 			}
 		}(conn)
 	}
+}
+
+// flushSystemDNSCache clears the macOS DNS cache so stale (possibly poisoned)
+// answers do not survive a TUN mode switch to the fake-ip resolver.
+func flushSystemDNSCache() {
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	_ = exec.Command("/usr/bin/dscacheutil", "-flushcache").Run()
+	_ = exec.Command("/usr/bin/killall", "-HUP", "mDNSResponder").Run()
 }
 
 func writeControlResponse(conn net.Conn, err error) {

@@ -335,6 +335,52 @@ func (h *helperRuntime) ProcAlive() bool {
 	return h.proc != nil && !h.proc.Exited()
 }
 
+// FlushDNSCache asks the root helper to flush the system DNS cache.
+func (h *helperRuntime) FlushDNSCache() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.proc == nil || h.proc.Exited() {
+		return nil
+	}
+	if err := h.waitControlUpLocked(h.proc); err != nil {
+		return err
+	}
+	return kernelhost.FlushDNS(h.controlAddr, h.controlSecret)
+}
+
+// EnableSystemDNS points the macOS system resolver at the helper's local DNS
+// relay so queries receive the same fake-ip answers as the TUN kernel.
+func (h *helperRuntime) EnableSystemDNS(controllerAddr, secret string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.kernel != compiler.KernelSingBox {
+		return nil
+	}
+	if h.proc == nil || h.proc.Exited() {
+		return nil
+	}
+	if err := h.waitControlUpLocked(h.proc); err != nil {
+		return err
+	}
+	return kernelhost.SetSystemDNS(h.controlAddr, h.controlSecret, controllerAddr, secret)
+}
+
+// DisableSystemDNS restores the original system DNS servers.
+func (h *helperRuntime) DisableSystemDNS() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.kernel != compiler.KernelSingBox {
+		return nil
+	}
+	if h.proc == nil || h.proc.Exited() {
+		return nil
+	}
+	if err := h.waitControlUpLocked(h.proc); err != nil {
+		return err
+	}
+	return kernelhost.ClearSystemDNS(h.controlAddr, h.controlSecret)
+}
+
 // SetController switches the helper runtime to a new controller address and
 // secret, e.g. after rotating the internal controller port.
 func (h *helperRuntime) SetController(addr, secret string) {
