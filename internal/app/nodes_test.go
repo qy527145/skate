@@ -369,3 +369,39 @@ func TestSubscriptionImportManyNodesUniqueIDs(t *testing.T) {
 		ids[n.ID] = true
 	}
 }
+
+func TestSubscriptionImportReusesPreview(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("subscription-userinfo", "upload=1; download=2; total=100; expire=99")
+		w.Write([]byte(twoLinks))
+	}))
+	defer srv.Close()
+
+	svc, _ := newTestNodesService(t)
+	pv, err := svc.PreviewSubscription(srv.URL, "clash.meta", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits != 1 || len(pv.Nodes) != 2 {
+		t.Fatalf("preview hits=%d nodes=%d", hits, len(pv.Nodes))
+	}
+	sub, err := svc.AddSubscription("复用预览", srv.URL, "clash.meta", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits != 1 {
+		t.Fatalf("import re-fetched the subscription: hits=%d", hits)
+	}
+	if sub.NodeCount != 2 || sub.Info.Total != 100 {
+		t.Fatalf("sub = %+v", sub)
+	}
+	// Different parameters must not reuse the cached preview.
+	if _, err := svc.AddSubscription("另一个", srv.URL, "other-ua", false); err != nil {
+		t.Fatal(err)
+	}
+	if hits != 2 {
+		t.Fatalf("mismatched params reused preview: hits=%d", hits)
+	}
+}

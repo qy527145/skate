@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -56,9 +57,55 @@ type NodeTest struct {
 	TestedAt int64   `json:"testedAt"`
 }
 
+// previewTTL bounds how long a previewed subscription may be reused by an
+// immediate import without re-fetching.
+const previewTTL = 10 * time.Minute
+
+// subscriptionPreview caches the fetch+parse of the most recent subscription
+// preview so saving right after previewing reuses what the user confirmed
+// instead of downloading and parsing the URL a second time.
+type subscriptionPreview struct {
+	rawURL    string
+	userAgent string
+	useProxy  bool
+	info      subscription.Info
+	nodes     []node.Node
+	at        time.Time
+}
+
 // NodesService manages subscriptions, nodes and their connectivity tests.
 type NodesService struct {
-	core *Core
+	core        *Core
+	previewMu   sync.Mutex
+	lastPreview *subscriptionPreview
+}
+
+func (s *NodesService) storePreview(p *subscriptionPreview) {
+	s.previewMu.Lock()
+	s.lastPreview = p
+	s.previewMu.Unlock()
+}
+
+// peekPreview returns a still-fresh preview matching the request, without
+// consuming it.
+func (s *NodesService) peekPreview(rawURL, userAgent string, useProxy bool) (subscriptionPreview, bool) {
+	s.previewMu.Lock()
+	defer s.previewMu.Unlock()
+	p := s.lastPreview
+	if p == nil || p.rawURL != rawURL || p.userAgent != strings.TrimSpace(userAgent) || p.useProxy != useProxy {
+		return subscriptionPreview{}, false
+	}
+	if time.Since(p.at) > previewTTL {
+		s.lastPreview = nil
+		return subscriptionPreview{}, false
+	}
+	return *p, true
+}
+
+func (s *NodesService) clearPreview() {
+	s.previewMu.Lock()
+	s.lastPreview = nil
+	s.previewMu.Unlock()
 }
 
 // NewNodesService binds a NodesService to core.
@@ -114,6 +161,14 @@ func (s *NodesService) PreviewSubscription(rawURL, userAgent string, useProxy bo
 	if err != nil {
 		return PreviewResult{}, err
 	}
+	s.storePreview(&subscriptionPreview{
+		rawURL:    rawURL,
+		userAgent: strings.TrimSpace(userAgent),
+		useProxy:  useProxy,
+		info:      fetched.Info,
+		nodes:     res.Nodes,
+		at:        time.Now(),
+	})
 	return PreviewResult{Format: format, Nodes: res.Nodes, Errors: res.Errors, Info: fetched.Info}, nil
 }
 
@@ -308,27 +363,43 @@ func (s *NodesService) addOrUpdateSubscription(ctx context.Context, id, name, ra
 	if err != nil {
 		return Subscription{}, err
 	}
-	fetchOpts, err := s.fetchOptions(useProxy, userAgent)
-	if err != nil {
-		return Subscription{}, err
-	}
-	fetchOpts.Timeout = 30 * time.Second
-	fetched, err := subscription.Fetch(ctx, rawURL, fetchOpts)
-	if err != nil {
-		if id != "" {
-			_, _ = st.DB().Exec(`UPDATE subscriptions SET last_error=? WHERE id=?`, err.Error(), id)
+	// A brand-new subscription saved right after a preview reuses the parsed
+	// preview result instead of fetching and parsing the URL again. Refreshes
+	// (id != "") always fetch fresh content.
+	var nodes []node.Node
+	var info subscription.Info
+	usedPreview := false
+	if id == "" {
+		if p, ok := s.peekPreview(rawURL, userAgent, useProxy); ok {
+			nodes, info = p.nodes, p.info
+			usedPreview = true
 		}
-		return Subscription{}, err
 	}
-	res, format, err := subscription.DetectAndParse(fetched.Body)
-	_ = format
-	if err != nil {
-		if id != "" {
-			_, _ = st.DB().Exec(`UPDATE subscriptions SET last_error=? WHERE id=?`, err.Error(), id)
+	if !usedPreview {
+		fetchOpts, err := s.fetchOptions(useProxy, userAgent)
+		if err != nil {
+			return Subscription{}, err
 		}
-		return Subscription{}, err
+		fetchOpts.Timeout = 30 * time.Second
+		fetched, err := subscription.Fetch(ctx, rawURL, fetchOpts)
+		if err != nil {
+			if id != "" {
+				_, _ = st.DB().Exec(`UPDATE subscriptions SET last_error=? WHERE id=?`, err.Error(), id)
+			}
+			return Subscription{}, err
+		}
+		info = fetched.Info
+		res, format, err := subscription.DetectAndParse(fetched.Body)
+		_ = format
+		if err != nil {
+			if id != "" {
+				_, _ = st.DB().Exec(`UPDATE subscriptions SET last_error=? WHERE id=?`, err.Error(), id)
+			}
+			return Subscription{}, err
+		}
+		nodes = res.Nodes
 	}
-	if len(res.Nodes) == 0 {
+	if len(nodes) == 0 {
 		msg := "订阅中没有可解析的节点"
 		if id != "" {
 			_, _ = st.DB().Exec(`UPDATE subscriptions SET last_error=? WHERE id=?`, msg, id)
@@ -339,19 +410,22 @@ func (s *NodesService) addOrUpdateSubscription(ctx context.Context, id, name, ra
 	if id == "" {
 		id = newID("sub")
 		_, err = st.DB().Exec(`INSERT INTO subscriptions(id,name,url,enabled,user_agent,use_proxy,info,updated_at,last_error) VALUES(?,?,?,?,?,?,?,?,'')`,
-			id, name, rawURL, 1, userAgent, boolInt(useProxy), mustJSON(fetched.Info), now)
+			id, name, rawURL, 1, userAgent, boolInt(useProxy), mustJSON(info), now)
 		if err != nil {
 			return Subscription{}, err
 		}
 	} else {
 		_, err = st.DB().Exec(`UPDATE subscriptions SET name=?, url=?, user_agent=?, use_proxy=?, info=?, updated_at=?, last_error='' WHERE id=?`,
-			name, rawURL, userAgent, boolInt(useProxy), mustJSON(fetched.Info), now, id)
+			name, rawURL, userAgent, boolInt(useProxy), mustJSON(info), now, id)
 		if err != nil {
 			return Subscription{}, err
 		}
 	}
-	if err := s.mergeSubscriptionNodes(id, res.Nodes, now); err != nil {
+	if err := s.mergeSubscriptionNodes(id, nodes, now); err != nil {
 		return Subscription{}, err
+	}
+	if usedPreview {
+		s.clearPreview()
 	}
 	subs, err := s.ListSubscriptions()
 	if err != nil {
