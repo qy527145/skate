@@ -798,8 +798,8 @@ export const DataService = {
 export const DesktopService = {
   /** OpenAtLogin reports whether the app starts when the user logs in. */
   openAtLogin: bind<[], boolean>("DesktopService.OpenAtLogin", () => []),
+  /** Quit requests a full application quit, running the normal quit sequence. */
+  quit: bind<[], void>("DesktopService.Quit", () => []),
   /** SetOpenAtLogin enables or disables starting the app at login. */
   setOpenAtLogin: bind<[boolean], void>("DesktopService.SetOpenAtLogin", (enabled: boolean) => [enabled]),
-  /** Quit requests a full application quit. */
-  quit: bind<[], void>("DesktopService.Quit", () => []),
 } as const;
