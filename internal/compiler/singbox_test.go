@@ -465,3 +465,52 @@ func TestCompileSingBoxTunInbound(t *testing.T) {
 		t.Fatalf("probe-only config contains TUN: %s", p.Config)
 	}
 }
+
+func TestCompileSingBoxTunUsesFakeIPDNS(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
+	for _, tc := range []struct {
+		preset string
+		real   string
+	}{
+		{"system", "local"},
+		{"anti-poison", "ali"},
+	} {
+		opts := singBoxOpts(t)
+		opts.TUN = true
+		opts.DNS = &DNSConfig{Preset: tc.preset}
+		res, err := CompileStrategy(st, testNodes(), opts)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.preset, err)
+		}
+		root := parseSingBoxJSON(t, res.Config)
+		dns, ok := root["dns"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s: missing dns block", tc.preset)
+		}
+		var fakeIP bool
+		for _, raw := range dns["servers"].([]any) {
+			srv := raw.(map[string]any)
+			if srv["type"] == "fakeip" && srv["tag"] == "fakeip" && srv["inet4_range"] == "198.18.0.0/15" {
+				fakeIP = true
+			}
+		}
+		if !fakeIP {
+			t.Fatalf("%s: missing fakeip server: %#v", tc.preset, dns["servers"])
+		}
+		rules, _ := dns["rules"].([]any)
+		if len(rules) < 2 {
+			t.Fatalf("%s: dns rules = %#v", tc.preset, dns["rules"])
+		}
+		first := rules[0].(map[string]any)
+		if first["action"] != "route" || first["server"] != tc.real {
+			t.Fatalf("%s: first dns rule = %#v", tc.preset, first)
+		}
+		if sets, _ := first["rule_set"].([]any); len(sets) == 0 {
+			t.Fatalf("%s: first dns rule should send cn domains to %s: %#v", tc.preset, tc.real, first)
+		}
+		last := rules[len(rules)-1].(map[string]any)
+		if last["action"] != "route" || last["server"] != "fakeip" {
+			t.Fatalf("%s: last dns rule = %#v", tc.preset, last)
+		}
+	}
+}

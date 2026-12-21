@@ -368,6 +368,51 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		})
 		route["auto_detect_interface"] = true
 	}
+	// Under TUN, resolve only direct/domestic domains with a real resolver and
+	// hand every other A/AAAA query to a fake-ip pool. The fake IP is mapped
+	// back to the domain before routing, so proxied connections carry the
+	// domain to the remote server instead of a locally (possibly poisoned)
+	// IP answer, which matches what port-mode proxying does.
+	dnsPreset := "system"
+	if opts.DNS != nil {
+		if p := strings.ToLower(strings.TrimSpace(opts.DNS.Preset)); p != "" {
+			dnsPreset = p
+		}
+	}
+	var tunDNS *singBoxTunDNS
+	if opts.TUN && (dnsPreset == "system" || dnsPreset == "anti-poison") {
+		td := &singBoxTunDNS{}
+		if tag, err := ctx.ensureRuleSet("geosite", "cn"); err == nil {
+			td.ruleSets = append(td.ruleSets, tag)
+		}
+		for _, r := range st.Rules {
+			if !r.Enabled || r.Action.Type != model.ActionDirect {
+				continue
+			}
+			switch r.Match.Type {
+			case model.MatchDomain:
+				td.domains = append(td.domains, r.Match.Values...)
+			case model.MatchDomainSuffix:
+				td.suffixes = append(td.suffixes, r.Match.Values...)
+			case model.MatchDomainKeyword:
+				td.keywords = append(td.keywords, r.Match.Values...)
+			case model.MatchDomainRegex:
+				td.regexes = append(td.regexes, r.Match.Values...)
+			case model.MatchGeoSite:
+				if r.Match.Value != "" {
+					if tag, err := ctx.ensureRuleSet("geosite", r.Match.Value); err == nil {
+						td.ruleSets = append(td.ruleSets, tag)
+					}
+				}
+			}
+		}
+		td.ruleSets = uniqueStrings(td.ruleSets)
+		td.domains = uniqueStrings(td.domains)
+		td.suffixes = uniqueStrings(td.suffixes)
+		td.keywords = uniqueStrings(td.keywords)
+		td.regexes = uniqueStrings(td.regexes)
+		tunDNS = td
+	}
 	if len(ctx.ruleOrder) > 0 {
 		list := make([]map[string]any, 0, len(ctx.ruleOrder))
 		for _, tag := range ctx.ruleOrder {
@@ -389,7 +434,7 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 	if opts.TUN && dnsCfg == nil {
 		dnsCfg = &DNSConfig{Preset: "system"}
 	}
-	dnsBlock, dnsWarn, err := singBoxDNS(dnsCfg)
+	dnsBlock, dnsWarn, err := singBoxDNS(dnsCfg, tunDNS)
 	if err != nil {
 		return nil, err
 	}
@@ -1025,9 +1070,69 @@ func singBoxPortRanges(raw string) []string {
 	return out
 }
 
+// singBoxTunDNS describes domains that must resolve through a real DNS server
+// under TUN instead of receiving a fake-ip address.
+type singBoxTunDNS struct {
+	ruleSets []string
+	domains  []string
+	suffixes []string
+	keywords []string
+	regexes  []string
+}
+
+func uniqueStrings(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		v = strings.TrimSpace(v)
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
+}
+
+func (t *singBoxTunDNS) rules(realServer string) []map[string]any {
+	out := make([]map[string]any, 0, 6)
+	add := func(field string, values []string) {
+		if len(values) == 0 {
+			return
+		}
+		out = append(out, map[string]any{
+			field:    values,
+			"action": "route",
+			"server": realServer,
+		})
+	}
+	add("rule_set", t.ruleSets)
+	add("domain", t.domains)
+	add("domain_suffix", t.suffixes)
+	add("domain_keyword", t.keywords)
+	add("domain_regex", t.regexes)
+	out = append(out, map[string]any{
+		"query_type": []string{"A", "AAAA"},
+		"action":     "route",
+		"server":     "fakeip",
+	})
+	return out
+}
+
+func tunFakeIPDNSServers(realServers []map[string]any) []map[string]any {
+	servers := make([]map[string]any, 0, len(realServers)+1)
+	servers = append(servers, map[string]any{
+		"type":        "fakeip",
+		"tag":         "fakeip",
+		"inet4_range": "198.18.0.0/15",
+	})
+	return append(servers, realServers...)
+}
+
 // singBoxDNS converts the shared DNS preset into the sing-box 1.12+ DNS
-// server format.
-func singBoxDNS(cfg *DNSConfig) (map[string]any, string, error) {
+// server format. When tunDNS is non-nil (TUN mode with system/anti-poison
+// preset), non-direct domains are answered from a fake-ip pool.
+func singBoxDNS(cfg *DNSConfig, tunDNS *singBoxTunDNS) (map[string]any, string, error) {
 	if cfg == nil {
 		return nil, "", nil
 	}
@@ -1037,11 +1142,30 @@ func singBoxDNS(cfg *DNSConfig) (map[string]any, string, error) {
 	}
 	switch preset {
 	case "system":
+		if tunDNS != nil {
+			local := []map[string]any{{"type": "local", "tag": "local"}}
+			return map[string]any{
+				"servers": tunFakeIPDNSServers(local),
+				"rules":   tunDNS.rules("local"),
+				"final":   "local",
+			}, "", nil
+		}
 		return map[string]any{
 			"servers": []map[string]any{{"type": "local", "tag": "local"}},
 			"final":   "local",
 		}, "", nil
 	case "anti-poison":
+		if tunDNS != nil {
+			real := []map[string]any{
+				{"type": "udp", "tag": "ali", "server": "223.5.5.5"},
+				{"type": "udp", "tag": "tencent", "server": "119.29.29.29"},
+			}
+			return map[string]any{
+				"servers": tunFakeIPDNSServers(real),
+				"rules":   tunDNS.rules("ali"),
+				"final":   "ali",
+			}, "sing-box 的防污染 DNS 在 TUN 模式下使用 fake-ip 地址池，国内域名由 223.5.5.5/119.29.29.29 解析", nil
+		}
 		servers := []map[string]any{
 			{"type": "udp", "tag": "ali", "server": "223.5.5.5"},
 			{"type": "udp", "tag": "tencent", "server": "119.29.29.29"},
