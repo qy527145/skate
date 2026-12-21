@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"net"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -258,5 +259,54 @@ func TestTunSwitchFailureRestoresRunningProxy(t *testing.T) {
 	}
 	if _, err := svc.Stop(); err != nil {
 		t.Fatalf("stop: %v", err)
+	}
+}
+
+// Stopping the kernel must release its listening ports immediately, even if
+// clients still hold active connections, because the idle helper re-execs and
+// closes all kernel sockets.
+func TestHelperStopReleasesPortWithActiveConnection(t *testing.T) {
+	if !singbox.ClashAPIEnabled {
+		t.Skip("sing-box Clash API requires -tags with_clash_api")
+	}
+	tmp := t.TempDir()
+	controller := fmt.Sprintf("127.0.0.1:%d", freePortForTest(t))
+	h, err := newHelperRuntime(compiler.KernelSingBox, filepath.Join(tmp, compiler.KernelSingBox), controller, "secret", tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.launch = testHelperLauncher(t)
+	h.launchTimeout = 20 * time.Second
+	probePort := freePortForTest(t)
+	cfg := testHelperConfig(t, compiler.KernelSingBox, controller, "secret", probePort)
+	if err := h.Start(cfg); err != nil {
+		t.Fatalf("start helper: %v", err)
+	}
+	t.Cleanup(func() { _ = h.Terminate() })
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if err := h.WaitReady(ctx); err != nil {
+		t.Fatalf("wait ready: %v", err)
+	}
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", probePort), 2*time.Second)
+	if err != nil {
+		t.Fatalf("connect probe port: %v", err)
+	}
+	defer conn.Close()
+	if err := h.Stop(); err != nil {
+		t.Fatalf("stop helper: %v", err)
+	}
+	// The port must be rebindable despite the client connection still open.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", probePort))
+		if err == nil {
+			l.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("port %d was not released after stop: %v", probePort, err)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

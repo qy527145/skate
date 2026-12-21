@@ -26,6 +26,51 @@ type hostRuntime interface {
 	Stop() error
 }
 
+// helperIdleEnv marks a re-executed helper process that keeps the control
+// server alive without running a kernel until the next reload command.
+const helperIdleEnv = "SKATE_HELPER_IDLE"
+
+type hostState struct {
+	spec    Spec
+	rt      hostRuntime
+	running bool
+}
+
+func (s *hostState) reload(cfg []byte) error {
+	if s.rt == nil {
+		rt, err := newHostRuntime(s.spec)
+		if err != nil {
+			return err
+		}
+		s.rt = rt
+	}
+	if s.running {
+		if err := s.rt.Reload(cfg); err != nil {
+			return err
+		}
+	} else {
+		if err := s.rt.Start(cfg); err != nil {
+			return err
+		}
+		s.running = true
+	}
+	chownTree(s.spec.HomeDir, s.spec.ParentUID, s.spec.ParentGID)
+	return nil
+}
+
+func (s *hostState) stopKernel() error {
+	if s.rt == nil || !s.running {
+		return nil
+	}
+	err := s.rt.Stop()
+	s.running = false
+	return err
+}
+
+func (s *hostState) close() {
+	_ = s.stopKernel()
+}
+
 // Run executes kernel helper mode. It reads specPath, starts the requested
 // kernel with TUN privileges, and serves a tiny authenticated control
 // protocol until stopped or until the parent process disappears.
@@ -45,54 +90,80 @@ func Run(specPath string) error {
 		}
 	}
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
-	log.Printf("skate kernel helper 启动：kernel=%s pid=%d parent=%d", spec.Kernel, os.Getpid(), spec.ParentPID)
 
-	cfg, err := os.ReadFile(spec.ConfigPath)
-	if err != nil {
-		log.Printf("读取内核配置失败：%v", err)
-		return fmt.Errorf("读取内核配置失败：%w", err)
+	idle := os.Getenv(helperIdleEnv) == "1"
+	state := &hostState{spec: spec}
+	if idle {
+		log.Printf("skate kernel helper 空闲待命：kernel=%s pid=%d parent=%d", spec.Kernel, os.Getpid(), spec.ParentPID)
+	} else {
+		log.Printf("skate kernel helper 启动：kernel=%s pid=%d parent=%d", spec.Kernel, os.Getpid(), spec.ParentPID)
+		cfg, err := os.ReadFile(spec.ConfigPath)
+		if err != nil {
+			log.Printf("读取内核配置失败：%v", err)
+			return fmt.Errorf("读取内核配置失败：%w", err)
+		}
+		if err := state.reload(cfg); err != nil {
+			log.Printf("启动内核失败：%v", err)
+			return fmt.Errorf("启动内核失败：%w", err)
+		}
 	}
-	rt, err := newHostRuntime(spec)
-	if err != nil {
-		log.Printf("初始化内核失败：%v", err)
-		return err
-	}
-	if err := rt.Start(cfg); err != nil {
-		log.Printf("启动内核失败：%v", err)
-		return fmt.Errorf("启动内核失败：%w", err)
-	}
-	defer func() {
-		_ = rt.Stop()
-		chownTree(spec.HomeDir, spec.ParentUID, spec.ParentGID)
-		log.Printf("skate kernel helper 已退出")
-		_ = os.Stdout.Sync()
-	}()
-	chownTree(spec.HomeDir, spec.ParentUID, spec.ParentGID)
 
 	ln, err := net.Listen("tcp", spec.ControlAddr)
 	if err != nil {
+		state.close()
 		log.Printf("监听控制端口失败：%v", err)
 		return fmt.Errorf("监听控制端口失败：%w", err)
 	}
-	defer func() { _ = ln.Close() }()
 
 	stopCh := make(chan struct{}, 1)
+	reexecCh := make(chan struct{}, 1)
 	var cmdMu sync.Mutex
-	go serveControl(ln, rt, spec, stopCh, &cmdMu)
+	go serveControl(ln, state, spec, stopCh, reexecCh, &cmdMu)
 
 	parentGone := make(chan struct{})
 	go watchParent(spec.ParentPID, parentGone)
 	sigCtx, stopSig := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSig()
 
+	reason := "stop"
 	select {
 	case <-stopCh:
 		log.Printf("收到停止命令")
+	case <-reexecCh:
+		reason = "reexec"
 	case <-parentGone:
+		reason = "parent"
 		log.Printf("父进程 %d 已退出，停止内核", spec.ParentPID)
 	case <-sigCtx.Done():
+		reason = "signal"
 		log.Printf("收到退出信号，停止内核")
 	}
+	_ = ln.Close()
+	cmdMu.Lock()
+	state.close()
+	chownTree(spec.HomeDir, spec.ParentUID, spec.ParentGID)
+	cmdMu.Unlock()
+
+	if reason == "reexec" {
+		// Replace this process image (keeping its root privileges, PID and
+		// parent) with an idle helper. Exec closes all kernel sockets, so
+		// ports such as the mixed port are released immediately, while the
+		// already-authorized helper survives for the next start.
+		log.Printf("内核已停止，helper 转入空闲待命")
+		_ = os.Stdout.Sync()
+		exe, err := os.Executable()
+		if err != nil {
+			log.Printf("helper 切换空闲模式失败：%v", err)
+			return err
+		}
+		env := append(os.Environ(), helperIdleEnv+"=1")
+		if err := syscall.Exec(exe, os.Args, env); err != nil {
+			log.Printf("helper 切换空闲模式失败：%v", err)
+			return err
+		}
+	}
+	log.Printf("skate kernel helper 已退出")
+	_ = os.Stdout.Sync()
 	return nil
 }
 
@@ -113,7 +184,7 @@ func newHostRuntime(spec Spec) (hostRuntime, error) {
 	}
 }
 
-func serveControl(ln net.Listener, rt hostRuntime, spec Spec, stopCh chan<- struct{}, cmdMu *sync.Mutex) {
+func serveControl(ln net.Listener, state *hostState, spec Spec, stopCh chan<- struct{}, reexecCh chan<- struct{}, cmdMu *sync.Mutex) {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -146,22 +217,27 @@ func serveControl(ln net.Listener, rt hostRuntime, spec Spec, stopCh chan<- stru
 					writeControlResponse(c, fmt.Errorf("读取内核配置失败：%w", err))
 					return
 				}
-				if err := rt.Reload(cfg); err != nil {
+				if err := state.reload(cfg); err != nil {
 					log.Printf("热加载内核配置失败：%v", err)
 					writeControlResponse(c, err)
 					return
 				}
-				chownTree(spec.HomeDir, spec.ParentUID, spec.ParentGID)
 				log.Printf("内核配置已热加载")
 				writeControlResponse(c, nil)
 			case "stop-kernel":
-				err := rt.Stop()
+				err := state.stopKernel()
 				if err != nil {
 					log.Printf("停止内核失败：%v", err)
 				}
 				writeControlResponse(c, err)
+				if err == nil {
+					select {
+					case reexecCh <- struct{}{}:
+					default:
+					}
+				}
 			case "stop":
-				err := rt.Stop()
+				err := state.stopKernel()
 				if err != nil {
 					log.Printf("停止内核失败：%v", err)
 				}

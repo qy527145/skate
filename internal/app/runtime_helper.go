@@ -99,7 +99,16 @@ func (h *helperRuntime) Start(cfg []byte) error {
 	if h.proc != nil && !h.proc.Exited() {
 		// Reuse the already-authorized helper process instead of launching a
 		// new elevated one (which would prompt for the admin password again).
-		return h.reloadLocked(cfg)
+		// After a stop the helper re-execs into idle mode, so wait briefly for
+		// its control listener to come back before reloading.
+		if err := h.waitControlUpLocked(h.proc); err != nil {
+			if !h.proc.Exited() {
+				return err
+			}
+			h.proc = nil
+		} else {
+			return h.reloadLocked(cfg)
+		}
 	}
 	if err := writeFileAtomic(h.configPath, cfg, 0o600); err != nil {
 		return fmt.Errorf("写入内核配置失败：%w", err)
@@ -237,11 +246,15 @@ func (h *helperRuntime) reloadLocked(cfg []byte) error {
 func (h *helperRuntime) Stop() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	wasRunning := h.running
 	h.running = false
 	h.probePort = 0
 	h.lastGoodCfg = nil
-	if h.proc == nil || h.proc.Exited() {
+	if h.proc == nil || h.proc.Exited() || !wasRunning {
 		return nil
+	}
+	if err := h.waitControlUpLocked(h.proc); err != nil {
+		return err
 	}
 	return kernelhost.StopKernel(h.controlAddr, h.controlSecret)
 }
@@ -259,7 +272,16 @@ func (h *helperRuntime) Terminate() error {
 	if proc == nil || proc.Exited() {
 		return nil
 	}
+	if err := h.waitControlUpLocked(proc); err != nil {
+		proc.Kill()
+		return err
+	}
 	stopErr := kernelhost.Stop(h.controlAddr, h.controlSecret)
+	if stopErr != nil {
+		// One last attempt in case the helper was mid re-exec.
+		time.Sleep(100 * time.Millisecond)
+		stopErr = kernelhost.Stop(h.controlAddr, h.controlSecret)
+	}
 	select {
 	case <-proc.Done():
 	case <-time.After(15 * time.Second):
@@ -267,6 +289,24 @@ func (h *helperRuntime) Terminate() error {
 		return errors.New("停止内核辅助进程超时")
 	}
 	return stopErr
+}
+
+// waitControlUpLocked waits until the helper control listener answers ping.
+// h.mu must be held.
+func (h *helperRuntime) waitControlUpLocked(proc *kernelhost.Process) error {
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if proc == nil || proc.Exited() {
+			return errors.New("内核辅助进程未运行")
+		}
+		if err := kernelhost.Ping(h.controlAddr, h.controlSecret, 500*time.Millisecond); err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.New("等待内核辅助进程就绪超时")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // ProcAlive reports whether the elevated helper process is still running.
