@@ -78,10 +78,10 @@
 ### 抓包（mitmproxy）
 
 - 在 **设置 → 抓包** 开启「启用抓包」（需同时开启 TUN 模式），skate 会在内核配置中加入抓包规则与一个仅监听回环地址的回程代理端口（默认 `127.0.0.1:18081`）。命中抓包范围（进程名或域名后缀，留空则 TUN 下全部 TCP）的流量会经本地 HTTP 代理出站送往 mitmproxy 监听端口（默认 `127.0.0.1:8080`）。
-- skate 不负责启动 mitmproxy；按设置页给出的命令手动启动，并把 mitmproxy 的上游指向回程端口：
+- skate 不负责启动 mitmweb；按设置页给出的命令手动启动，并把 mitmweb 的上游指向回程端口（Web 界面默认在 `http://127.0.0.1:8081`）：
 
   ```sh
-  mitmproxy --listen-port 8080 --mode upstream:http://127.0.0.1:18081
+  mitmweb --listen-port 8080 --mode upstream:http://127.0.0.1:18081
   ```
 
 - mitmproxy 解包后的请求经回程端口重新进入 skate，按当前策略选择出口；该入站不会再次命中抓包规则。

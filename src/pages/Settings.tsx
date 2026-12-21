@@ -468,7 +468,7 @@ export function Settings() {
 
   const cardIcon = (name: IconName) => <Icon name={name} className="size-4" />;
   const listenHost = form.allowLan ? status?.lanIp || "0.0.0.0" : "127.0.0.1";
-  const captureCommand = `mitmproxy --listen-port ${form.capturePort || "8080"} --mode upstream:http://127.0.0.1:${form.captureReentryPort || "18081"}`;
+  const captureCommand = `mitmweb --listen-port ${form.capturePort || "8080"} --mode upstream:http://127.0.0.1:${form.captureReentryPort || "18081"}`;
 
   return (
     <div className="mx-auto w-full max-w-4xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
@@ -811,13 +811,13 @@ export function Settings() {
             )}
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <Field
-                label={t("mitmproxy 监听端口")}
-                hint={t("内核通过 HTTP 代理把捕获流量发到 127.0.0.1 的该端口，mitmproxy 需监听此端口。")}
+                label={t("mitmproxy / mitmweb 监听端口")}
+                hint={t("内核通过 HTTP 代理把捕获流量发到 127.0.0.1 的该端口，mitmweb 需监听此端口（Web 界面默认在 8081）。")}
               >
                 <PortInput
                   value={form.capturePort}
                   onChange={(value) => setForm((f) => ({ ...f, capturePort: value }))}
-                  ariaLabel={t("mitmproxy 监听端口")}
+                  ariaLabel={t("mitmproxy / mitmweb 监听端口")}
                   placeholder="8080"
                   prefix="127.0.0.1:"
                 />
@@ -863,7 +863,7 @@ export function Settings() {
             </div>
             <div className="mt-4 rounded-xl border border-line bg-bg/60 p-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-medium text-muted">{t("启动 mitmproxy（上游指向回程端口）")}</span>
+                <span className="text-[12px] font-medium text-muted">{t("启动 mitmweb（上游指向回程端口）")}</span>
                 <CopyButton text={captureCommand} label={t("复制命令")} />
               </div>
               <code className="mt-1.5 block break-all font-mono text-[12px] text-fg">{captureCommand}</code>

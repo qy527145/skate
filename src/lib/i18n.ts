@@ -658,9 +658,9 @@ const EN: Record<string, string> = {
     "Takes effect when TUN mode is on; nothing changes in the core config while disabled.",
   "抓包依赖 TUN 模式，请同时在「基础」中开启 TUN 模式，否则抓包规则不会生效。":
     "Capture requires TUN mode. Enable TUN mode under General as well, or the capture rules will not apply.",
-  "mitmproxy 监听端口": "mitmproxy listen port",
-  "内核通过 HTTP 代理把捕获流量发到 127.0.0.1 的该端口，mitmproxy 需监听此端口。":
-    "The core sends captured traffic via an HTTP proxy to this 127.0.0.1 port; mitmproxy must listen here.",
+  "mitmproxy / mitmweb 监听端口": "mitmproxy / mitmweb listen port",
+  "内核通过 HTTP 代理把捕获流量发到 127.0.0.1 的该端口，mitmweb 需监听此端口（Web 界面默认在 8081）。":
+    "The core sends captured traffic via an HTTP proxy to this 127.0.0.1 port; mitmweb must listen here (its web UI defaults to 8081).",
   "回程代理端口": "Reentry proxy port",
   "mitmproxy 的上游代理指向本机该端口；回程流量按当前策略路由，不会再次被抓包。":
     "Point mitmproxy's upstream proxy at this local port; reentry traffic follows the current strategy and is never captured again.",
@@ -670,7 +670,7 @@ const EN: Record<string, string> = {
   "抓包域名后缀（每行一个，可选）": "Capture domain suffixes (one per line, optional)",
   "例如 example.com 会匹配 example.com 及其子域；前缀点会被忽略。":
     "For example example.com matches example.com and its subdomains; a leading dot is ignored.",
-  "启动 mitmproxy（上游指向回程端口）": "Start mitmproxy (upstream points at the reentry port)",
+  "启动 mitmweb（上游指向回程端口）": "Start mitmweb (upstream points at the reentry port)",
   "复制命令": "Copy command",
   "• 解密 HTTPS 需要把 mitmproxy 的 CA 证书安装为系统受信任根证书（Windows 需管理员权限）。":
     "• Decrypting HTTPS requires installing mitmproxy's CA as a trusted root certificate (administrator rights on Windows).",
