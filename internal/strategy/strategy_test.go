@@ -295,6 +295,41 @@ func TestApplySelections(t *testing.T) {
 	}
 }
 
+func TestBuiltinGroupsExcludeSubscriptionInfo(t *testing.T) {
+	nodes := []node.Node{
+		{ID: "hk1", Name: "香港 01", Enabled: true},
+		{ID: "info1", Name: "剩余流量：100GB", Enabled: true},
+		{ID: "info2", Name: "套餐到期：2026-01-01", Enabled: true},
+		{ID: "info3", Name: "官网：example.com", Enabled: true},
+	}
+	for _, g := range BuiltinGroups() {
+		if g.Source.IncludeRegex == nil {
+			continue
+		}
+		if !containsString(g.Source.ExcludeRegex, DefaultExcludeRegex) {
+			t.Fatalf("builtin group %s missing default exclude rule: %+v", g.ID, g.Source.ExcludeRegex)
+		}
+		members, err := ResolveGroup(g, nodes, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range members {
+			if n.ID != "hk1" {
+				t.Fatalf("builtin group %s leaked node %q", g.ID, n.Name)
+			}
+		}
+	}
+}
+
+func containsString(list []string, target string) bool {
+	for _, v := range list {
+		if v == target {
+			return true
+		}
+	}
+	return false
+}
+
 func TestBuiltinGroups(t *testing.T) {
 	gs := BuiltinGroups()
 	if len(gs) != 10 {

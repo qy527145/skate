@@ -66,7 +66,7 @@ func regionGroup(id, name, pattern string) model.Group {
 	return model.Group{
 		ID:      id,
 		Name:    name,
-		Source:  model.GroupSource{IncludeRegex: []string{pattern}},
+		Source:  model.GroupSource{IncludeRegex: []string{pattern}, ExcludeRegex: defaultExcludeRegexes()},
 		Mode:    model.GroupModeURLTest,
 		Options: autoGroupOptions(),
 	}

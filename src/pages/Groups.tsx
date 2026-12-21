@@ -58,8 +58,10 @@ const REGION_PRESETS: { label: string; regex: string }[] = [
   { label: "德国", regex: "(?i)(德国|德國|法兰克福|法蘭克福|germany|frankfurt|\\bDE\\b|🇩🇪)" },
 ];
 
+const DEFAULT_EXCLUDE_REGEX = "过期|剩余流量|官网|到期|重置|套餐";
+
 const EXCLUDE_PRESETS: { label: string; regex: string }[] = [
-  { label: "订阅信息", regex: "过期|剩余流量|官网|到期|重置|套餐" },
+  { label: "订阅信息", regex: DEFAULT_EXCLUDE_REGEX },
 ];
 
 function fieldMessages(v: GroupValidation | null, field: string): string[] {
@@ -527,7 +529,7 @@ export function Groups() {
       id: "",
       name,
       mode: "select",
-      source: { includeRegex: [] },
+      source: { includeRegex: [], excludeRegex: [DEFAULT_EXCLUDE_REGEX] },
       options: {},
     };
     setError(null);

@@ -45,8 +45,17 @@ var BuiltinRuleCIDRs = []string{
 	"100.64.0.0/10",
 }
 
+// DefaultExcludeRegex filters subscription-info pseudo-nodes such as expiry
+// notices and traffic counters. Built-in groups and newly created groups carry
+// it as their default exclude rule.
+const DefaultExcludeRegex = "过期|剩余流量|官网|到期|重置|套餐"
+
+func defaultExcludeRegexes() []string {
+	return []string{DefaultExcludeRegex}
+}
+
 func allNodesSource() model.GroupSource {
-	return model.GroupSource{IncludeRegex: []string{".*"}}
+	return model.GroupSource{IncludeRegex: []string{".*"}, ExcludeRegex: defaultExcludeRegexes()}
 }
 
 // Builtins returns fresh copies of the built-in strategies in display order:
