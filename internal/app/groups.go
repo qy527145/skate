@@ -14,8 +14,6 @@ import (
 
 const groupRowCols = `id, builtin, edited, based_on, position, data, created_at, updated_at`
 
-const migrateDefaultExcludeKey = "proxy_groups_default_exclude"
-
 // GroupUsage names one strategy that references a group.
 type GroupUsage struct {
 	StrategyID   string `json:"strategyId"`
@@ -186,55 +184,6 @@ func (c *Core) ensureGroups() error {
 		return err
 	}
 
-	// One-time upgrade: add the default subscription-info exclude rule to
-	// every user-defined group that does not already have it, so
-	// subscription-info entries stop showing up as selectable nodes. The flag
-	// table remembers the upgrade ran, so a later deliberate removal sticks.
-	var applied int
-	_ = tx.QueryRow(`SELECT COUNT(*) FROM migration_flags WHERE key=?`, migrateDefaultExcludeKey).Scan(&applied)
-	if applied == 0 {
-		listRows, err := tx.Query(`SELECT id, data FROM proxy_groups WHERE builtin=0`)
-		if err != nil {
-			return err
-		}
-		type storedGroup struct {
-			id  string
-			raw string
-		}
-		var list []storedGroup
-		for listRows.Next() {
-			var g storedGroup
-			if err := listRows.Scan(&g.id, &g.raw); err != nil {
-				listRows.Close()
-				return err
-			}
-			list = append(list, g)
-		}
-		listRows.Close()
-		if err := listRows.Err(); err != nil {
-			return err
-		}
-		for _, g := range list {
-			var data model.Group
-			if json.Unmarshal([]byte(g.raw), &data) != nil {
-				continue
-			}
-			if data.Mode == model.GroupModeFallback || containsString(data.Source.ExcludeRegex, strategy.DefaultExcludeRegex) {
-				continue
-			}
-			data.Source.ExcludeRegex = append(data.Source.ExcludeRegex, strategy.DefaultExcludeRegex)
-			rawG, err := json.Marshal(data)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.Exec(`UPDATE proxy_groups SET data=?, updated_at=? WHERE id=?`, string(rawG), now, g.id); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO migration_flags(key, applied_at) VALUES(?, ?)`, migrateDefaultExcludeKey, now); err != nil {
-			return err
-		}
-	}
 	for _, rs := range strategies {
 		var s model.Strategy
 		if err := json.Unmarshal([]byte(rs.raw), &s); err != nil {
