@@ -310,8 +310,20 @@ func lanIPv4() string {
 }
 
 func (r *runtimeManager) desiredBackend() string {
-	if r.core.tunSetting() && !IsElevated() {
-		return backendHelper
+	if !IsElevated() {
+		if r.core.tunSetting() {
+			return backendHelper
+		}
+		// Keep an already running helper for the same kernel when TUN is
+		// turned off, so toggling TUN off and on again only hot-reloads the
+		// helper instead of launching a new elevated process (which would
+		// prompt for the administrator password every time).
+		r.mu.Lock()
+		keepHelper := r.running && r.rt != nil && r.rtBackend == backendHelper && r.rtKernel == r.core.kernelSetting()
+		r.mu.Unlock()
+		if keepHelper {
+			return backendHelper
+		}
 	}
 	return backendEmbedded
 }
