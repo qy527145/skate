@@ -204,6 +204,8 @@ const EN: Record<string, string> = {
   "日志已清空": "Logs cleared",
   "关于": "About",
   "退出 skate": "Quit skate",
+  "启动时自动开启代理": "Start proxy on launch",
+  "应用启动后自动启动代理服务，并沿用当前 TUN 与系统代理设置。": "Start the proxy automatically after launch, honoring the current TUN and system proxy settings.",
   "退出": "Quit",
   "退出后将停止代理并恢复系统代理设置，确定退出吗？": "Quitting stops the proxy and restores the system proxy. Quit anyway?",
   "应用版本与数据位置。": "App version and data location.",

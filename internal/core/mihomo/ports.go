@@ -16,24 +16,41 @@ import (
 // bound with plain SO_REUSEADDR; if nothing is actively listening, try
 // SO_REUSEPORT as the kernel's mixed inbound does (reuse_addr: true).
 func PortAvailable(port int) bool {
+	return PortUnavailableReason(port) == ""
+}
+
+// PortUnavailableReason explains why port cannot be bound, or returns "" when
+// it is available. It is user-facing: callers include it in error messages.
+func PortUnavailableReason(port int) string {
 	if port <= 0 || port > 65535 {
-		return false
+		return "端口无效"
 	}
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	if runtime.GOOS == "darwin" {
 		l, err := listenReusePort(addr)
-		if err != nil {
-			return false
+		if err == nil {
+			_ = l.Close()
+			return ""
 		}
-		_ = l.Close()
-		return true
+		if portHasStandaloneListener(port) {
+			return "已被其他程序监听"
+		}
+		return "仍被占用（" + trimErr(err) + "）"
 	}
 	l, err := net.Listen("tcp", addr)
 	if err != nil {
-		return false
+		return "已被占用（" + trimErr(err) + "）"
 	}
 	_ = l.Close()
-	return true
+	return ""
+}
+
+func trimErr(err error) string {
+	msg := err.Error()
+	if len(msg) > 80 {
+		msg = msg[:80]
+	}
+	return msg
 }
 
 // FreePort returns preferred when it is available; otherwise it asks the OS

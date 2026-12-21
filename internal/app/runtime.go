@@ -40,6 +40,7 @@ const (
 	settingKernel         = "kernel"
 	settingTunMode        = "tunMode"
 	settingAllowLan       = "allowLan"
+	settingAutoStart      = "autoStartProxy"
 
 	backendEmbedded = "embedded"
 	backendHelper   = "helper"
@@ -660,9 +661,13 @@ func (r *runtimeManager) startLocked(strategyID string, systemProxy bool, prefer
 	// random port. Allow a short grace period for a previous kernel's
 	// listener to finish closing.
 	deadline := time.Now().Add(2 * time.Second)
-	for !mihomo.PortAvailable(mixedPort) {
+	for {
+		if reason := mihomo.PortUnavailableReason(mixedPort); reason == "" {
+			break
+		}
 		if time.Now().After(deadline) {
-			err := fmt.Errorf("混合端口 %d 已被占用，请更换端口或关闭占用它的程序", mixedPort)
+			reason := mihomo.PortUnavailableReason(mixedPort)
+			err := fmt.Errorf("混合端口 %d 不可用：%s（请更换端口或关闭占用它的程序）", mixedPort, reason)
 			r.setError(err)
 			return r.status(), err
 		}
@@ -1305,7 +1310,8 @@ func (r *runtimeManager) shutdown() {
 	defer r.opMu.Unlock()
 	_ = r.disableSystemProxyLocked()
 	r.stopKernelLocked()
-	terminateRuntime(r.runtimePtr())
+	// Keep a resident helper alive (idle) so the next app launch can reuse
+	// the existing authorization without prompting again until reboot.
 	r.mu.Lock()
 	r.rt = nil
 	r.rtKernel = ""
@@ -1521,6 +1527,24 @@ func (s *RuntimeService) Start(strategy string, systemProxy bool) (RuntimeStatus
 // Stop stops the proxy and restores the system proxy.
 func (s *RuntimeService) Stop() (RuntimeStatus, error) {
 	return s.core.rtm.stop()
+}
+
+// AutoStart starts the proxy at application launch when the autoStartProxy
+// setting is enabled. It is a no-op when the setting is off or the proxy is
+// already running. The saved tunMode/systemProxy preferences are honored.
+func (s *RuntimeService) AutoStart() error {
+	if s.core.getSetting(settingAutoStart, "0") != "1" {
+		return nil
+	}
+	r := s.core.rtm
+	r.mu.Lock()
+	running := r.running
+	r.mu.Unlock()
+	if running {
+		return nil
+	}
+	_, err := r.start(s.core.activeStrategyID(), s.core.getSetting(settingSystemProxy, "0") == "1")
+	return err
 }
 
 // SetStrategy activates a strategy by ID, hot reloading when running.

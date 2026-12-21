@@ -140,7 +140,7 @@ func TestHelperRuntimeReportsStartError(t *testing.T) {
 	h.launchTimeout = 20 * time.Second
 	if err := h.Start([]byte("mixed-port: [broken\n")); err == nil {
 		t.Fatalf("expected start error for invalid config")
-	} else if !strings.Contains(err.Error(), "内核辅助进程启动失败") {
+	} else if !strings.Contains(err.Error(), "启动内核失败") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
@@ -212,7 +212,7 @@ func TestTunHelperReportsKernelPermissionError(t *testing.T) {
 		_ = h.Stop()
 		t.Fatalf("expected TUN start to fail without root")
 	}
-	if !strings.Contains(err.Error(), "内核辅助进程启动失败") {
+	if !strings.Contains(err.Error(), "启动内核失败") {
 		t.Fatalf("error should identify helper failure: %v", err)
 	}
 }
@@ -311,10 +311,9 @@ func TestHelperStopReleasesPortWithActiveConnection(t *testing.T) {
 	}
 }
 
-// A helper left running by a crashed/force-quit session must be terminated
-// when a new helper runtime is created for the same data directory, so stale
-// sockets and TUN state do not block the next start.
-func TestNewHelperRuntimeTerminatesStaleHelper(t *testing.T) {
+// A resident helper left by a previous app session is adopted by the next
+// helper runtime for the same data directory instead of launching a new one.
+func TestNewHelperRuntimeAdoptsResidentHelper(t *testing.T) {
 	if !singbox.ClashAPIEnabled {
 		t.Skip("sing-box Clash API requires -tags with_clash_api")
 	}
@@ -331,14 +330,26 @@ func TestNewHelperRuntimeTerminatesStaleHelper(t *testing.T) {
 		t.Fatalf("start first helper: %v", err)
 	}
 	proc := h1.proc
-	// A second runtime for the same directory kills the stale helper first.
-	if _, err := newHelperRuntime(compiler.KernelSingBox, filepath.Join(tmp, compiler.KernelSingBox), controller, "secret", tmp); err != nil {
+	h2, err := newHelperRuntime(compiler.KernelSingBox, filepath.Join(tmp, compiler.KernelSingBox), controller, "secret", tmp)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if h2.controlAddr != h1.controlAddr || h2.controlSecret != h1.controlSecret {
+		t.Fatalf("new runtime did not adopt the resident helper: %q vs %q", h2.controlAddr, h1.controlAddr)
+	}
+	if !h2.ProcAlive() {
+		t.Fatalf("adopted helper should respond to ping")
+	}
+	if proc.Exited() {
+		t.Fatalf("resident helper should not be terminated on adoption")
+	}
+	if err := h2.Terminate(); err != nil {
+		t.Fatalf("terminate adopted helper: %v", err)
 	}
 	select {
 	case <-proc.Done():
 	case <-time.After(5 * time.Second):
 		_ = h1.Terminate()
-		t.Fatalf("stale helper did not exit")
+		t.Fatalf("adopted helper did not exit after terminate")
 	}
 }

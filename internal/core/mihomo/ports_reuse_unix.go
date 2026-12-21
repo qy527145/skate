@@ -1,4 +1,4 @@
-//go:build darwin || linux || freebsd
+//go:build (linux || freebsd) && !darwin
 
 package mihomo
 
@@ -26,3 +26,5 @@ func listenReusePort(addr string) (net.Listener, error) {
 	}
 	return lc.Listen(context.Background(), "tcp", addr)
 }
+
+func portHasStandaloneListener(port int) bool { return false }

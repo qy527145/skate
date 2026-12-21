@@ -91,6 +91,12 @@ func main() {
 		settings := app.NewSettingsService(core)
 		runtimeSvc := app.NewRuntimeService(core)
 		strategiesSvc := app.NewStrategiesService(core)
+		if err := runtimeSvc.AutoStart(); err != nil {
+			log.Printf("auto-start proxy: %v", err)
+		}
+		if err := runtimeSvc.AutoStart(); err != nil {
+			log.Printf("auto-start proxy: %v", err)
+		}
 		showWindow := func() {
 			mainWin.Show()
 			mainWin.Focus()

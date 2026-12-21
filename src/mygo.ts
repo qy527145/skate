@@ -618,6 +618,12 @@ export const NodesService = {
 
 /** RuntimeService exposes kernel lifecycle and group selection to the UI. */
 export const RuntimeService = {
+  /**
+   * AutoStart starts the proxy at application launch when the autoStartProxy
+   * setting is enabled. It is a no-op when the setting is off or the proxy is
+   * already running. The saved tunMode/systemProxy preferences are honored.
+   */
+  autoStart: bind<[], void>("RuntimeService.AutoStart", () => []),
   /** ClearLogs clears the in-memory log and truncates the log file. */
   clearLogs: bind<[], void>("RuntimeService.ClearLogs", () => []),
   /** CloseAllConnections closes every active kernel connection. */

@@ -15,11 +15,11 @@ func IsElevated() bool { return os.Geteuid() == 0 }
 // built-in administrator prompt, which keeps the password out of our process.
 func StartElevated(exePath, specPath string) (*Process, error) {
 	if IsElevated() {
-		return StartDirect(exePath, HelperFlag, specPath)
+		return StartDirect(exePath, HelperFlag, specPath, PersistentFlag)
 	}
 	// Do not let do shell script capture the helper's kernel stdout, which
 	// would accumulate in osascript and could grow without bound.
-	shellCmd := shQuote(exePath) + " " + shQuote(HelperFlag) + " " + shQuote(specPath) + " >/dev/null 2>&1"
+	shellCmd := shQuote(exePath) + " " + shQuote(HelperFlag) + " " + shQuote(specPath) + " " + PersistentFlag + " >/dev/null 2>&1"
 	// do shell script blocks for the lifetime of the helper, so raise
 	// AppleScript's default timeout; otherwise the kernel is killed after a
 	// few minutes of normal use.

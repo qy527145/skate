@@ -26,7 +26,9 @@ func IsElevated() bool { return kernelhost.IsElevated() }
 
 // helperRuntime implements kernelRuntime by running the kernel in an elevated
 // helper process. It is used when TUN mode is enabled and the UI process is
-// not root.
+// not root. The helper stays resident (idle) between runs and is adopted by
+// the next app launch, so TUN never asks for the admin password again until
+// the machine restarts.
 // helperLauncher is a test seam; production launches through the elevated
 // helper process.
 var helperLauncher = kernelhost.StartElevated
@@ -68,20 +70,12 @@ func newHelperRuntime(kernel, homeDir, controllerAddr, secret, dataDir string) (
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("创建内核辅助目录失败：%w", err)
 	}
-	controlPort, err := mihomo.ManagedPort()
-	if err != nil {
-		return nil, err
-	}
 	ext := ".yaml"
 	if kernel == compiler.KernelSingBox {
 		ext = ".json"
 	}
 	specPath := filepath.Join(dir, "kernel-"+kernel+"-spec.json")
-	// A helper left behind by a crashed or force-quit previous session may
-	// still hold the mixed/TUN/controller sockets. Ask it to exit before a new
-	// helper is launched.
-	terminateStaleHelper(specPath)
-	return &helperRuntime{
+	h := &helperRuntime{
 		Client:         clashapi.New(controllerAddr, secret),
 		kernel:         kernel,
 		homeDir:        homeDir,
@@ -90,12 +84,76 @@ func newHelperRuntime(kernel, homeDir, controllerAddr, secret, dataDir string) (
 		configPath:     filepath.Join(dir, "kernel-"+kernel+ext),
 		specPath:       specPath,
 		logPath:        filepath.Join(dir, "kernel-"+kernel+"-helper.log"),
-		controlAddr:    fmt.Sprintf("127.0.0.1:%d", controlPort),
-		controlSecret:  randomSecret(),
 		exePath:        exePath,
 		launch:         helperLauncher,
 		launchTimeout:  180 * time.Second,
-	}, nil
+	}
+	// Prefer adopting a resident helper left by a previous app session (even
+	// after a forced quit) so TUN can restart without asking for the admin
+	// password again. It survives until reboot or an explicit stop.
+	if old, ok := readExistingSpec(specPath, kernel); ok &&
+		kernelhost.Ping(old.ControlAddr, old.ControlSecret, 300*time.Millisecond) == nil {
+		h.controlAddr = old.ControlAddr
+		h.controlSecret = old.ControlSecret
+		if err := h.writeSpecLocked(); err != nil {
+			return nil, err
+		}
+		return h, nil
+	}
+	// A dead/unresponsive helper recorded in the spec may still hold sockets;
+	// ask it to stop before launching a fresh one.
+	terminateStaleHelper(specPath)
+	controlPort, err := mihomo.ManagedPort()
+	if err != nil {
+		return nil, err
+	}
+	h.controlAddr = fmt.Sprintf("127.0.0.1:%d", controlPort)
+	h.controlSecret = randomSecret()
+	return h, nil
+}
+
+func readExistingSpec(specPath, kernel string) (kernelhost.Spec, bool) {
+	raw, err := os.ReadFile(specPath)
+	if err != nil {
+		return kernelhost.Spec{}, false
+	}
+	var old kernelhost.Spec
+	if err := json.Unmarshal(raw, &old); err != nil {
+		return kernelhost.Spec{}, false
+	}
+	if old.Kernel != kernel || old.ControlAddr == "" || old.ControlSecret == "" {
+		return kernelhost.Spec{}, false
+	}
+	return old, true
+}
+
+func (h *helperRuntime) buildSpecLocked() kernelhost.Spec {
+	uid, gid := kernelhost.CurrentUIDGID()
+	return kernelhost.Spec{
+		Kernel:         h.kernel,
+		ConfigPath:     h.configPath,
+		HomeDir:        h.homeDir,
+		ControllerAddr: h.controllerAddr,
+		Secret:         h.secret,
+		ControlAddr:    h.controlAddr,
+		ControlSecret:  h.controlSecret,
+		LogPath:        h.logPath,
+		ParentPID:      os.Getpid(),
+		ParentUID:      uid,
+		ParentGID:      gid,
+	}
+}
+
+func (h *helperRuntime) writeSpecLocked() error {
+	spec := h.buildSpecLocked()
+	specRaw, err := json.MarshalIndent(spec, "", "  ")
+	if err != nil {
+		return fmt.Errorf("序列化内核辅助配置失败：%w", err)
+	}
+	if err := writeFileAtomic(h.specPath, append(specRaw, '\n'), 0o600); err != nil {
+		return fmt.Errorf("写入内核辅助配置失败：%w", err)
+	}
+	return nil
 }
 
 // terminateStaleHelper sends a best-effort stop command to a helper recorded
@@ -115,6 +173,12 @@ func terminateStaleHelper(specPath string) {
 func (h *helperRuntime) Start(cfg []byte) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// Adopted resident helper (not our child process): reuse it directly.
+	if h.proc == nil && h.controlAddr != "" &&
+		kernelhost.Ping(h.controlAddr, h.controlSecret, 300*time.Millisecond) == nil {
+		_ = h.writeSpecLocked()
+		return h.reloadLocked(cfg)
+	}
 	if h.proc != nil && !h.proc.Exited() {
 		// Reuse the already-authorized helper process instead of launching a
 		// new elevated one (which would prompt for the admin password again).
@@ -144,30 +208,12 @@ func (h *helperRuntime) Start(cfg []byte) error {
 		return fmt.Errorf("准备内核辅助日志失败：%w", err)
 	}
 	_ = logFile.Close()
-	uid, gid := kernelhost.CurrentUIDGID()
-	spec := kernelhost.Spec{
-		Kernel:         h.kernel,
-		ConfigPath:     h.configPath,
-		HomeDir:        h.homeDir,
-		ControllerAddr: h.controllerAddr,
-		Secret:         h.secret,
-		ControlAddr:    h.controlAddr,
-		ControlSecret:  h.controlSecret,
-		LogPath:        h.logPath,
-		ParentPID:      os.Getpid(),
-		ParentUID:      uid,
-		ParentGID:      gid,
-	}
-	specRaw, err := json.MarshalIndent(spec, "", "  ")
-	if err != nil {
-		return fmt.Errorf("序列化内核辅助配置失败：%w", err)
-	}
-	if err := writeFileAtomic(h.specPath, append(specRaw, '\n'), 0o600); err != nil {
-		return fmt.Errorf("写入内核辅助配置失败：%w", err)
+	if err := h.writeSpecLocked(); err != nil {
+		return err
 	}
 	proc, err := h.launch(h.exePath, h.specPath)
 	if err != nil {
-		return fmt.Errorf("启动内核辅助进程失败：%w", err)
+		return fmt.Errorf("启动内核失败：%w", err)
 	}
 	h.proc = proc
 	if err := h.waitControl(proc); err != nil {
@@ -195,7 +241,7 @@ func (h *helperRuntime) waitControl(proc *kernelhost.Process) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return errors.New("等待管理员授权或内核辅助进程就绪超时")
+			return errors.New("等待管理员授权或内核就绪超时")
 		}
 		select {
 		case <-proc.Done():
@@ -226,15 +272,19 @@ func (h *helperRuntime) helperError(proc *kernelhost.Process) error {
 	if msg == "" {
 		msg = "未知错误"
 	}
-	return fmt.Errorf("内核辅助进程启动失败：%s", msg)
+	return fmt.Errorf("启动内核失败：%s", msg)
 }
 
 func (h *helperRuntime) Reload(cfg []byte) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.proc == nil || h.proc.Exited() {
+	if h.proc != nil && h.proc.Exited() {
 		h.running = false
-		return errors.New("内核辅助进程未运行")
+		return errors.New("内核未运行")
+	}
+	if h.controlAddr == "" || kernelhost.Ping(h.controlAddr, h.controlSecret, 300*time.Millisecond) != nil {
+		h.running = false
+		return errors.New("内核未运行")
 	}
 	return h.reloadLocked(cfg)
 }
@@ -269,7 +319,13 @@ func (h *helperRuntime) Stop() error {
 	h.running = false
 	h.probePort = 0
 	h.lastGoodCfg = nil
-	if h.proc == nil || h.proc.Exited() || !wasRunning {
+	if !wasRunning {
+		return nil
+	}
+	if h.proc != nil && h.proc.Exited() {
+		return nil
+	}
+	if h.controlAddr == "" {
 		return nil
 	}
 	if err := h.waitControlUpLocked(h.proc); err != nil {
@@ -288,7 +344,23 @@ func (h *helperRuntime) Terminate() error {
 	h.running = false
 	h.probePort = 0
 	h.lastGoodCfg = nil
-	if proc == nil || proc.Exited() {
+	if proc == nil {
+		// Adopted resident helper: ask it to exit and wait for the control
+		// port to go away.
+		if h.controlAddr == "" || kernelhost.Ping(h.controlAddr, h.controlSecret, 300*time.Millisecond) != nil {
+			return nil
+		}
+		stopErr := kernelhost.Stop(h.controlAddr, h.controlSecret)
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if kernelhost.Ping(h.controlAddr, h.controlSecret, 200*time.Millisecond) != nil {
+				return stopErr
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		return stopErr
+	}
+	if proc.Exited() {
 		return nil
 	}
 	if err := h.waitControlUpLocked(proc); err != nil {
@@ -305,7 +377,7 @@ func (h *helperRuntime) Terminate() error {
 	case <-proc.Done():
 	case <-time.After(15 * time.Second):
 		proc.Kill()
-		return errors.New("停止内核辅助进程超时")
+		return errors.New("停止内核超时")
 	}
 	return stopErr
 }
@@ -315,14 +387,17 @@ func (h *helperRuntime) Terminate() error {
 func (h *helperRuntime) waitControlUpLocked(proc *kernelhost.Process) error {
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		if proc == nil || proc.Exited() {
-			return errors.New("内核辅助进程未运行")
+		if proc != nil && proc.Exited() {
+			return errors.New("内核未运行")
+		}
+		if h.controlAddr == "" {
+			return errors.New("内核未运行")
 		}
 		if err := kernelhost.Ping(h.controlAddr, h.controlSecret, 500*time.Millisecond); err == nil {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return errors.New("等待内核辅助进程就绪超时")
+			return errors.New("等待内核就绪超时")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -332,14 +407,20 @@ func (h *helperRuntime) waitControlUpLocked(proc *kernelhost.Process) error {
 func (h *helperRuntime) ProcAlive() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.proc != nil && !h.proc.Exited()
+	if h.proc != nil {
+		return !h.proc.Exited()
+	}
+	if h.controlAddr == "" {
+		return false
+	}
+	return kernelhost.Ping(h.controlAddr, h.controlSecret, 300*time.Millisecond) == nil
 }
 
 // FlushDNSCache asks the root helper to flush the system DNS cache.
 func (h *helperRuntime) FlushDNSCache() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.proc == nil || h.proc.Exited() {
+	if h.proc != nil && h.proc.Exited() {
 		return nil
 	}
 	if err := h.waitControlUpLocked(h.proc); err != nil {
@@ -356,7 +437,7 @@ func (h *helperRuntime) EnableSystemDNS(controllerAddr, secret string) error {
 	if h.kernel != compiler.KernelSingBox {
 		return nil
 	}
-	if h.proc == nil || h.proc.Exited() {
+	if h.proc != nil && h.proc.Exited() {
 		return nil
 	}
 	if err := h.waitControlUpLocked(h.proc); err != nil {
@@ -372,7 +453,7 @@ func (h *helperRuntime) DisableSystemDNS() error {
 	if h.kernel != compiler.KernelSingBox {
 		return nil
 	}
-	if h.proc == nil || h.proc.Exited() {
+	if h.proc != nil && h.proc.Exited() {
 		return nil
 	}
 	if err := h.waitControlUpLocked(h.proc); err != nil {
@@ -398,11 +479,14 @@ func (h *helperRuntime) WaitReady(ctx context.Context) error {
 		h.mu.Lock()
 		proc := h.proc
 		h.mu.Unlock()
-		if proc == nil {
-			return errors.New("内核辅助进程未运行")
-		}
-		if proc.Exited() {
-			return h.helperError(proc)
+		if proc != nil {
+			if proc.Exited() {
+				return h.helperError(proc)
+			}
+		} else if h.controlAddr == "" {
+			// Adopted resident helper: there is no child process handle, so
+			// readiness is checked through the Clash controller below.
+			return errors.New("内核未运行")
 		}
 		probeCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 		_, err := h.Client.Version(probeCtx)
@@ -412,7 +496,7 @@ func (h *helperRuntime) WaitReady(ctx context.Context) error {
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("内核辅助进程未就绪：%w", ctx.Err())
+			return fmt.Errorf("内核未就绪：%w", ctx.Err())
 		case <-ticker.C:
 		}
 	}

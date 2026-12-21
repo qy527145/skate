@@ -13,6 +13,10 @@ import (
 // into kernel helper mode.
 const HelperFlag = "--skate-kernel-helper"
 
+// PersistentFlag keeps the helper process resident across application exits
+// (it idles after the kernel stops and is adopted by the next app launch).
+const PersistentFlag = "--skate-helper-persist"
+
 // Spec describes the kernel process to launch.
 type Spec struct {
 	Kernel         string `json:"kernel"`

@@ -75,6 +75,27 @@ func (s *hostState) close() {
 	_ = s.stopKernel()
 }
 
+func hasArg(args []string, target string) bool {
+	for _, arg := range args {
+		if arg == target {
+			return true
+		}
+	}
+	return false
+}
+
+func readSpecParentPID(specPath string) int {
+	raw, err := os.ReadFile(specPath)
+	if err != nil {
+		return 0
+	}
+	var spec Spec
+	if json.Unmarshal(raw, &spec) != nil {
+		return 0
+	}
+	return spec.ParentPID
+}
+
 // Run executes kernel helper mode. It reads specPath, starts the requested
 // kernel with TUN privileges, and serves a tiny authenticated control
 // protocol until stopped or until the parent process disappears.
@@ -97,6 +118,7 @@ func Run(specPath string) error {
 
 	restoreSystemDNSBackup(spec)
 	idle := os.Getenv(helperIdleEnv) == "1"
+	persist := hasArg(os.Args, PersistentFlag)
 	state := &hostState{spec: spec}
 	if idle {
 		log.Printf("skate kernel helper 空闲待命：kernel=%s pid=%d parent=%d", spec.Kernel, os.Getpid(), spec.ParentPID)
@@ -125,64 +147,82 @@ func Run(specPath string) error {
 	var cmdMu sync.Mutex
 	go serveControl(ln, state, spec, stopCh, reexecCh, &cmdMu)
 
-	parentGone := make(chan struct{})
-	go watchParent(spec.ParentPID, parentGone)
+	parentGone := make(chan struct{}, 1)
+	go watchParent(specPath, spec.ParentPID, parentGone)
 	sigCtx, stopSig := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSig()
 
-	reason := "stop"
-	select {
-	case <-stopCh:
-		log.Printf("收到停止命令")
-	case <-reexecCh:
-		reason = "reexec"
-	case <-parentGone:
-		reason = "parent"
-		log.Printf("父进程 %d 已退出，停止内核", spec.ParentPID)
-	case <-sigCtx.Done():
-		reason = "signal"
-		log.Printf("收到退出信号，停止内核")
-	}
-	_ = ln.Close()
-	// Do not let a stuck control handler keep the process (and its sockets or
-	// TUN routes) alive forever: wait briefly for the lock, then exit anyway
-	// and let the OS reclaim everything.
-	cleanupDone := make(chan struct{})
-	go func() {
-		cmdMu.Lock()
-		state.close()
-		state.disableSystemDNS()
-		chownTree(spec.HomeDir, spec.ParentUID, spec.ParentGID)
-		cmdMu.Unlock()
-		close(cleanupDone)
-	}()
-	select {
-	case <-cleanupDone:
-	case <-time.After(3 * time.Second):
-		log.Printf("等待控制命令结束超时，继续退出")
+	cleanup := func() {
+		// Do not let a stuck control handler keep the process (and its sockets
+		// or TUN routes) alive forever: wait briefly for the lock, then exit
+		// anyway and let the OS reclaim everything.
+		cleanupDone := make(chan struct{})
+		go func() {
+			cmdMu.Lock()
+			state.close()
+			state.disableSystemDNS()
+			chownTree(spec.HomeDir, spec.ParentUID, spec.ParentGID)
+			cmdMu.Unlock()
+			close(cleanupDone)
+		}()
+		select {
+		case <-cleanupDone:
+		case <-time.After(3 * time.Second):
+			log.Printf("等待控制命令结束超时，继续退出")
+		}
 	}
 
-	if reason == "reexec" {
-		// Replace this process image (keeping its root privileges, PID and
-		// parent) with an idle helper. Exec closes all kernel sockets, so
-		// ports such as the mixed port are released immediately, while the
-		// already-authorized helper survives for the next start.
-		log.Printf("内核已停止，helper 转入空闲待命")
+	for {
+		reason := ""
+		select {
+		case <-stopCh:
+			reason = "stop"
+			log.Printf("收到停止命令")
+		case <-reexecCh:
+			reason = "reexec"
+		case <-parentGone:
+			log.Printf("父进程已退出，停止内核")
+			if persist {
+				cleanup()
+				// A persistent helper stays alive for the next app launch; make
+				// sure the kernel sockets are really released before idling.
+				continue
+			}
+			reason = "parent"
+		case <-sigCtx.Done():
+			reason = "signal"
+			log.Printf("收到退出信号，停止内核")
+		}
+
+		_ = ln.Close()
+		if reason != "reexec" {
+			cleanup()
+		} else {
+			cleanup()
+		}
+
+		if reason == "reexec" {
+			// Replace this process image (keeping its root privileges, PID and
+			// parent) with an idle helper. Exec closes all kernel sockets, so
+			// ports such as the mixed port are released immediately, while the
+			// already-authorized helper survives for the next start.
+			log.Printf("内核已停止，helper 转入空闲待命")
+			_ = os.Stdout.Sync()
+			exe, err := os.Executable()
+			if err != nil {
+				log.Printf("helper 切换空闲模式失败：%v", err)
+				return err
+			}
+			env := append(os.Environ(), helperIdleEnv+"=1")
+			if err := syscall.Exec(exe, os.Args, env); err != nil {
+				log.Printf("helper 切换空闲模式失败：%v", err)
+				return err
+			}
+		}
+		log.Printf("skate kernel helper 已退出")
 		_ = os.Stdout.Sync()
-		exe, err := os.Executable()
-		if err != nil {
-			log.Printf("helper 切换空闲模式失败：%v", err)
-			return err
-		}
-		env := append(os.Environ(), helperIdleEnv+"=1")
-		if err := syscall.Exec(exe, os.Args, env); err != nil {
-			log.Printf("helper 切换空闲模式失败：%v", err)
-			return err
-		}
+		return nil
 	}
-	log.Printf("skate kernel helper 已退出")
-	_ = os.Stdout.Sync()
-	return nil
 }
 
 func newHostRuntime(spec Spec) (hostRuntime, error) {
@@ -304,16 +344,34 @@ func writeControlResponse(conn net.Conn, err error) {
 	_ = json.NewEncoder(conn).Encode(resp)
 }
 
-func watchParent(pid int, gone chan<- struct{}) {
-	if pid <= 1 {
+func watchParent(specPath string, initialPID int, gone chan<- struct{}) {
+	if initialPID <= 1 && specPath == "" {
 		return
 	}
+	current := initialPID
+	notifiedDead := 0
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	for range ticker.C {
-		if !processAlive(pid) {
-			close(gone)
-			return
+		if specPath != "" {
+			if pid := readSpecParentPID(specPath); pid > 0 {
+				current = pid
+			}
+		}
+		if current <= 1 {
+			notifiedDead = 0
+			continue
+		}
+		if !processAlive(current) {
+			if notifiedDead != current {
+				notifiedDead = current
+				select {
+				case gone <- struct{}{}:
+				default:
+				}
+			}
+		} else {
+			notifiedDead = 0
 		}
 	}
 }

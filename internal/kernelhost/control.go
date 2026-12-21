@@ -32,22 +32,22 @@ func sendControlRequest(addr string, req controlRequest, timeout time.Duration) 
 	}
 	conn, err := net.DialTimeout("tcp", addr, timeout)
 	if err != nil {
-		return fmt.Errorf("连接内核辅助进程失败：%w", err)
+		return fmt.Errorf("连接内核失败：%w", err)
 	}
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	if err := json.NewEncoder(conn).Encode(req); err != nil {
-		return fmt.Errorf("发送内核辅助进程命令失败：%w", err)
+		return fmt.Errorf("向内核发送命令失败：%w", err)
 	}
 	var resp controlResponse
 	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
-		return fmt.Errorf("读取内核辅助进程响应失败：%w", err)
+		return fmt.Errorf("读取内核响应失败：%w", err)
 	}
 	if !resp.OK {
 		if resp.Error != "" {
 			return errors.New(resp.Error)
 		}
-		return errors.New("内核辅助进程拒绝了请求")
+		return errors.New("内核拒绝了请求")
 	}
 	return nil
 }

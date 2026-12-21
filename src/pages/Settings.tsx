@@ -42,6 +42,7 @@ interface SettingsForm {
   tunMode: boolean;
   allowLan: boolean;
   closeToTray: boolean;
+  autoStartProxy: boolean;
   language: Lang;
   logLevel: string;
   dnsPreset: string;
@@ -59,6 +60,7 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
     tunMode: all.tunMode === "1",
     allowLan: all.allowLan === "1",
     closeToTray: all.closeToTray !== "0",
+    autoStartProxy: all.autoStartProxy === "1",
     language: all.language === "en" ? "en" : "zh",
     logLevel: all.logLevel || "info",
     dnsPreset: all.dnsPreset || "system",
@@ -206,6 +208,7 @@ export function Settings() {
         tunMode: form.tunMode ? "1" : "0",
         allowLan: form.allowLan ? "1" : "0",
         closeToTray: form.closeToTray ? "1" : "0",
+        autoStartProxy: form.autoStartProxy ? "1" : "0",
         language: form.language,
         logLevel: form.logLevel,
         kernel: form.kernel,
@@ -597,6 +600,17 @@ export function Settings() {
                   disabled={busy === "login"}
                   onChange={() => void toggleOpenAtLogin()}
                   label={t("开机自启")}
+                />
+              </ToggleRow>
+              <ToggleRow
+                icon="zap"
+                title={t("启动时自动开启代理")}
+                description={t("应用启动后自动启动代理服务，并沿用当前 TUN 与系统代理设置。")}
+              >
+                <Toggle
+                  checked={form.autoStartProxy}
+                  onChange={() => setForm((f) => ({ ...f, autoStartProxy: !f.autoStartProxy }))}
+                  label={t("启动时自动开启代理")}
                 />
               </ToggleRow>
             </div>
