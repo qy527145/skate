@@ -513,6 +513,33 @@ func (r *runtimeManager) start(strategyID string, systemProxy bool) (RuntimeStat
 
 // startLocked starts the proxy while the caller holds opMu. preferredPort <= 0
 // reads the configured mixed port.
+// resetRuntimeLocked discards the current runtime and its controller port so
+// the next start creates a fresh kernel instance bound to a fresh internal
+// port. Stale listeners (for example a just-exited helper's controller) can
+// otherwise linger and make the next start fail with "address already in use".
+func (r *runtimeManager) resetRuntimeLocked() {
+	if rt := r.runtimePtr(); rt != nil {
+		_ = rt.Stop()
+	}
+	r.mu.Lock()
+	r.rt = nil
+	r.rtKernel = ""
+	r.rtBackend = ""
+	r.ctrlPort = 0
+	r.ctrlAddr = ""
+	r.secret = ""
+	r.mu.Unlock()
+}
+
+func isControllerBindConflict(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "address already in use") &&
+		(strings.Contains(msg, "external controller") || strings.Contains(msg, "controller listen"))
+}
+
 func (r *runtimeManager) startLocked(strategyID string, systemProxy bool, preferredPort int) (RuntimeStatus, error) {
 	r.mu.Lock()
 	already := r.running
@@ -521,6 +548,8 @@ func (r *runtimeManager) startLocked(strategyID string, systemProxy bool, prefer
 		return r.status(), errors.New("代理已在运行")
 	}
 
+	// Always start from a clean runtime and a fresh controller port.
+	r.resetRuntimeLocked()
 	if _, err := r.ensureRuntimeLocked(); err != nil {
 		r.setError(err)
 		return r.status(), err
@@ -534,26 +563,40 @@ func (r *runtimeManager) startLocked(strategyID string, systemProxy bool, prefer
 		r.setError(err)
 		return r.status(), err
 	}
-	probePort, err := mihomo.ManagedPort()
-	if err != nil {
-		r.setError(err)
-		return r.status(), err
-	}
-	if mixedPort == probePort {
-		probePort, err = mihomo.ManagedPort()
+	var plan *compiler.Result
+	var st model.Strategy
+	for attempt := 0; ; attempt++ {
+		probePort, err := mihomo.ManagedPort()
 		if err != nil {
 			r.setError(err)
 			return r.status(), err
 		}
-	}
-	plan, st, err := r.compileStrategy(strategyID, mixedPort, probePort)
-	if err != nil {
-		r.setError(err)
-		return r.status(), err
-	}
-	if err := r.startKernelLocked(plan); err != nil {
-		r.setError(err)
-		return r.status(), err
+		if mixedPort == probePort {
+			probePort, err = mihomo.ManagedPort()
+			if err != nil {
+				r.setError(err)
+				return r.status(), err
+			}
+		}
+		plan, st, err = r.compileStrategy(strategyID, mixedPort, probePort)
+		if err != nil {
+			r.setError(err)
+			return r.status(), err
+		}
+		if err = r.startKernelLocked(plan); err == nil {
+			break
+		}
+		if attempt >= 2 || !isControllerBindConflict(err) {
+			r.setError(err)
+			return r.status(), err
+		}
+		// The controller port was taken between allocation and bind; rotate
+		// to a fresh port and try again.
+		r.resetRuntimeLocked()
+		if _, err := r.ensureRuntimeLocked(); err != nil {
+			r.setError(err)
+			return r.status(), err
+		}
 	}
 	r.mu.Lock()
 	r.running = true
