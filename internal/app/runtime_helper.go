@@ -68,7 +68,7 @@ func newHelperRuntime(kernel, homeDir, controllerAddr, secret, dataDir string) (
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("创建内核辅助目录失败：%w", err)
 	}
-	controlPort, err := mihomo.FreePort(0)
+	controlPort, err := mihomo.ManagedPort()
 	if err != nil {
 		return nil, err
 	}
@@ -102,6 +102,11 @@ func (h *helperRuntime) Start(cfg []byte) error {
 	if err := writeFileAtomic(h.configPath, cfg, 0o600); err != nil {
 		return fmt.Errorf("写入内核配置失败：%w", err)
 	}
+	controlPort, err := mihomo.ManagedPort()
+	if err != nil {
+		return err
+	}
+	h.controlAddr = fmt.Sprintf("127.0.0.1:%d", controlPort)
 	// Pre-create the log as the UI user so the root helper can append to it
 	// without changing ownership away from the user.
 	logFile, err := os.OpenFile(h.logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)

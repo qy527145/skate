@@ -366,7 +366,7 @@ func (r *runtimeManager) ensureRuntimeForLocked(kernel, backend string) (kernelR
 		r.mu.Unlock()
 	}
 	if r.ctrlAddr == "" {
-		port, err := mihomo.FreePort(0)
+		port, err := mihomo.ManagedPort()
 		if err != nil {
 			return nil, err
 		}
@@ -449,7 +449,9 @@ func (r *runtimeManager) stopKernelLocked() {
 	}
 	rt := r.runtimePtr()
 	if rt != nil {
-		_ = rt.Stop()
+		if err := rt.Stop(); err != nil && r.core.logs != nil {
+			r.core.logs.app("error", "停止内核失败：%v", err)
+		}
 	}
 	r.mu.Lock()
 	r.running = false
@@ -520,13 +522,13 @@ func (r *runtimeManager) startLocked(strategyID string, systemProxy bool, prefer
 		r.setError(err)
 		return r.status(), err
 	}
-	probePort, err := mihomo.FreePort(0)
+	probePort, err := mihomo.ManagedPort()
 	if err != nil {
 		r.setError(err)
 		return r.status(), err
 	}
 	if mixedPort == probePort {
-		probePort, err = mihomo.FreePort(0)
+		probePort, err = mihomo.ManagedPort()
 		if err != nil {
 			r.setError(err)
 			return r.status(), err
@@ -1228,7 +1230,7 @@ func (r *runtimeManager) planForTestLocked(nodes []node.Node) (*compiler.Result,
 	if err != nil {
 		return nil, false, err
 	}
-	probePort, err := mihomo.FreePort(0)
+	probePort, err := mihomo.ManagedPort()
 	if err != nil {
 		return nil, false, err
 	}

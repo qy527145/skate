@@ -1,9 +1,13 @@
 package mihomo
 
 import (
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
+	"time"
 )
 
 // PortAvailable reports whether addr on loopback can be bound right now.
@@ -32,4 +36,36 @@ func FreePort(preferred int) (int, error) {
 	port := l.Addr().(*net.TCPAddr).Port
 	_ = l.Close()
 	return port, nil
+}
+
+// ManagedPortMin and ManagedPortMax bound the port range used for internal
+// listeners such as the Clash controller, probe inbound and the kernel helper
+// control port. The range stays below the OS ephemeral port range (49152-65535
+// on macOS, 32768-60999 on Linux): outbound connections draw their source
+// ports from that range, and a listener bound to such a port can later be
+// blocked from rebinding by an active outbound connection (especially under
+// TUN mode, where all system traffic uses ephemeral source ports).
+const (
+	ManagedPortMin = 20000
+	ManagedPortMax = 29999
+)
+
+// ManagedPort returns a free loopback port from the reserved non-ephemeral
+// range [ManagedPortMin, ManagedPortMax].
+func ManagedPort() (int, error) {
+	span := ManagedPortMax - ManagedPortMin + 1
+	start := 0
+	var buf [2]byte
+	if _, err := rand.Read(buf[:]); err == nil {
+		start = int(binary.BigEndian.Uint16(buf[:])) % span
+	} else {
+		start = int(time.Now().UnixNano() % int64(span))
+	}
+	for i := 0; i < span; i++ {
+		port := ManagedPortMin + (start+i)%span
+		if PortAvailable(port) {
+			return port, nil
+		}
+	}
+	return 0, errors.New("find free managed port: range exhausted")
 }

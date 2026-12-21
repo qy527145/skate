@@ -30,3 +30,16 @@ func TestFreePort(t *testing.T) {
 		t.Fatalf("FreePort(%d) = %d, %v; want the preferred port", busy, got, err)
 	}
 }
+
+func TestManagedPortOutsideEphemeralRange(t *testing.T) {
+	port, err := ManagedPort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if port < ManagedPortMin || port > ManagedPortMax {
+		t.Fatalf("ManagedPort() = %d, want within [%d, %d]", port, ManagedPortMin, ManagedPortMax)
+	}
+	if !PortAvailable(port) {
+		t.Fatalf("ManagedPort() returned unavailable port %d", port)
+	}
+}
