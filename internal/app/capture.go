@@ -39,7 +39,9 @@ func (s *CaptureService) Status() capture.Status {
 
 // Start launches mitmweb pointed at the configured capture and reentry
 // ports. mitmproxy captures traffic on capturePort and sends decrypted
-// requests back through the reentry port.
+// requests back through the reentry port. If the capture or web port is
+// already occupied, mitmweb is moved to a free port; the effective ports are
+// reported in the returned status.
 func (s *CaptureService) Start() (capture.Status, error) {
 	mgr := s.core.captureManager()
 	if mgr == nil {
@@ -53,11 +55,16 @@ func (s *CaptureService) Start() (capture.Status, error) {
 	if err := mgr.Start(bin, port, reentry); err != nil {
 		return s.Status(), err
 	}
+	st := s.Status()
 	if s.core.logs != nil {
-		s.core.logs.app("info", "已启动 mitmweb：监听 127.0.0.1:%d，上游 127.0.0.1:%d，Web 界面 http://127.0.0.1:%d", port, reentry, capture.DefaultWebPort)
+		msg := "已启动 mitmweb：监听 127.0.0.1:" + fmt.Sprint(st.Port) + "，上游 127.0.0.1:" + fmt.Sprint(reentry) + "，Web 界面 " + st.WebURL
+		if st.Port != port {
+			msg += fmt.Sprintf("（抓包端口 %d 被占用，已改用 %d）", port, st.Port)
+		}
+		s.core.logs.app("info", "%s", msg)
 	}
 	s.core.notifyState()
-	return s.Status(), nil
+	return st, nil
 }
 
 // Stop terminates the mitmweb process started by skate.

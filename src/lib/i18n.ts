@@ -648,6 +648,9 @@ const EN: Record<string, string> = {
   "局域网可见：其他设备可通过 {host}:{port} 使用代理。": "LAN visible: other devices can use the proxy at {host}:{port}.",
 
   // Capture (mitmproxy)
+  "mitmweb 已启动：抓包端口 {port} 被占用，已改用 {actual}，Web 界面 {url}":
+    "mitmweb started: capture port {port} was in use, switched to {actual}; web UI {url}",
+  "mitmweb 已启动，Web 界面 {url}": "mitmweb started, web UI {url}",
   "抓包": "Capture",
   "抓包（mitmproxy）": "Capture (mitmproxy)",
   "把命中范围的 TCP 流量（TUN 入站与代理端口入站）交给本机 mitmproxy 解密，再经回程端口回到 skate 按策略路由。":

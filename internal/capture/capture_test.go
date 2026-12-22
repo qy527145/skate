@@ -8,6 +8,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,4 +85,66 @@ func TestStatusNoProcess(t *testing.T) {
 	if !strings.HasPrefix(st.WebURL, "http://127.0.0.1:") {
 		t.Fatalf("web url = %q", st.WebURL)
 	}
+}
+
+func TestPickFreePortSkipsOccupied(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	occupied := ln.Addr().(*net.TCPAddr).Port
+	got := PickFreePort(occupied)
+	if got == 0 || got == occupied || PortListening(got) {
+		t.Fatalf("PickFreePort(%d) = %d, want a free port", occupied, got)
+	}
+	skip := PickFreePort(got, got)
+	if skip == got || PortInUse(skip) {
+		t.Fatalf("PickFreePort with skip = %d, want other free port", skip)
+	}
+}
+
+func TestStartReassignsOccupiedPorts(t *testing.T) {
+	// Occupy the requested capture port.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	occupied := ln.Addr().(*net.TCPAddr).Port
+
+	m := NewManager()
+	// Use a fake mitmweb that only records its arguments and exits; Start
+	// still returns after picking free ports.
+	script := filepath.Join(t.TempDir(), "mitmweb")
+	body := "#!/bin/sh\necho arg \"$@\"\nexit 0\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	reentry := occupied + 1
+	if err := m.Start(script, occupied, reentry); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	// The fake exits immediately; check the ports chosen by Start before the
+	// process is reaped.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		m.mu.Lock()
+		p, w := m.port, m.webPort
+		m.mu.Unlock()
+		if p != occupied && p > 0 && w > 0 && w != occupied && w != reentry && w != p {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	m.mu.Lock()
+	p, w := m.port, m.webPort
+	m.mu.Unlock()
+	if p == occupied || p <= 0 {
+		t.Fatalf("effective port = %d, want reassigned from %d", p, occupied)
+	}
+	if w == occupied || w == reentry || w == p {
+		t.Fatalf("web port = %d, must not collide with capture %d / reentry %d", w, p, reentry)
+	}
+	_ = m.Stop()
 }

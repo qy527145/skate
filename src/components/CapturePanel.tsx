@@ -49,8 +49,30 @@ export function CapturePanel({ port, reentryPort }: { port: string; reentryPort:
     }
   };
 
-  const start = () =>
-    act("start", () => CaptureService.start(), t("mitmweb 已启动，Web 界面 {url}", { url: status?.webUrl || "http://127.0.0.1:8081" }));
+  const start = async () => {
+    setBusy("start");
+    setError(null);
+    setNotice(null);
+    try {
+      const st = await CaptureService.start();
+      setStatus(st);
+      const movedPort = st.port && port && String(st.port) !== String(port);
+      setNotice(
+        movedPort
+          ? t("mitmweb 已启动：抓包端口 {port} 被占用，已改用 {actual}，Web 界面 {url}", {
+              port,
+              actual: String(st.port),
+              url: st.webUrl || `http://127.0.0.1:${st.webPort || 8081}`,
+            })
+          : t("mitmweb 已启动，Web 界面 {url}", { url: st.webUrl || `http://127.0.0.1:${st.webPort || 8081}` }),
+      );
+    } catch (e) {
+      setError(errorMessage(e));
+      await refresh();
+    } finally {
+      setBusy(null);
+    }
+  };
   const stop = () => act("stop", () => CaptureService.stop(), t("mitmweb 已停止"));
   const installCA = () =>
     act("install", () => CaptureService.installCA(), t("mitmproxy CA 证书已加入受信任根证书"));

@@ -1,5 +1,5 @@
 // Package capture manages the external mitmproxy (mitmweb) process used by
-// TUN packet capture and the mitmproxy CA certificate trust state.
+// packet capture and the mitmproxy CA certificate trust state.
 package capture
 
 import (
@@ -27,19 +27,22 @@ const DefaultWebPassword = "skate"
 
 // Status describes the capture helper process and certificate state.
 type Status struct {
-	MitmwebFound bool     `json:"mitmwebFound"`
-	MitmwebPath  string   `json:"mitmwebPath,omitempty"`
-	Running      bool     `json:"running"`
-	PID          int      `json:"pid,omitempty"`
-	Listening    bool     `json:"listening"`
-	Port         int      `json:"port"`
-	ReentryPort  int      `json:"reentryPort"`
-	WebPort      int      `json:"webPort"`
-	WebURL       string   `json:"webUrl"`
-	CA           CAStatus `json:"ca"`
-	Logs         []string `json:"logs,omitempty"`
-	LastError    string   `json:"lastError,omitempty"`
-	InstallHint  string   `json:"installHint,omitempty"`
+	MitmwebFound bool   `json:"mitmwebFound"`
+	MitmwebPath  string `json:"mitmwebPath,omitempty"`
+	Running      bool   `json:"running"`
+	PID          int    `json:"pid,omitempty"`
+	Listening    bool   `json:"listening"`
+	// Port is the effective listen port of the managed mitmweb process. It
+	// equals the requested capture port unless that port was occupied and
+	// mitmweb was moved to a free port.
+	Port        int      `json:"port"`
+	ReentryPort int      `json:"reentryPort"`
+	WebPort     int      `json:"webPort"`
+	WebURL      string   `json:"webUrl"`
+	CA          CAStatus `json:"ca"`
+	Logs        []string `json:"logs,omitempty"`
+	LastError   string   `json:"lastError,omitempty"`
+	InstallHint string   `json:"installHint,omitempty"`
 }
 
 // Manager owns the mitmweb child process.
@@ -49,6 +52,10 @@ type Manager struct {
 	done    chan struct{}
 	logs    []string
 	lastErr string
+	// port and webPort are the ports the managed mitmweb process actually
+	// listens on. They default to the requested capture/web ports and may be
+	// reassigned when those ports are occupied.
+	port    int
 	webPort int
 }
 
@@ -110,6 +117,63 @@ func PortListening(port int) bool {
 	return true
 }
 
+// PortInUse reports whether a port cannot be bound on loopback, either
+// because something listens there or because the OS refuses the bind.
+func PortInUse(port int) bool {
+	if port <= 0 || port > 65535 {
+		return true
+	}
+	if PortListening(port) {
+		return true
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return true
+	}
+	_ = ln.Close()
+	return false
+}
+
+// PickFreePort returns preferred when it is free on loopback, otherwise the
+// first free port above it and then an OS-assigned port. skip lists ports
+// that must never be chosen (the reentry proxy port and the ports mitmweb
+// itself is about to bind).
+func PickFreePort(preferred int, skip ...int) int {
+	reserved := make(map[int]bool, len(skip))
+	for _, p := range skip {
+		if p > 0 {
+			reserved[p] = true
+		}
+	}
+	if preferred > 0 && preferred <= 65535 && !reserved[preferred] && !PortInUse(preferred) {
+		return preferred
+	}
+	if preferred <= 0 {
+		preferred = DefaultWebPort
+	}
+	const scan = 100
+	for p := preferred + 1; p <= preferred+scan && p <= 65535; p++ {
+		if reserved[p] {
+			continue
+		}
+		if !PortInUse(p) {
+			return p
+		}
+	}
+	for i := 0; i < 20; i++ {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			continue
+		}
+		p := ln.Addr().(*net.TCPAddr).Port
+		_ = ln.Close()
+		if !reserved[p] {
+			return p
+		}
+	}
+	return 0
+}
+
 func (m *Manager) appendLog(line string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -119,8 +183,12 @@ func (m *Manager) appendLog(line string) {
 	}
 }
 
-// Start launches mitmweb on capturePort with its upstream pointed at the
-// reentry port. It fails when a process is already running or managed by us.
+// Start launches mitmweb on port (the capture listen port) with its upstream
+// pointed at the reentry port and its web UI on webPort. Both ports are
+// probed for availability first: an occupied capture or web port is replaced
+// by a free one rather than failing the start. The effective ports are
+// reported by Status. It fails when a process is already running or managed
+// by us.
 func (m *Manager) Start(bin string, port, reentryPort int) error {
 	if bin == "" {
 		return errors.New("未找到 mitmweb，请先安装 mitmproxy（例如 brew install mitmproxy）")
@@ -142,20 +210,40 @@ func (m *Manager) Start(bin string, port, reentryPort int) error {
 			return errors.New("mitmweb 已在运行")
 		}
 	}
-	if PortListening(port) {
+	if port == reentryPort {
 		m.mu.Unlock()
-		return fmt.Errorf("端口 %d 已被占用（可能已有 mitmweb 在运行）", port)
+		return fmt.Errorf("抓包端口与回程端口不能相同：%d", port)
+	}
+	webPort := m.webPort
+	if webPort <= 0 {
+		webPort = DefaultWebPort
+	}
+	if webPort == reentryPort {
+		webPort = DefaultWebPort
+	}
+	// Pick the capture port first so the web port never collides with it.
+	actualPort := PickFreePort(port, reentryPort)
+	if actualPort == 0 {
+		m.mu.Unlock()
+		return errors.New("未找到可用的抓包端口")
+	}
+	actualWeb := PickFreePort(webPort, reentryPort, actualPort)
+	if actualWeb == 0 {
+		m.mu.Unlock()
+		return errors.New("未找到可用的 mitmweb Web 端口")
 	}
 	m.logs = nil
 	m.lastErr = ""
+	m.port = actualPort
+	m.webPort = actualWeb
 	// mitmproxy 12+ protects the web UI with a random per-launch token
 	// unless web_password is set. With web_password set, mitmweb's own
 	// auto-open drops the token query, so the browser lands on a bare URL
 	// and gets 403. Disable mitmweb's auto-open and open the token URL
 	// ourselves once the web port is listening.
 	cmd := exec.Command(bin,
-		"--listen-port", strconv.Itoa(port),
-		"--web-port", strconv.Itoa(m.webPort),
+		"--listen-port", strconv.Itoa(actualPort),
+		"--web-port", strconv.Itoa(actualWeb),
 		"--mode", fmt.Sprintf("upstream:http://127.0.0.1:%d", reentryPort),
 		"--set", "web_password="+DefaultWebPassword,
 		"--set", "web_open_browser=false",
@@ -183,8 +271,8 @@ func (m *Manager) Start(bin string, port, reentryPort int) error {
 	go func() {
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
-			if PortListening(m.webPort) {
-				_ = OpenWebURL(fmt.Sprintf("http://127.0.0.1:%d/?token=%s", m.webPort, DefaultWebPassword))
+			if PortListening(actualWeb) {
+				_ = OpenWebURL(fmt.Sprintf("http://127.0.0.1:%d/?token=%s", actualWeb, DefaultWebPassword))
 				return
 			}
 			select {
@@ -217,7 +305,7 @@ func (m *Manager) Start(bin string, port, reentryPort int) error {
 	// Wait briefly for the listen port so the caller sees a live process.
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if PortListening(port) {
+		if PortListening(actualPort) {
 			break
 		}
 		m.mu.Lock()
@@ -252,28 +340,38 @@ func (m *Manager) Stop() error {
 	return nil
 }
 
-// Status reports the managed process state and the CA trust state.
+// Status reports the managed process state and the CA trust state. When the
+// managed mitmweb is running, Port and WebPort are the ports it actually
+// listens on (which may differ from the requested ports when those were
+// occupied); otherwise the requested ports are reported.
 func (m *Manager) Status(bin string, port, reentryPort int) Status {
-	if m.webPort <= 0 {
-		m.webPort = DefaultWebPort
-	}
 	m.mu.Lock()
 	cmd := m.cmd
+	running := cmd != nil && cmd.Process != nil
 	pid := 0
 	if cmd != nil && cmd.Process != nil {
 		pid = cmd.Process.Pid
 	}
 	logs := append([]string(nil), m.logs...)
 	lastErr := m.lastErr
+	actualPort := m.port
 	webPort := m.webPort
 	m.mu.Unlock()
+	if webPort <= 0 {
+		webPort = DefaultWebPort
+	}
+	if running && actualPort > 0 {
+		port = actualPort
+	} else {
+		actualPort = port
+	}
 	st := Status{
 		MitmwebFound: bin != "",
 		MitmwebPath:  bin,
-		Running:      pid != 0,
+		Running:      running,
 		PID:          pid,
-		Listening:    PortListening(port),
-		Port:         port,
+		Listening:    PortListening(actualPort),
+		Port:         actualPort,
 		ReentryPort:  reentryPort,
 		WebPort:      webPort,
 		WebURL:       fmt.Sprintf("http://127.0.0.1:%d", webPort),
