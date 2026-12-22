@@ -69,6 +69,7 @@ export function CapturePanel({ port, reentryPort }: { port: string; reentryPort:
 
   const ca: CAStatus | undefined = status?.ca;
   const command = `mitmweb --listen-port ${port || "8080"} --mode upstream:http://127.0.0.1:${reentryPort || "18081"}`;
+  const webURL = status?.webUrl ? `${status.webUrl}/?token=skate` : "http://127.0.0.1:8081/?token=skate";
 
   return (
     <div className="mt-4 space-y-3">
@@ -110,7 +111,7 @@ export function CapturePanel({ port, reentryPort }: { port: string; reentryPort:
               </button>
             )}
             {status?.listening && (
-              <CopyButton text={status.webUrl} label={t("复制 Web 界面地址")} />
+              <CopyButton text={webURL} label={t("复制 Web 界面地址（含令牌）")} />
             )}
           </div>
         </div>

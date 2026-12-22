@@ -20,6 +20,22 @@ import (
 // DefaultWebPort is mitmweb's default web interface port.
 const DefaultWebPort = 8081
 
+// DefaultWebPassword is the fixed password mitmweb uses for its local web
+// interface. Keeping it stable avoids the per-launch random token that makes
+// a freshly opened http://127.0.0.1:8081/ answer 403 Authentication Required.
+const DefaultWebPassword = "skate"
+
+// webURL returns the web UI URL including the auth token query parameter so
+// opening it in a browser authenticates the session.
+func (m *Manager) webURL() string {
+	return fmt.Sprintf("http://127.0.0.1:%d/?token=%s", m.webPort, DefaultWebPassword)
+}
+
+// OpenWebURL opens the mitmweb web interface in the default browser.
+func OpenWebURL(url string) error {
+	return openURL(url)
+}
+
 // Status describes the capture helper process and certificate state.
 type Status struct {
 	MitmwebFound bool     `json:"mitmwebFound"`
@@ -138,11 +154,15 @@ func (m *Manager) Start(bin string, port, reentryPort int) error {
 	}
 	m.logs = nil
 	m.lastErr = ""
+	// mitmproxy 12+ protects the web UI with a random per-launch token
+	// unless web_password is set. Use a fixed local-only password so the
+	// browser can load http://127.0.0.1:<webPort>/ without the one-time
+	// ?token= URL from the console.
 	cmd := exec.Command(bin,
 		"--listen-port", strconv.Itoa(port),
 		"--web-port", strconv.Itoa(m.webPort),
 		"--mode", fmt.Sprintf("upstream:http://127.0.0.1:%d", reentryPort),
-		"--no-web-open-browser",
+		"--set", "web_password="+DefaultWebPassword,
 	)
 	setProcAttrs(cmd)
 	stdout, err := cmd.StdoutPipe()
@@ -159,13 +179,27 @@ func (m *Manager) Start(bin string, port, reentryPort int) error {
 		m.mu.Unlock()
 		return fmt.Errorf("启动 mitmweb 失败：%w", err)
 	}
-	if err := OpenWebURL(fmt.Sprintf("http://127.0.0.1:%d", m.webPort)); err != nil {
-		m.appendLog("open web ui: " + err.Error())
-	}
 	done := make(chan struct{})
 	m.cmd = cmd
 	m.done = done
 	m.mu.Unlock()
+	// Wait for the web UI to come up, then open it with the token query so
+	// the browser gets an auth cookie. A bare http://127.0.0.1:8081/ would
+	// answer 403 Authentication Required.
+	go func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if PortListening(m.webPort) {
+				_ = OpenWebURL(m.webURL())
+				return
+			}
+			select {
+			case <-done:
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}()
 
 	scan := func(r *bufio.Scanner) {
 		for r.Scan() {
@@ -257,11 +291,6 @@ func (m *Manager) Status(bin string, port, reentryPort int) Status {
 		st.InstallHint = "未检测到 mitmweb。可执行 brew install mitmproxy（macOS）或 pipx install mitmproxy 安装。"
 	}
 	return st
-}
-
-// OpenWebURL opens the mitmweb web interface in the default browser.
-func OpenWebURL(url string) error {
-	return openURL(url)
 }
 
 // CheckBinary probes a binary with --version so a stale path is not reported

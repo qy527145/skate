@@ -11,10 +11,17 @@ import (
 
 // portHasStandaloneListener reports whether another program listens on port
 // without SO_REUSEPORT (which would make a reuseport bind collide).
+//
+// The probe must use the same socket options as the kernel's mixed listener
+// (SO_REUSEADDR and SO_REUSEPORT): binding a plain listener against a port
+// held only by TIME_WAIT connections fails with EADDRINUSE, which used to be
+// reported as "another program is listening" right after a dev restart
+// because the old kernel's loopback connections were still in TIME_WAIT.
+// A probe with REUSEPORT succeeds when only TIME_WAIT sockets remain, and
+// fails with EADDRINUSE only when a non-reuseport listener is active.
 func portHasStandaloneListener(port int) bool {
-	// Probe against a normal listener: on macOS binding with SO_REUSEPORT
-	// against a plain listener fails with EADDRINUSE.
-	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	l, err := listenReusePort(addr)
 	if err != nil {
 		return true
 	}

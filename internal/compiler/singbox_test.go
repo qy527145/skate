@@ -119,40 +119,68 @@ func TestCompileSingBoxBuiltinRule(t *testing.T) {
 	if probeRule["outbound"] != singbox.ProbeGroupName {
 		t.Fatalf("first route rule = %#v", probeRule)
 	}
-	// Built-in rule sets come before the CN direct rules so they are not
-	// shadowed: ads reject, AI and streaming through 故障转移, the rest
-	// (private/dev/cn domains/cn ip) direct.
-	adsRule := rules[1].(map[string]any)
-	if adsRule["action"] != "reject" || adsRule["rule_set"] == nil {
-		t.Fatalf("ads rule = %#v", adsRule)
+	// Order: LAN ip_cidr direct → private direct → ads reject → AI/streaming/
+	// dev through 故障转移 → cn domains/CN ip direct → geosite/geosite direct.
+	// Find each rule by its shape/tag instead of fixed indexes so reordering
+	// the built-in defaults does not silently break this test.
+	findRule := func(match func(r map[string]any) bool) map[string]any {
+		for _, raw := range rules[1:] {
+			if r, ok := raw.(map[string]any); ok && match(r) {
+				return r
+			}
+		}
+		return nil
 	}
-	for i, name := range []string{"ai", "streaming"} {
-		rsRule := rules[2+i].(map[string]any)
-		if rsRule["outbound"] != "故障转移" || rsRule["rule_set"] == nil {
-			t.Fatalf("%s rule = %#v", name, rsRule)
+	hasSet := func(r map[string]any) bool {
+		sets, ok := r["rule_set"].([]any)
+		return ok && len(sets) > 0
+	}
+	private := findRule(func(r map[string]any) bool {
+		return hasSet(r) && strings.HasPrefix(r["rule_set"].([]any)[0].(string), "rs-builtinprivate")
+	})
+	ads := findRule(func(r map[string]any) bool {
+		return hasSet(r) && strings.HasPrefix(r["rule_set"].([]any)[0].(string), "rs-builtinads")
+	})
+	ai := findRule(func(r map[string]any) bool {
+		return hasSet(r) && strings.HasPrefix(r["rule_set"].([]any)[0].(string), "rs-builtinai")
+	})
+	streaming := findRule(func(r map[string]any) bool {
+		return hasSet(r) && strings.HasPrefix(r["rule_set"].([]any)[0].(string), "rs-builtinstreaming")
+	})
+	dev := findRule(func(r map[string]any) bool {
+		return hasSet(r) && strings.HasPrefix(r["rule_set"].([]any)[0].(string), "rs-builtindev")
+	})
+	for name, r := range map[string]map[string]any{"private": private, "ads": ads, "ai": ai, "streaming": streaming, "dev": dev} {
+		if r == nil {
+			t.Fatalf("%s rule set rule missing", name)
 		}
 	}
-	// private is direct, dev goes through the proxy (GitHub/Docker/npm are
-	// not directly reachable from CN networks), cn domains and cn ip direct.
-	if rules[4].(map[string]any)["outbound"] != "direct" {
-		t.Fatalf("private rule = %#v", rules[4])
+	if private["outbound"] != "direct" {
+		t.Fatalf("private rule = %#v", private)
 	}
-	if rules[5].(map[string]any)["outbound"] != "故障转移" {
-		t.Fatalf("dev rule = %#v", rules[5])
+	if ads["action"] != "reject" {
+		t.Fatalf("ads rule = %#v", ads)
 	}
-	for i := 6; i < 8; i++ {
-		rsRule := rules[i].(map[string]any)
-		if rsRule["outbound"] != "direct" || rsRule["rule_set"] == nil {
-			t.Fatalf("direct rule set rule %d = %#v", i, rsRule)
+	for name, r := range map[string]map[string]any{"ai": ai, "streaming": streaming, "dev": dev} {
+		if r["outbound"] != "故障转移" {
+			t.Fatalf("%s rule = %#v", name, r)
 		}
 	}
-	lanRule := rules[8].(map[string]any)
-	if _, ok := lanRule["ip_cidr"]; !ok || lanRule["outbound"] != "direct" {
-		t.Fatalf("lan rule = %#v", lanRule)
+	lanRule := findRule(func(r map[string]any) bool {
+		_, ok := r["ip_cidr"]
+		return ok && r["outbound"] == "direct"
+	})
+	if lanRule == nil {
+		t.Fatalf("lan rule missing")
 	}
-	geoSiteRule := rules[9].(map[string]any)
-	if _, ok := geoSiteRule["rule_set"]; !ok || geoSiteRule["outbound"] != "direct" {
-		t.Fatalf("geosite rule = %#v", geoSiteRule)
+	geoSiteRule := findRule(func(r map[string]any) bool {
+		return hasSet(r) && strings.HasPrefix(r["rule_set"].([]any)[0].(string), "geosite")
+	})
+	geoIPRule := findRule(func(r map[string]any) bool {
+		return hasSet(r) && strings.HasPrefix(r["rule_set"].([]any)[0].(string), "geoip")
+	})
+	if geoSiteRule == nil || geoIPRule == nil {
+		t.Fatalf("geosite/geoip rules missing: %#v", rules)
 	}
 	if route["final"] != res.Final || res.Final == "" {
 		t.Fatalf("final = %#v / %q", route["final"], res.Final)

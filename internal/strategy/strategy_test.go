@@ -440,28 +440,38 @@ func TestHydrateAndUsedGroupIDs(t *testing.T) {
 	}
 }
 
-// TestBuiltinRuleOrderRuleSetsBeforeDirect: the built-in rule strategy must
-// put the rule set routes before the broad CN direct rules so a domain
-// matched by a rule set is not shadowed by a direct rule.
-func TestBuiltinRuleOrderRuleSetsBeforeDirect(t *testing.T) {
+// TestBuiltinRuleOrder: the LAN IP rule must stay first (local traffic never
+// goes to a proxy or gets rejected), proxy/reject rule sets must come before
+// the broad CN direct rules (otherwise AI/streaming/dev/ad domains would go
+// direct), and the direct rule sets (private, CN) sit alongside them.
+func TestBuiltinRuleOrder(t *testing.T) {
 	s, ok := Builtin(BuiltinRuleID)
 	if !ok {
 		t.Fatal("builtin rule strategy missing")
 	}
-	firstDirect := -1
-	firstRuleSet := -1
+	if len(s.Rules) == 0 || s.Rules[0].ID != "r_lan" {
+		t.Fatalf("first rule = %+v, want r_lan", s.Rules[0])
+	}
+	pos := map[string]int{}
 	for i, r := range s.Rules {
-		if r.Match.Type == model.MatchRuleSet && firstRuleSet < 0 {
-			firstRuleSet = i
-		}
-		if r.Action.Type == model.ActionDirect && firstDirect < 0 {
-			firstDirect = i
+		if r.Match.Type == model.MatchRuleSet {
+			pos[r.Match.Value] = i
 		}
 	}
-	if firstRuleSet < 0 {
-		t.Fatal("built-in rule strategy has no rule_set rule")
+	for _, id := range []string{"builtin:private", "builtin:ads", "builtin:ai", "builtin:streaming", "builtin:dev", "builtin:cn_domains", "builtin:cn_ip"} {
+		if _, ok := pos[id]; !ok {
+			t.Fatalf("built-in rule strategy missing rule set %s", id)
+		}
 	}
-	if firstDirect >= 0 && firstRuleSet > firstDirect {
-		t.Fatalf("rule_set rule at %d is shadowed by direct rule at %d", firstRuleSet, firstDirect)
+	// Proxy/reject rule sets must precede the broad CN direct rules.
+	cnFirst := pos["builtin:cn_domains"]
+	for _, id := range []string{"builtin:ads", "builtin:ai", "builtin:streaming", "builtin:dev"} {
+		if pos[id] > cnFirst {
+			t.Fatalf("%s at %d is shadowed by cn_domains at %d", id, pos[id], cnFirst)
+		}
+	}
+	// Private domains direct before anything that could reject/proxy them.
+	if pos["builtin:private"] > pos["builtin:ads"] {
+		t.Fatalf("private at %d after ads at %d", pos["builtin:private"], pos["builtin:ads"])
 	}
 }

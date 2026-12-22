@@ -178,27 +178,27 @@ func TestCompileBuiltinRuleStrategy(t *testing.T) {
 	if len(pc.Rules) != len(strategy.BuiltinRuleCIDRs)+10 {
 		t.Fatalf("rules = %d: %v", len(pc.Rules), pc.Rules)
 	}
-	wantFirst := []string{
+	for i, cidr := range strategy.BuiltinRuleCIDRs {
+		if pc.Rules[i] != "IP-CIDR,"+cidr+",DIRECT" {
+			t.Fatalf("rule[%d] = %q", i, pc.Rules[i])
+		}
+	}
+	want := []string{
+		"RULE-SET,builtin:private,DIRECT",
 		"RULE-SET,builtin:ads,REJECT",
 		"RULE-SET,builtin:ai,故障转移",
 		"RULE-SET,builtin:streaming,故障转移",
-		"RULE-SET,builtin:private,DIRECT",
 		"RULE-SET,builtin:dev,故障转移",
 		"RULE-SET,builtin:cn_domains,DIRECT",
 		"RULE-SET,builtin:cn_ip,DIRECT",
 	}
-	for i, want := range wantFirst {
-		if pc.Rules[i] != want {
-			t.Fatalf("rule[%d] = %q, want %q", i, pc.Rules[i], want)
+	base := len(strategy.BuiltinRuleCIDRs)
+	for i, w := range want {
+		if pc.Rules[base+i] != w {
+			t.Fatalf("rule[%d] = %q, want %q", base+i, pc.Rules[base+i], w)
 		}
 	}
-	base := len(wantFirst)
-	for i, cidr := range strategy.BuiltinRuleCIDRs {
-		if pc.Rules[base+i] != "IP-CIDR,"+cidr+",DIRECT" {
-			t.Fatalf("rule[%d] = %q", base+i, pc.Rules[base+i])
-		}
-	}
-	geoStart := base + len(strategy.BuiltinRuleCIDRs)
+	geoStart := base + len(want)
 	if pc.Rules[geoStart] != "GEOSITE,cn,DIRECT" || pc.Rules[geoStart+1] != "GEOIP,cn,DIRECT" {
 		t.Fatalf("geo rules = %v", pc.Rules[geoStart:])
 	}
@@ -213,7 +213,7 @@ func TestCompileBuiltinRuleStrategy(t *testing.T) {
 	}
 
 	// Compiled rule mapping keeps one entry per line pointing at the rule.
-	if res.Rules[0].RuleID != "r_rs_ads" || res.Rules[7].RuleID != "r_lan" ||
+	if res.Rules[0].RuleID != "r_lan" || res.Rules[6].RuleID != "r_rs_private" ||
 		res.Rules[13].RuleID != "r_geosite_cn" || res.Rules[14].RuleID != "r_geoip_cn" {
 		t.Fatalf("rule mapping = %+v", res.Rules)
 	}

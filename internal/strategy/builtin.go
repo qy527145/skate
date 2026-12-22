@@ -81,7 +81,7 @@ func builtinRuleStrategy() model.Strategy {
 	return model.Strategy{
 		ID:          BuiltinRuleID,
 		Name:        "规则",
-		Description: "广告拦截、AI 服务、流媒体与开发服务走故障转移，私有域名与国内地址直连，其余流量使用自动选择。",
+		Description: "局域网与私有域名直连，广告拦截、AI 服务、流媒体与开发服务走故障转移，国内地址直连，其余流量使用自动选择。",
 		Builtin:     true,
 		// The strategy carries the full closure of the groups it references:
 		// the fallback chain has to resolve its sources (and their members)
@@ -105,6 +105,21 @@ func builtinRuleStrategy() model.Strategy {
 		// otherwise a domain that also appears in a CN list (for example
 		// a domestic CDN host under an AI domain) would go direct.
 		Rules: []model.Rule{
+			// LAN and private destinations never leave the local network, so
+			// the LAN IP rule stays first: nothing below should be able to
+			// send 192.168.x.x / 10.x traffic to a proxy or reject it.
+			{
+				ID:      "r_lan",
+				Enabled: true,
+				Match:   model.Match{Type: model.MatchIPCIDR, Values: append([]string(nil), BuiltinRuleCIDRs...)},
+				Action:  model.Action{Type: model.ActionDirect},
+			},
+			{
+				ID:      "r_rs_private",
+				Enabled: true,
+				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:private"},
+				Action:  model.Action{Type: model.ActionDirect},
+			},
 			{
 				ID:      "r_rs_ads",
 				Enabled: true,
@@ -123,15 +138,9 @@ func builtinRuleStrategy() model.Strategy {
 				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:streaming"},
 				Action:  model.Action{Type: model.ActionProxy, GroupID: BuiltinFallbackGroupID},
 			},
-			// Private and dev rule sets go direct, but GitHub/Docker/npm etc.
-			// are often unreachable directly from CN networks, so route the
-			// dev set through the proxy instead of the CN direct rules below.
-			{
-				ID:      "r_rs_private",
-				Enabled: true,
-				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:private"},
-				Action:  model.Action{Type: model.ActionDirect},
-			},
+			// Dev hosts (GitHub/Docker/npm) are often unreachable directly
+			// from CN networks, so they go through the proxy before the broad
+			// CN direct rules below.
 			{
 				ID:      "r_rs_dev",
 				Enabled: true,
@@ -148,12 +157,6 @@ func builtinRuleStrategy() model.Strategy {
 				ID:      "r_rs_cn_ip",
 				Enabled: true,
 				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:cn_ip"},
-				Action:  model.Action{Type: model.ActionDirect},
-			},
-			{
-				ID:      "r_lan",
-				Enabled: true,
-				Match:   model.Match{Type: model.MatchIPCIDR, Values: append([]string(nil), BuiltinRuleCIDRs...)},
 				Action:  model.Action{Type: model.ActionDirect},
 			},
 			{

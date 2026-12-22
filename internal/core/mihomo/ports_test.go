@@ -94,3 +94,30 @@ func TestPortAvailableIgnoresTimeWaitOnDarwin(t *testing.T) {
 	}
 	_ = l3.Close()
 }
+
+func TestPortUnavailableReasonIgnoresTimeWait(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("TIME_WAIT rebind behavior is macOS-specific")
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	client, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = server.Close()
+	_ = l.Close()
+	time.Sleep(100 * time.Millisecond)
+	if reason := PortUnavailableReason(port); reason != "" {
+		_ = client.Close()
+		t.Fatalf("port %d with only TIME_WAIT reported as unavailable: %s", port, reason)
+	}
+	_ = client.Close()
+}
