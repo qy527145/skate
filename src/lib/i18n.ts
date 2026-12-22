@@ -603,6 +603,14 @@ const EN: Record<string, string> = {
   "基础设置已保存，混合端口已切换为 {port}": "Basic settings saved; mixed port switched to {port}",
   "实时日志流": "Live log stream",
   "端口、局域网共享、启动行为与界面语言。": "Port, LAN sharing, startup behavior and interface language.",
+  "端口、局域网共享、启动行为与界面语言。修改后立即生效。":
+    "Port, LAN sharing, startup behavior and interface language. Changes apply immediately.",
+  "内核日志级别已热更新": "Kernel log level reloaded",
+  "日志级别已保存，代理启动后生效": "Log level saved; applies when the proxy starts",
+  "已切换到 {kernel} 内核": "Switched to the {kernel} core",
+  "代理内核已保存为 {kernel}，开启代理后生效":
+    "Proxy core saved as {kernel}; applies when the proxy starts",
+  "TUN 模式已保存，开启代理后生效": "TUN mode saved; applies when the proxy starts",
   "主导航": "Primary navigation",
   "代理未运行": "Proxy stopped",
   "前往总览": "Go to Overview",

@@ -167,6 +167,7 @@ export function Select({
 export function PortInput({
   value,
   onChange,
+  onCommit,
   disabled,
   ariaLabel,
   placeholder,
@@ -175,6 +176,7 @@ export function PortInput({
 }: {
   value: string;
   onChange: (value: string) => void;
+  onCommit?: () => void;
   disabled?: boolean;
   ariaLabel?: string;
   placeholder?: string;
@@ -200,9 +202,13 @@ export function PortInput({
         aria-label={ariaLabel}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value.replace(/[^0-9]/g, "").slice(0, 5))}
+        onBlur={() => {
+          if (!disabled) onCommit?.();
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !disabled) {
             e.preventDefault();
+            onCommit?.();
             const form = e.currentTarget.closest("form");
             if (form) form.requestSubmit();
           }

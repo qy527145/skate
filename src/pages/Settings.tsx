@@ -275,63 +275,138 @@ export function Settings() {
     [],
   );
 
-  const saveBase = async () => {
+  // Base settings apply immediately on change instead of waiting for a save
+  // button: each handler persists its own key and hot-applies it when the
+  // proxy is running, rolling the form back if the backend rejects it.
+
+  const savePort = async () => {
     const port = Number(form.mixedPort);
     if (!Number.isInteger(port) || port <= 0 || port > 65535) {
       setError(t("混合端口需为 1–65535 的整数。"));
+      setForm((f) => ({ ...f, mixedPort: savedPort }));
       return;
     }
-    setBusy("base");
+    if (String(port) === savedPort) return;
+    setBusy("port");
     setError(null);
     setNotice(null);
-    const running = !!status?.running;
-    const portChanged = String(port) !== savedPort;
-    const switchedKernel = running && !!status?.kernel && status.kernel !== form.kernel;
-    const tunChanged = running && !!status?.tun !== form.tunMode;
-    const allowLanChanged = running && !!status?.allowLan !== form.allowLan;
     try {
-      setLang(form.language);
-      const entries: Record<string, string> = {
-        systemProxy: form.systemProxy ? "1" : "0",
-        tunMode: form.tunMode ? "1" : "0",
-        allowLan: form.allowLan ? "1" : "0",
-        closeToTray: form.closeToTray ? "1" : "0",
-        autoStartProxy: form.autoStartProxy ? "1" : "0",
-        language: form.language,
-        logLevel: form.logLevel,
-        kernel: form.kernel,
-      };
-      for (const [k, v] of Object.entries(entries)) {
-        await SettingsService.set(k, v);
-      }
-      let nextStatus = status;
-      if (portChanged) {
-        nextStatus = await RuntimeService.setMixedPort(port);
-      } else {
-        await SettingsService.set("mixedPort", String(port));
-        if (running) nextStatus = await RuntimeService.reload();
-      }
-      if (!running) nextStatus = await RuntimeService.status();
-      setStatus(nextStatus);
+      const st = await RuntimeService.setMixedPort(port);
+      setStatus(st);
       setSavedPort(String(port));
       setNotice(
-        portChanged
-          ? running
-            ? t("基础设置已保存，混合端口已切换为 {port}", { port })
-            : t("基础设置已保存")
-          : switchedKernel
-            ? t("基础设置已保存，已切换到 {kernel} 内核", { kernel: form.kernel })
-            : tunChanged
-              ? t("TUN 模式已切换并生效")
-              : allowLanChanged
-                ? form.allowLan
-                  ? t("局域网可见已开启")
-                  : t("局域网可见已关闭")
-                : running
-                  ? t("基础设置已保存，内核日志级别已热更新")
-                  : t("基础设置已保存"),
+        st.running
+          ? t("混合端口已切换为 {port}", { port })
+          : t("混合端口已保存为 {port}，下次开启代理时生效", { port }),
       );
     } catch (e) {
+      setForm((f) => ({ ...f, mixedPort: savedPort }));
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const changeLogLevel = async (next: string) => {
+    const prev = form.logLevel;
+    if (next === prev) return;
+    setForm((f) => ({ ...f, logLevel: next }));
+    setBusy("logLevel");
+    setError(null);
+    setNotice(null);
+    try {
+      await SettingsService.set("logLevel", next);
+      let st = status;
+      if (status?.running) st = await RuntimeService.reload();
+      setStatus(st);
+      setNotice(
+        st?.running ? t("内核日志级别已热更新") : t("日志级别已保存，代理启动后生效"),
+      );
+    } catch (e) {
+      await SettingsService.set("logLevel", prev).catch(() => {});
+      setForm((f) => ({ ...f, logLevel: prev }));
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const changeKernel = async (next: string) => {
+    const prev = form.kernel;
+    if (next === prev) return;
+    setForm((f) => ({ ...f, kernel: next }));
+    setBusy("kernel");
+    setError(null);
+    setNotice(null);
+    try {
+      await SettingsService.set("kernel", next);
+      let st = status;
+      if (status?.running) st = await RuntimeService.reload();
+      setStatus(st);
+      setNotice(
+        st?.running
+          ? t("已切换到 {kernel} 内核", { kernel: next })
+          : t("代理内核已保存为 {kernel}，开启代理后生效", { kernel: next }),
+      );
+    } catch (e) {
+      // The backend restores the previous kernel setting when the switch fails.
+      setForm((f) => ({ ...f, kernel: prev }));
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const toggleAllowLan = async () => {
+    const prev = form.allowLan;
+    const next = !prev;
+    setForm((f) => ({ ...f, allowLan: next }));
+    setBusy("allowLan");
+    setError(null);
+    setNotice(null);
+    try {
+      const st = await RuntimeService.setAllowLan(next);
+      setStatus(st);
+      setNotice(next ? t("局域网可见已开启") : t("局域网可见已关闭"));
+    } catch (e) {
+      setForm((f) => ({ ...f, allowLan: prev }));
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const toggleTun = async () => {
+    const prev = form.tunMode;
+    const next = !prev;
+    setForm((f) => ({ ...f, tunMode: next }));
+    setBusy("tun");
+    setError(null);
+    setNotice(null);
+    try {
+      const st = await RuntimeService.setTun(next);
+      setStatus(st);
+      setNotice(st.running ? t("TUN 模式已切换并生效") : t("TUN 模式已保存，开启代理后生效"));
+    } catch (e) {
+      setForm((f) => ({ ...f, tunMode: prev }));
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const setBoolPreference = async (key: keyof SettingsForm, setting: string) => {
+    const prev = form[key] as boolean;
+    const next = !prev;
+    setForm((f) => ({ ...f, [key]: next }));
+    setBusy(setting);
+    setError(null);
+    setNotice(null);
+    try {
+      await SettingsService.set(setting, next ? "1" : "0");
+      setNotice(t("已保存"));
+    } catch (e) {
+      setForm((f) => ({ ...f, [key]: prev }));
       setError(errorMessage(e));
     } finally {
       setBusy(null);
@@ -581,13 +656,7 @@ export function Settings() {
             id="settings-general"
             icon={cardIcon("sliders")}
             title={t("基础")}
-            subtitle={t("端口、局域网共享、启动行为与界面语言。")}
-            actions={
-              <button type="button" disabled={busy === "base"} onClick={() => void saveBase()} className={primaryBtnCls}>
-                {busy === "base" ? <Spinner className="border-white/40 border-t-white" /> : <Icon name="check" className="size-3.5" />}
-                {busy === "base" ? t("保存中…") : t("保存基础设置")}
-              </button>
-            }
+            subtitle={t("端口、局域网共享、启动行为与界面语言。修改后立即生效。")}
           >
             <div className="grid gap-4 sm:grid-cols-2">
               <Field
@@ -604,6 +673,8 @@ export function Settings() {
                 <PortInput
                   value={form.mixedPort}
                   onChange={(value) => setForm((f) => ({ ...f, mixedPort: value }))}
+                  onCommit={() => void savePort()}
+                  disabled={busy === "port"}
                   ariaLabel={t("本地混合端口")}
                   placeholder="7890"
                   prefix={`${listenHost}:`}
@@ -613,7 +684,8 @@ export function Settings() {
                 <Select
                   className="w-full"
                   value={form.logLevel}
-                  onChange={(e) => setForm((f) => ({ ...f, logLevel: e.target.value }))}
+                  disabled={busy === "logLevel"}
+                  onChange={(e) => void changeLogLevel(e.target.value)}
                 >
                   {LOG_LEVELS.map((lv) => (
                     <option key={lv} value={lv}>
@@ -629,7 +701,8 @@ export function Settings() {
                 <Select
                   className="w-full"
                   value={form.kernel}
-                  onChange={(e) => setForm((f) => ({ ...f, kernel: e.target.value }))}
+                  disabled={busy === "kernel"}
+                  onChange={(e) => void changeKernel(e.target.value)}
                 >
                   <option value="mihomo">{t("mihomo（默认）")}</option>
                   <option value="sing-box">sing-box</option>
@@ -662,7 +735,8 @@ export function Settings() {
               >
                 <Toggle
                   checked={form.systemProxy}
-                  onChange={() => setForm((f) => ({ ...f, systemProxy: !f.systemProxy }))}
+                  disabled={busy === "systemProxy"}
+                  onChange={() => void setBoolPreference("systemProxy", "systemProxy")}
                   label={t("设为系统代理")}
                 />
               </ToggleRow>
@@ -673,7 +747,8 @@ export function Settings() {
               >
                 <Toggle
                   checked={form.allowLan}
-                  onChange={() => setForm((f) => ({ ...f, allowLan: !f.allowLan }))}
+                  disabled={busy === "allowLan"}
+                  onChange={() => void toggleAllowLan()}
                   label={t("局域网可见")}
                 />
               </ToggleRow>
@@ -684,7 +759,8 @@ export function Settings() {
               >
                 <Toggle
                   checked={form.tunMode}
-                  onChange={() => setForm((f) => ({ ...f, tunMode: !f.tunMode }))}
+                  disabled={busy === "tun"}
+                  onChange={() => void toggleTun()}
                   label={t("TUN 模式")}
                 />
               </ToggleRow>
@@ -695,7 +771,8 @@ export function Settings() {
               >
                 <Toggle
                   checked={form.closeToTray}
-                  onChange={() => setForm((f) => ({ ...f, closeToTray: !f.closeToTray }))}
+                  disabled={busy === "closeToTray"}
+                  onChange={() => void setBoolPreference("closeToTray", "closeToTray")}
                   label={t("关闭窗口时最小化到托盘")}
                 />
               </ToggleRow>
@@ -714,7 +791,8 @@ export function Settings() {
               >
                 <Toggle
                   checked={form.autoStartProxy}
-                  onChange={() => setForm((f) => ({ ...f, autoStartProxy: !f.autoStartProxy }))}
+                  disabled={busy === "autoStartProxy"}
+                  onChange={() => void setBoolPreference("autoStartProxy", "autoStartProxy")}
                   label={t("启动时自动开启代理")}
                 />
               </ToggleRow>
