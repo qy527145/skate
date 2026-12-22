@@ -983,10 +983,14 @@ export const CaptureService = {
    */
   mitmwebLocation: bind<[], string>("CaptureService.MitmwebLocation", () => []),
   /**
-   * Start launches mitmweb pointed at the capture and reentry ports
-   * allocated by skate (random free ephemeral ports). mitmproxy captures
-   * traffic on capturePort and sends decrypted requests back through the
-   * reentry port; its web UI port is chosen by skate as well.
+   * Start launches mitmweb pointed at the capture port the runtime will
+   * compile into the kernel and at the reentry port mitmweb uses as its
+   * upstream proxy. When capture has not been compiled yet (for example
+   * capture was enabled while the proxy is stopped or just toggled), the
+   * runtime allocates the ports and reloads the running kernel so the compiled
+   * rules target the same port mitmweb listens on. If the capture or web port
+   * is already occupied, mitmweb is moved to a free port; the effective ports
+   * are reported in the returned status.
    */
   start: bind<[], Status>("CaptureService.Start", () => []),
   /**
