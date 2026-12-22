@@ -456,6 +456,8 @@ const EN: Record<string, string> = {
   "输入域名、网址、IP 或 IP:端口，查看当前编辑中的路由策略如何匹配、最终走哪个出口。": "Enter a domain, URL, IP or IP:port to see how the edited strategy matches and where traffic exits.",
   "运行时可随时在总览页切换": "Can be switched anytime on Overview",
   "还没有规则，所有流量都会使用下面的默认出口。": "No rules yet; all traffic uses the default exit below.",
+  "还没有规则，所有流量都会使用默认出口。": "No rules yet; all traffic uses the default exit.",
+  "所有规则都没有命中时，流量走这里。": "Traffic goes here when no rule matches.",
   "还没有订阅": "No subscriptions yet",
   "这个路由策略没有代理组，规则只能直连或拒绝。需要分流到节点时请先新建代理组。": "This strategy has no proxy groups, so rules can only direct or reject. Create a group to route traffic through nodes.",
   "这个路由策略没有启用的规则。": "This strategy has no enabled rules.",

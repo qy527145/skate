@@ -904,6 +904,39 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
               </section>
             )}
 
+            <section
+              id="final-card"
+              className={cn(
+                "scroll-mt-28 rounded-[var(--radius-card)] border bg-panel p-4 shadow-card",
+                showErrors && validation?.errors.some((e) => e.section === "final") ? "border-danger/50" : "border-line",
+              )}
+            >
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+                <div className="flex min-w-0 flex-1 basis-56 items-center gap-2.5">
+                  <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-cyan/25 bg-cyan/10 text-cyan">
+                    <Icon name="shield" className="size-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-semibold text-fg">{t("默认出口")}</div>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                      {t("所有规则都没有命中时，流量走这里。")}
+                    </p>
+                  </div>
+                </div>
+                <div className="min-w-0 shrink-0">
+                  <ActionEditor
+                    action={draft.final}
+                    groups={groups}
+                    allowReject={false}
+                    onChange={(a) => updateDraft((s) => ({ ...s, final: a }))}
+                    error={
+                      showErrors ? validation?.errors.find((e) => e.section === "final")?.message : undefined
+                    }
+                  />
+                </div>
+              </div>
+            </section>
+
             <RuleTestPanel
               key={selectedID}
               strategy={draft}
@@ -915,27 +948,17 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
               onAddRule={addRuleFromTest}
             />
 
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-[13px] font-semibold text-fg">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h3 className="shrink-0 text-[13px] font-semibold text-fg">
                 {t("路由规则")}
                 <span className="ml-1.5 font-mono text-[12px] font-normal text-faint tabular-nums">
                   {draft.rules.length}
                 </span>
               </h3>
-              <div className="ml-auto flex flex-wrap items-center gap-1.5">
-                <button type="button" onClick={() => onNavigate?.("groups")} className={smallBtnCls}>
-                  <Icon name="layers" className="size-3.5" />
-                  {t("管理代理组")}
-                </button>
-                <button type="button" onClick={() => setTemplateOpen(true)} className={smallBtnCls}>
-                  <Icon name="layers" className="size-3.5" />
-                  {t("从模板添加规则")}
-                </button>
-                <button type="button" onClick={addRule} className={primaryBtnCls}>
-                  <Icon name="plus" className="size-3.5" />
-                  {t("添加规则")}
-                </button>
-              </div>
+              <p className="flex min-w-0 flex-1 items-start gap-1.5 text-[11px] leading-relaxed text-faint">
+                <Icon name="info" className="mt-0.5 size-3.5 shrink-0" />
+                <span>{t("规则从上到下依次匹配，命中第一条后按它的动作转发；拖动左侧 ⋮⋮ 到目标规则上沿或下沿，可插到它前面或后面。出口可选择任意代理组。")}</span>
+              </p>
             </div>
 
             <RuleTemplateDrawer
@@ -958,55 +981,66 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
               }}
             />
 
-            <p className="flex items-start gap-1.5 px-1 text-[11px] leading-relaxed text-faint">
-              <Icon name="info" className="mt-0.5 size-3.5 shrink-0" />
-              {t("规则从上到下依次匹配，命中第一条后按它的动作转发；拖动左侧 ⋮⋮ 到目标规则上沿或下沿，可插到它前面或后面。出口可选择任意代理组。")}
-            </p>
-
-            {draft.rules.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative min-w-48 flex-1 sm:max-w-64">
-                  <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-faint" />
-                  <input
-                    value={ruleQuery}
-                    onChange={(e) => setRuleQuery(e.target.value)}
-                    placeholder={t("搜索规则（域名、关键词、动作…）")}
-                    aria-label={t("搜索规则（域名、关键词、动作…）")}
-                    className={cn(inputCls, "h-8 py-0 pr-8 pl-8 text-[12px]")}
-                  />
-                  {ruleQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setRuleQuery("")}
-                      aria-label={t("清除搜索")}
-                      className="absolute top-1/2 right-2 grid size-5 -translate-y-1/2 place-items-center rounded text-faint transition-colors hover:bg-panel-2 hover:text-fg"
-                    >
-                      <Icon name="x" className="size-3" />
-                    </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {draft.rules.length > 0 && (
+                <>
+                  <div className="relative min-w-48 flex-1 sm:max-w-64">
+                    <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-faint" />
+                    <input
+                      value={ruleQuery}
+                      onChange={(e) => setRuleQuery(e.target.value)}
+                      placeholder={t("搜索规则（域名、关键词、动作…）")}
+                      aria-label={t("搜索规则（域名、关键词、动作…）")}
+                      className={cn(inputCls, "h-8 py-0 pr-8 pl-8 text-[12px]")}
+                    />
+                    {ruleQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setRuleQuery("")}
+                        aria-label={t("清除搜索")}
+                        className="absolute top-1/2 right-2 grid size-5 -translate-y-1/2 place-items-center rounded text-faint transition-colors hover:bg-panel-2 hover:text-fg"
+                      >
+                        <Icon name="x" className="size-3" />
+                      </button>
+                    )}
+                  </div>
+                  <Select
+                    value={ruleAction}
+                    onChange={(e) => setRuleAction(e.target.value)}
+                    aria-label={t("全部动作")}
+                    className="w-28 [&_select]:h-8 [&_select]:text-[12px]"
+                  >
+                    <option value="all">{t("全部动作")}</option>
+                    <option value="proxy">{t("走代理组")}</option>
+                    <option value="direct">{t("直连")}</option>
+                    <option value="reject">{t("拒绝")}</option>
+                  </Select>
+                  {(ruleQuery || ruleAction !== "all") && (
+                    <span className="text-[12px] text-muted">
+                      {t("显示 {a} / {b} 条", { a: visibleRules.length, b: draft.rules.length })}
+                    </span>
                   )}
-                </div>
-                <Select
-                  value={ruleAction}
-                  onChange={(e) => setRuleAction(e.target.value)}
-                  aria-label={t("全部动作")}
-                  className="w-28 [&_select]:h-8 [&_select]:text-[12px]"
-                >
-                  <option value="all">{t("全部动作")}</option>
-                  <option value="proxy">{t("走代理组")}</option>
-                  <option value="direct">{t("直连")}</option>
-                  <option value="reject">{t("拒绝")}</option>
-                </Select>
-                {(ruleQuery || ruleAction !== "all") && (
-                  <span className="text-[12px] text-muted">
-                    {t("显示 {a} / {b} 条", { a: visibleRules.length, b: draft.rules.length })}
-                  </span>
-                )}
+                </>
+              )}
+              <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                <button type="button" onClick={() => onNavigate?.("groups")} className={smallBtnCls}>
+                  <Icon name="layers" className="size-3.5" />
+                  {t("管理代理组")}
+                </button>
+                <button type="button" onClick={() => setTemplateOpen(true)} className={smallBtnCls}>
+                  <Icon name="layers" className="size-3.5" />
+                  {t("从模板添加规则")}
+                </button>
+                <button type="button" onClick={addRule} className={primaryBtnCls}>
+                  <Icon name="plus" className="size-3.5" />
+                  {t("添加规则")}
+                </button>
               </div>
-            )}
+            </div>
 
             {draft.rules.length === 0 ? (
               <div className="rounded-[var(--radius-card)] border border-dashed border-line bg-panel/40 p-8 text-center text-[13px] text-muted">
-                {t("还没有规则，所有流量都会使用下面的默认出口。")}
+                {t("还没有规则，所有流量都会使用默认出口。")}
               </div>
             ) : visibleRules.length === 0 ? (
               <div className="rounded-[var(--radius-card)] border border-dashed border-line p-6 text-center text-[12px] text-muted">
@@ -1041,36 +1075,6 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
               </div>
             )}
 
-            <section
-              id="final-card"
-              className={cn(
-                "mt-4 scroll-mt-28 rounded-[var(--radius-card)] border bg-panel p-4 shadow-card",
-                showErrors && validation?.errors.some((e) => e.section === "final") ? "border-danger/50" : "border-line",
-              )}
-            >
-              <div className="flex items-center gap-2">
-                <span className="grid size-7 place-items-center rounded-lg border border-cyan/25 bg-cyan/10 text-cyan">
-                  <Icon name="shield" className="size-3.5" />
-                </span>
-                <div>
-                  <div className="text-[13px] font-semibold text-fg">{t("默认出口")}</div>
-                  <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
-                    {t("以上规则都没有命中时，流量走这里。")}
-                  </p>
-                </div>
-              </div>
-              <div className="mt-3">
-                <ActionEditor
-                  action={draft.final}
-                  groups={groups}
-                  allowReject={false}
-                  onChange={(a) => updateDraft((s) => ({ ...s, final: a }))}
-                  error={
-                    showErrors ? validation?.errors.find((e) => e.section === "final")?.message : undefined
-                  }
-                />
-              </div>
-            </section>
           </div>
         )}
       </div>
