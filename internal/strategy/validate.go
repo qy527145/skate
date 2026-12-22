@@ -453,6 +453,16 @@ func validateMatch(m model.Match, base string, depth int, report reportFunc) {
 				report(fmt.Sprintf("%s.values[%d]", base, j), fmt.Sprintf("values[%d]", j), err.Error())
 			}
 		}
+	case model.MatchDomainWildcard:
+		if len(values) == 0 {
+			report(base+".values", base+".values", "请至少填写一个域名通配符，例如 *.example.com")
+			return
+		}
+		for j, v := range values {
+			if err := model.ValidateDomainWildcard(v); err != nil {
+				report(fmt.Sprintf("%s.values[%d]", base, j), fmt.Sprintf("values[%d]", j), err.Error())
+			}
+		}
 	case model.MatchDomainRegex:
 		if len(values) == 0 {
 			report(base+".values", base+".values", "请至少填写一个正则")
@@ -719,6 +729,10 @@ func normalizeMatch(m *model.Match) {
 	m.Value = strings.TrimSpace(m.Value)
 	m.Values = TrimAll(m.Values)
 	switch m.Type {
+	case model.MatchDomainWildcard:
+		for i := range m.Values {
+			m.Values[i] = strings.ToLower(strings.TrimSpace(m.Values[i]))
+		}
 	case model.MatchDomain, model.MatchDomainSuffix:
 		for i := range m.Values {
 			v := strings.ToLower(m.Values[i])

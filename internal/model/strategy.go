@@ -12,20 +12,21 @@ const (
 
 // Match condition types.
 const (
-	MatchDomain        = "domain"
-	MatchDomainSuffix  = "domain_suffix"
-	MatchDomainKeyword = "domain_keyword"
-	MatchDomainRegex   = "domain_regex"
-	MatchIPCIDR        = "ip_cidr"
-	MatchIPSuffix      = "ip_suffix"
-	MatchGeoSite       = "geosite"
-	MatchGeoIP         = "geoip"
-	MatchPort          = "port"
-	MatchPortRange     = "port_range"
-	MatchNetwork       = "network"
-	MatchProcessName   = "process_name"
-	MatchRuleSet       = "rule_set"
-	MatchLogical       = "logical"
+	MatchDomain         = "domain"
+	MatchDomainSuffix   = "domain_suffix"
+	MatchDomainKeyword  = "domain_keyword"
+	MatchDomainRegex    = "domain_regex"
+	MatchDomainWildcard = "domain_wildcard"
+	MatchIPCIDR         = "ip_cidr"
+	MatchIPSuffix       = "ip_suffix"
+	MatchGeoSite        = "geosite"
+	MatchGeoIP          = "geoip"
+	MatchPort           = "port"
+	MatchPortRange      = "port_range"
+	MatchNetwork        = "network"
+	MatchProcessName    = "process_name"
+	MatchRuleSet        = "rule_set"
+	MatchLogical        = "logical"
 )
 
 // Action types.

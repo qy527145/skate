@@ -149,6 +149,8 @@
 | `domain_suffix` | 后缀数组 | `DOMAIN-SUFFIX,x` | `domain_suffix` | 含本域及子域 |
 | `domain_keyword` | 关键词数组 | `DOMAIN-KEYWORD,x` | `domain_keyword` | |
 | `domain_regex` | 正则数组 | `DOMAIN-REGEX,x` | `domain_regex` | 正则语法需限制在两端共同子集（RE2 风格），校验时提示 |
+| `domain_wildcard` | 通配符数组 | `DOMAIN-WILDCARD,x` | `domain_regex`（等价锚定正则） | `*` 任意多个字符、`?` 单个字符，小写匹配 |
+| `ip_suffix` | IP 前缀数组 | `IP-CIDR,x`（按段换算 CIDR） | `ip_cidr` | `172.16.0.*` 匹配 172.16.0.0/24，仅支持末尾 `*` |
 | `ip_cidr` | CIDR 数组 | `IP-CIDR,x,no-resolve` 可选 | `ip_cidr` | DOMAIN 输入需解析 IP 后才匹配；sing-box 无 `no-resolve` 开关，由内核按需解析 |
 | `port` / `port_range` | 端口 | `DST-PORT,x` | `port` / `port_range` | |
 | `network` | tcp/udp | `NETWORK,x` | `network` | |

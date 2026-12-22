@@ -905,6 +905,17 @@ func (c *sbCompileCtx) simpleRules(m model.Match) ([]map[string]any, error) {
 			return nil, err
 		}
 		return []map[string]any{{"domain_regex": values}}, nil
+	case model.MatchDomainWildcard:
+		if err := need(); err != nil {
+			return nil, err
+		}
+		// sing-box has no wildcard domain rule; an anchored regex over the
+		// lowercased host matches exactly what mihomo's DOMAIN-WILDCARD does.
+		regexes := make([]string, 0, len(values))
+		for _, v := range values {
+			regexes = append(regexes, model.DomainWildcardRegex(v))
+		}
+		return []map[string]any{{"domain_regex": regexes}}, nil
 	case model.MatchIPSuffix:
 		if err := need(); err != nil {
 			return nil, err

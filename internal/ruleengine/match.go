@@ -78,6 +78,10 @@ func EvaluateMatchWithGeo(m model.Match, in MatchInput, geo Geo, sets RuleSetMat
 			v = strings.ToLower(v)
 			return host != "" && (host == v || strings.HasSuffix(host, "."+v))
 		})
+	case model.MatchDomainWildcard:
+		return anyValue(values, func(v string) bool {
+			return host != "" && model.DomainWildcardPattern(v, host)
+		})
 	case model.MatchDomainKeyword:
 		return anyValue(values, func(v string) bool {
 			return host != "" && strings.Contains(host, strings.ToLower(v))

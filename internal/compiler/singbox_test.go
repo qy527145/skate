@@ -744,6 +744,7 @@ func TestCompileSingBoxIPSuffix(t *testing.T) {
 		},
 		Rules: []model.Rule{
 			{ID: "r1", Enabled: true, Match: model.Match{Type: model.MatchIPSuffix, Values: []string{"172.16.0.*", "192.168.145"}}, Action: model.Action{Type: model.ActionProxy, GroupID: "g1"}},
+			{ID: "r2", Enabled: true, Match: model.Match{Type: model.MatchDomainWildcard, Values: []string{"*.kotei.com.cn"}}, Action: model.Action{Type: model.ActionProxy, GroupID: "g1"}},
 		},
 		Final: model.Action{Type: model.ActionProxy, GroupID: "g1"},
 	}
@@ -769,5 +770,21 @@ func TestCompileSingBoxIPSuffix(t *testing.T) {
 	vals := found["ip_cidr"].([]any)
 	if vals[1] != "192.168.145.0/24" {
 		t.Fatalf("ip_suffix values = %#v", vals)
+	}
+	var wild map[string]any
+	for _, raw := range rules {
+		r := raw.(map[string]any)
+		if rx, ok := r["domain_regex"].([]any); ok && len(rx) == 1 {
+			wild = r
+		}
+	}
+	if wild == nil {
+		t.Fatalf("domain_wildcard rule not compiled: %#v", rules)
+	}
+	if rx := wild["domain_regex"].([]any); rx[0] != `^.*\.kotei\.com\.cn$` {
+		t.Fatalf("wildcard regex = %#v", rx)
+	}
+	if wild["outbound"] != "kotei" {
+		t.Fatalf("wildcard outbound = %#v", wild["outbound"])
 	}
 }

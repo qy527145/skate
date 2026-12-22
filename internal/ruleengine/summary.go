@@ -19,6 +19,8 @@ func DescribeMatch(m model.Match) string {
 			return "域名包含"
 		case model.MatchDomainRegex:
 			return "域名匹配正则"
+		case model.MatchDomainWildcard:
+			return "域名通配符"
 		case model.MatchIPCIDR:
 			return "目标 IP 属于"
 		case model.MatchIPSuffix:

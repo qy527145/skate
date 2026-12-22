@@ -57,6 +57,8 @@ func simpleRuleParts(m model.Match, sets map[string]RuleSetFile) ([]string, stri
 		return expansion("DOMAIN-KEYWORD", values), "", nil
 	case model.MatchDomainRegex:
 		return expansion("DOMAIN-REGEX", values), "", nil
+	case model.MatchDomainWildcard:
+		return expansion("DOMAIN-WILDCARD", values), "", nil
 	case model.MatchIPSuffix:
 		// mihomo's IP-SUFFIX matches the low address bits; an IP prefix
 		// matches the high bits, so emit the equivalent CIDR.

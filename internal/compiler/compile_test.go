@@ -351,6 +351,7 @@ func TestCompileRules(t *testing.T) {
 			}}, Action: model.Action{Type: model.ActionDirect}},
 			{ID: "r14", Enabled: false, Match: model.Match{Type: model.MatchDomain, Values: []string{"disabled.test"}}, Action: model.Action{Type: model.ActionDirect}},
 			{ID: "r15", Enabled: true, Match: model.Match{Type: model.MatchIPSuffix, Values: []string{"172.16.0.*", "192.168.52"}, NoResolve: true}, Action: model.Action{Type: model.ActionProxy, GroupID: "g1"}},
+			{ID: "r16", Enabled: true, Match: model.Match{Type: model.MatchDomainWildcard, Values: []string{"*.wild.test", "a?.wild.test"}}, Action: model.Action{Type: model.ActionDirect}},
 		},
 		Final: model.Action{Type: model.ActionProxy, GroupID: "g1"},
 	}
@@ -377,6 +378,8 @@ func TestCompileRules(t *testing.T) {
 		"NOT,((OR,((DOMAIN,x.test),(DST-PORT,8080)))),DIRECT",
 		"IP-CIDR,172.16.0.0/24,出口,no-resolve",
 		"IP-CIDR,192.168.52.0/24,出口,no-resolve",
+		"DOMAIN-WILDCARD,*.wild.test,DIRECT",
+		"DOMAIN-WILDCARD,a?.wild.test,DIRECT",
 		"MATCH,出口",
 	}
 	pc := parseYAML(t, res.Config)
@@ -384,7 +387,7 @@ func TestCompileRules(t *testing.T) {
 		t.Fatalf("rules mismatch:\n got: %v\nwant: %v", pc.Rules, want)
 	}
 	// Rule mapping preserves rule IDs across expansions.
-	if res.Rules[0].RuleID != "r1" || res.Rules[1].RuleID != "r1" || res.Rules[len(res.Rules)-1].RuleID != "r15" {
+	if res.Rules[0].RuleID != "r1" || res.Rules[1].RuleID != "r1" || res.Rules[len(res.Rules)-1].RuleID != "r16" {
 		t.Fatalf("rule mapping = %+v", res.Rules)
 	}
 	if res.Final != "出口" {
