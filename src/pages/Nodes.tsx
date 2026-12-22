@@ -191,6 +191,7 @@ export function Nodes() {
   const [notice, setNotice] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; node: NodeModel } | null>(null);
   const [detailNode, setDetailNode] = useState<NodeModel | null>(null);
+  const [copiedLink, setCopiedLink] = useState<string | null>(null);
   const [editNode, setEditNode] = useState<NodeModel | null>(null);
   const [editForm, setEditForm] = useState<EditForm | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
@@ -289,7 +290,20 @@ export function Nodes() {
 
   const openDetail = (n: NodeModel) => {
     setDetailNode(n);
+    setCopiedLink(null);
     setReveal({});
+  };
+
+  const copyShareLink = async (n: NodeModel) => {
+    try {
+      const link = await NodesService.shareLink(n.id);
+      await navigator.clipboard.writeText(link);
+      setNotice(t("已复制节点链接"));
+      setCopiedLink(n.id);
+      window.setTimeout(() => setCopiedLink((cur) => (cur === n.id ? null : cur)), 1500);
+    } catch (e) {
+      setNotice(errorMessage(e));
+    }
   };
 
   const openEdit = (n: NodeModel) => {
@@ -420,6 +434,12 @@ export function Nodes() {
   const menuActions = useCallback(
     (n: NodeModel): MenuAction[] => [
       { id: "detail", label: t("节点详情"), icon: <Icon name="info" className="size-3.5 text-muted" />, onSelect: () => openDetail(n) },
+      {
+        id: "copyLink",
+        label: t("复制分享链接"),
+        icon: <Icon name="copy" className="size-3.5 text-muted" />,
+        onSelect: () => void copyShareLink(n),
+      },
       { id: "edit", label: t("编辑节点"), icon: <Icon name="edit" className="size-3.5 text-muted" />, onSelect: () => openEdit(n) },
       { id: "test", label: t("延迟测试此节点"), icon: <Icon name="zap" className="size-3.5 text-accent" />, dividerBefore: true, onSelect: () => void runTest("delay", [n.id]) },
       { id: "speed", label: t("测速此节点"), icon: <Icon name="gauge" className="size-3.5 text-accent" />, onSelect: () => void runTest("speed", [n.id]) },
@@ -733,7 +753,7 @@ export function Nodes() {
             </div>
           )}
           <p className="mt-3 px-1 text-[11px] leading-relaxed text-faint">
-            {t("点击节点查看详情；右键或 ⋮ 可编辑、测试、启停或删除。批量测试作用于全部启用节点。")}
+            {t("点击节点查看详情；右键或 ⋮ 可复制分享链接、编辑、测试、启停或删除。批量测试作用于全部启用节点。")}
           </p>
         </>
       )}
@@ -756,6 +776,14 @@ export function Nodes() {
             <>
               <button type="button" onClick={() => setDetailNode(null)} className={smallBtnCls}>
                 {t("关闭")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void copyShareLink(detailNode)}
+                className={smallBtnCls}
+              >
+                <Icon name={copiedLink === detailNode.id ? "check" : "copy"} className="size-3.5" />
+                {copiedLink === detailNode.id ? t("已复制") : t("复制分享链接")}
               </button>
               <button
                 type="button"

@@ -825,6 +825,24 @@ func (s *NodesService) RenameNode(id, name string) error {
 	return err
 }
 
+// ShareLink renders a stored node as a share link string (e.g. vless://) so
+// the UI can copy it to the system clipboard and paste it into another client.
+func (s *NodesService) ShareLink(id string) (string, error) {
+	st, err := s.core.db()
+	if err != nil {
+		return "", err
+	}
+	var data string
+	if err := st.DB().QueryRow(`SELECT data FROM nodes WHERE id=?`, id).Scan(&data); err != nil {
+		return "", fmt.Errorf("node %q not found: %w", id, err)
+	}
+	var n node.Node
+	if err := json.Unmarshal([]byte(data), &n); err != nil {
+		return "", err
+	}
+	return node.FormatLink(n)
+}
+
 // DeleteNode removes one node.
 func (s *NodesService) DeleteNode(id string) error {
 	st, err := s.core.db()

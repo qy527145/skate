@@ -395,8 +395,8 @@ func parseTUIC(link string) (Node, error) {
 		return Node{}, err
 	}
 	user := u.User.Username()
-	pw, _ := u.User.Password()
-	if pw == "" {
+	pw, hasPw := u.User.Password()
+	if !hasPw {
 		// uuid:password or just password
 		pw = user
 		user = ""

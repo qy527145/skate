@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"skate/internal/node"
 )
 
 const twoLinks = "trojan://pw1@a.example.com:443?sni=a.example.com#A\nvless://11111111-2222-3333-4444-555555555555@b.example.com:8443?security=tls&sni=b.example.com#B\n"
@@ -403,5 +405,32 @@ func TestSubscriptionImportReusesPreview(t *testing.T) {
 	}
 	if hits != 2 {
 		t.Fatalf("mismatched params reused preview: hits=%d", hits)
+	}
+}
+
+func TestNodeShareLink(t *testing.T) {
+	svc, _ := newTestNodesService(t)
+	if _, err := svc.ImportLinks(twoLinks); err != nil {
+		t.Fatal(err)
+	}
+	nodes, err := svc.ListNodes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range nodes {
+		link, err := svc.ShareLink(n.ID)
+		if err != nil {
+			t.Fatalf("share %s: %v", n.ID, err)
+		}
+		parsed, err := node.ParseLink(link)
+		if err != nil {
+			t.Fatalf("parse %q: %v", link, err)
+		}
+		if parsed.Protocol != n.Protocol || parsed.Server != n.Server || parsed.Port != n.Port || parsed.Name != n.Name {
+			t.Fatalf("round trip mismatch: got %+v, want %+v", parsed, n)
+		}
+	}
+	if _, err := svc.ShareLink("missing"); err == nil {
+		t.Fatal("expected error for missing node")
 	}
 }

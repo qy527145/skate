@@ -752,6 +752,11 @@ export const NodesService = {
    */
   setSubscriptionEnabled: bind<[string, boolean], void>("NodesService.SetSubscriptionEnabled", (id: string, enabled: boolean) => [id, enabled]),
   /**
+   * ShareLink renders a stored node as a share link string (e.g. vless://) so
+   * the UI can copy it to the system clipboard and paste it into another client.
+   */
+  shareLink: bind<[string], string>("NodesService.ShareLink", (id: string) => [id]),
+  /**
    * TestTCPing runs TCP connectivity tests for the given node IDs (or all
    * enabled nodes when ids is empty) and stores the results.
    */
