@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
   CaptureService,
+  GroupsService,
   NodesService,
   RuntimeService,
   SettingsService,
@@ -532,7 +533,24 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
 
   const phaseLabel = status?.phase === "probing" ? t("测试中") : running ? t("运行中") : t("未运行");
   const phaseTone = status?.phase === "probing" ? "warn" : running ? "ok" : "neutral";
-  const groupsView = running ? (status?.groups ?? []) : offlineGroups;
+  const [groupRank, setGroupRank] = useState<Map<string, number>>(new Map());
+  useEffect(() => {
+    GroupsService.list()
+      .then((list) => setGroupRank(new Map(list.map((g, i) => [g.id, i]))))
+      .catch(() => {});
+  }, []);
+  const groupsView = useMemo(() => {
+    const raw = running ? (status?.groups ?? []) : offlineGroups;
+    if (groupRank.size === 0) return raw;
+    return [...raw].sort((a, b) => {
+      const ra = groupRank.get(a.id);
+      const rb = groupRank.get(b.id);
+      if (ra !== undefined && rb !== undefined) return ra - rb;
+      if (ra !== undefined) return -1;
+      if (rb !== undefined) return 1;
+      return 0;
+    });
+  }, [running, status?.groups, offlineGroups, groupRank]);
 
   return (
     <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">

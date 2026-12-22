@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1878,6 +1879,25 @@ func (r *runtimeManager) groupViews(rt kernelRuntime, plan *compiler.Result) []G
 			ExitNodeID: resolveExitNodeID(p.Now, proxies, groupKernelToID, nodeIDByKernel),
 			All:        p.All,
 			Members:    members,
+		})
+	}
+	// The overview list follows the proxy group library order instead of the
+	// compilation order (which moves referenced groups before their referrer).
+	if lib, err := r.core.groupLibrary(); err == nil {
+		rank := make(map[string]int, len(lib))
+		for i, g := range lib {
+			rank[g.ID] = i
+		}
+		sort.SliceStable(out, func(i, j int) bool {
+			ri, iok := rank[out[i].ID]
+			rj, jok := rank[out[j].ID]
+			if iok && jok {
+				return ri < rj
+			}
+			if iok != jok {
+				return iok
+			}
+			return false
 		})
 	}
 	return out
