@@ -122,6 +122,9 @@ const EN: Record<string, string> = {
   "正在解析…": "Parsing…",
   "导入 {n} 个节点": "Import {n} nodes",
   "导入成功": "Imported",
+  "已粘贴导入 {n} 个节点": "Pasted and imported {n} nodes",
+  "已粘贴导入 {n} 个节点，{failed} 条无效": "Pasted and imported {n} nodes; {failed} invalid",
+  "剪贴板中的节点已存在，未新增": "The pasted node already exists; nothing was added",
   "经本地代理拉取（需先开启代理）": "Fetch through local proxy (proxy must be running)",
   "订阅设置已更新": "Subscription updated",
 
@@ -909,16 +912,16 @@ const RULE_TEXT_EXACT: Record<string, string> = {
   "订阅和自定义链接导入的节点都在同一个节点池里；代理组按正则从这里挑选成员。":
     "Nodes from subscriptions and share links all live in one pool; proxy groups pick members from it with regex.",
   "节点池还是空的": "The node pool is empty",
-  "导入订阅链接或粘贴节点分享链接。导入前会先解析预览，确认后再加入节点池。":
-    "Import a subscription URL or paste share links. Preview first, then add them to the pool.",
+  "导入订阅链接或粘贴节点分享链接；在页面按 Ctrl+V 可直接把剪贴板中的节点加入节点池。":
+    "Import a subscription URL or paste share links; press Ctrl+V on this page to add nodes from the clipboard directly to the pool.",
   "状态筛选": "Status filter",
   "全部": "All",
   "已启用": "Enabled",
   "已启用 {n}": "{n} enabled",
   "没有符合筛选条件的节点。": "No nodes match the current filter.",
   "查看节点详情": "View node details",
-  "点击节点查看详情；右键节点或订阅可复制、测试、编辑、启停或删除。批量测试作用于全部启用节点。":
-    "Click a node for details; right-click a node or subscription to copy, test, edit, toggle or delete. Batch tests run on all enabled nodes.",
+  "点击节点查看详情；右键节点或订阅可复制、测试、编辑、启停或删除。按 Ctrl+V 可直接粘贴节点分享链接，批量测试作用于全部启用节点。":
+    "Click a node for details; right-click a node or subscription to copy, test, edit, toggle or delete. Press Ctrl+V to paste share links directly; batch tests run on all enabled nodes.",
   "删除节点": "Delete node",
   "确定从节点池删除「{name}」吗？依赖它的代理组将不再包含该节点。":
     "Delete \"{name}\" from the node pool? Proxy groups that rely on it will no longer include it.",

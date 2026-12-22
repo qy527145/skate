@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NodesService, type Node as NodeModel, type NodePatch, type NodeTest, type Subscription } from "../mygo";
 import { PageHeader } from "../components/Card";
 import { EmptyState } from "../components/EmptyState";
@@ -336,6 +336,61 @@ export function Nodes() {
       setNotice(errorMessage(e));
     }
   };
+
+  // Ctrl+V / Cmd+V anywhere on the node page (outside inputs and modals)
+  // imports share links from the OS clipboard straight into the node pool,
+  // matching V2RayN's paste-to-add workflow.
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const tRef = useRef(t);
+  tRef.current = t;
+  const pasteBusyRef = useRef(false);
+
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        if (target.isContentEditable) return;
+        const tag = target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+      const text = e.clipboardData?.getData("text/plain") ?? "";
+      if (!text || !text.includes("://")) return;
+      e.preventDefault();
+      if (pasteBusyRef.current) return;
+      pasteBusyRef.current = true;
+      void (async () => {
+        try {
+          const existing = new Set(
+            nodesRef.current.filter((n) => !n.subscriptionId).map((n) => n.fingerprint ?? ""),
+          );
+          const res = await NodesService.importLinks(text);
+          const fresh = new Set(
+            res.nodes
+              .map((n) => n.fingerprint ?? "")
+              .filter((fp) => fp !== "" && !existing.has(fp)),
+          );
+          if (fresh.size > 0) await reload();
+          if (fresh.size === 0) {
+            setNotice(tRef.current("剪贴板中的节点已存在，未新增"));
+          } else if (res.errors.length > 0) {
+            setNotice(
+              tRef.current("已粘贴导入 {n} 个节点，{failed} 条无效", { n: fresh.size, failed: res.errors.length }),
+            );
+          } else {
+            setNotice(tRef.current("已粘贴导入 {n} 个节点", { n: fresh.size }));
+          }
+        } catch (err) {
+          setNotice(errorMessage(err));
+        } finally {
+          pasteBusyRef.current = false;
+        }
+      })();
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [reload]);
 
   const openEdit = (n: NodeModel) => {
     setEditNode(n);
@@ -677,7 +732,7 @@ export function Nodes() {
         <EmptyState
           icon={<Icon name="globe" className="size-5" />}
           title={t("节点池还是空的")}
-          description={t("导入订阅链接或粘贴节点分享链接。导入前会先解析预览，确认后再加入节点池。")}
+          description={t("导入订阅链接或粘贴节点分享链接；在页面按 Ctrl+V 可直接把剪贴板中的节点加入节点池。")}
           actions={
             <>
               <button type="button" onClick={() => setImportTab("links")} className={smallBtnCls}>
@@ -884,7 +939,7 @@ export function Nodes() {
             </div>
           )}
           <p className="mt-3 px-1 text-[11px] leading-relaxed text-faint">
-            {t("点击节点查看详情；右键节点或订阅可复制、测试、编辑、启停或删除。批量测试作用于全部启用节点。")}
+            {t("点击节点查看详情；右键节点或订阅可复制、测试、编辑、启停或删除。按 Ctrl+V 可直接粘贴节点分享链接，批量测试作用于全部启用节点。")}
           </p>
         </>
       )}
