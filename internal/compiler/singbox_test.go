@@ -745,6 +745,7 @@ func TestCompileSingBoxIPSuffix(t *testing.T) {
 		Rules: []model.Rule{
 			{ID: "r1", Enabled: true, Match: model.Match{Type: model.MatchIPSuffix, Values: []string{"172.16.0.*", "192.168.145"}}, Action: model.Action{Type: model.ActionProxy, GroupID: "g1"}},
 			{ID: "r2", Enabled: true, Match: model.Match{Type: model.MatchDomainWildcard, Values: []string{"*.kotei.com.cn"}}, Action: model.Action{Type: model.ActionProxy, GroupID: "g1"}},
+			{ID: "r3", Enabled: true, Match: model.Match{Type: model.MatchIPWildcard, Values: []string{"192.168.48-55.*", "10.*.3.*"}}, Action: model.Action{Type: model.ActionProxy, GroupID: "g1"}},
 		},
 		Final: model.Action{Type: model.ActionProxy, GroupID: "g1"},
 	}
@@ -786,5 +787,23 @@ func TestCompileSingBoxIPSuffix(t *testing.T) {
 	}
 	if wild["outbound"] != "kotei" {
 		t.Fatalf("wildcard outbound = %#v", wild["outbound"])
+	}
+	// The ip_wildcard rule expands each pattern into CIDRs covering it.
+	foundWild := false
+	for _, raw := range rules {
+		r := raw.(map[string]any)
+		if v, ok := r["ip_cidr"].([]any); ok && len(v) > 2 && v[0] == "192.168.48.0/21" {
+			foundWild = true
+			joined := ""
+			for _, x := range v {
+				joined += x.(string) + ","
+			}
+			if !strings.Contains(joined, "192.168.48.0/21,") || !strings.Contains(joined, "10.0.3.0/24,") || !strings.Contains(joined, "10.255.3.0/24,") {
+				t.Fatalf("ip_wildcard cidrs = %v", v)
+			}
+		}
+	}
+	if !foundWild {
+		t.Fatalf("ip_wildcard rule not compiled: %#v", rules)
 	}
 }

@@ -25,6 +25,8 @@ func DescribeMatch(m model.Match) string {
 			return "目标 IP 属于"
 		case model.MatchIPSuffix:
 			return "目标 IP 前缀"
+		case model.MatchIPWildcard:
+			return "目标 IP 通配符"
 		case model.MatchPort, model.MatchPortRange:
 			return "目标端口"
 		case model.MatchNetwork:
@@ -64,6 +66,8 @@ func DescribeMatch(m model.Match) string {
 	case model.MatchGeoIP:
 		return "GeoIP 地区 `" + valueOr(m.Value, "未填写") + "`"
 	case model.MatchIPSuffix:
+		return typeLabel + " " + valuesText
+	case model.MatchIPWildcard:
 		return typeLabel + " " + valuesText
 	case model.MatchIPCIDR:
 		suffix := ""

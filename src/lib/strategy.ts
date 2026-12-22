@@ -48,6 +48,7 @@ export const MATCH_TYPES: MatchTypeMeta[] = [
   { type: "domain_wildcard", label: "域名通配符", kind: "values", placeholder: "*.example.com", hint: "支持 * （任意多个字符，可跨 .）与 ?（单个字符），每行一个，例如 *.example.com、ads?.example.com" },
   { type: "ip_cidr", label: "IP 段", kind: "values", placeholder: "10.0.0.0/8", hint: "CIDR 写法，每行一个；单个 IP 请写成 /32 或 /128" },
   { type: "ip_suffix", label: "IP 前缀通配", kind: "values", placeholder: "172.16.0.*", hint: "按 IP 从前到后的前缀匹配，每行一个；例如 172.16.0.* 或 172.16.0（等价于 172.16.0.0/24）。只支持末尾的 *，星号可省略" },
+  { type: "ip_wildcard", label: "IP 通配符", kind: "values", placeholder: "192.168.52.*", hint: "4 段写法，每段可以是 *（任意 0-255）、具体数字或范围如 100-150；例如 192.168.52.*、192.168.48-55.*、10.*.3.*，每行一个" },
   { type: "geosite", label: "GeoSite 分类", kind: "value", placeholder: "cn", hint: "内置 GeoSite 分类名，例如 cn、geolocation-!cn、category-ads-all" },
   { type: "geoip", label: "GeoIP 地区", kind: "value", placeholder: "cn", hint: "国家或地区代码，例如 cn、us" },
   { type: "port", label: "目标端口", kind: "values", placeholder: "80", hint: "单个端口或端口段（8000-9000）混写均可，每行一个" },
@@ -122,6 +123,8 @@ export function describeMatch(m: Match, depth = 0): string {
       return `${t("目标 IP 属于 {values}", { values: valuesText(m) })}${m.noResolve ? t("（不解析域名）") : ""}`;
     case "ip_suffix":
       return t("目标 IP 前缀 {values}", { values: valuesText(m) });
+    case "ip_wildcard":
+      return t("目标 IP 通配符 {values}", { values: valuesText(m) });
     case "geosite":
       return t("GeoSite 分类 `{value}`", { value: m.value || t("未填写") });
     case "geoip":
@@ -171,6 +174,7 @@ export function emptyMatch(type = "domain_suffix"): Match {
       return { type, op: "and", rules: [emptyMatch("domain_suffix"), emptyMatch("domain_suffix")] };
     case "ip_cidr":
     case "ip_suffix":
+    case "ip_wildcard":
     case "domain_wildcard":
       return { type, values: [] };
     default:

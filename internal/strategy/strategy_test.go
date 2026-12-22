@@ -165,6 +165,8 @@ func TestValidateLocatesErrors(t *testing.T) {
 		model.Rule{ID: "ok-ip-suffix", Enabled: true, Match: model.Match{Type: model.MatchIPSuffix, Values: []string{"172.16.0.*", "192.168.52"}}, Action: model.Action{Type: model.ActionDirect}},
 		model.Rule{ID: "bad-wildcard", Enabled: true, Match: model.Match{Type: model.MatchDomainWildcard, Values: []string{"bad domain*.com"}}, Action: model.Action{Type: model.ActionDirect}},
 		model.Rule{ID: "ok-wildcard", Enabled: true, Match: model.Match{Type: model.MatchDomainWildcard, Values: []string{"*.Example.COM"}}, Action: model.Action{Type: model.ActionDirect}},
+		model.Rule{ID: "bad-ip-wildcard", Enabled: true, Match: model.Match{Type: model.MatchIPWildcard, Values: []string{"192.168.*"}}, Action: model.Action{Type: model.ActionDirect}},
+		model.Rule{ID: "ok-ip-wildcard", Enabled: true, Match: model.Match{Type: model.MatchIPWildcard, Values: []string{"192.168.48-55.*", "10.*.3.*"}}, Action: model.Action{Type: model.ActionDirect}},
 	)
 	v = Validate(s, nodes)
 	for _, path := range []string{
@@ -175,6 +177,7 @@ func TestValidateLocatesErrors(t *testing.T) {
 		"rules[7].match.values[0]",
 		"rules[8].match.values[0]",
 		"rules[10].match.values[0]",
+		"rules[12].match.values[0]",
 	} {
 		if !hasErr(v, "rule", path) {
 			t.Fatalf("missing error at %s in %+v", path, v.Errors)

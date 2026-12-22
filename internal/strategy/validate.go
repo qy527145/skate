@@ -483,6 +483,16 @@ func validateMatch(m model.Match, base string, depth int, report reportFunc) {
 				report(fmt.Sprintf("%s.values[%d]", base, j), fmt.Sprintf("values[%d]", j), err.Error())
 			}
 		}
+	case model.MatchIPWildcard:
+		if len(values) == 0 {
+			report(base+".values", base+".values", "请至少填写一个 IP 通配符，例如 192.168.52.*")
+			return
+		}
+		for j, v := range values {
+			if _, err := model.ParseIPWildcard(v); err != nil {
+				report(fmt.Sprintf("%s.values[%d]", base, j), fmt.Sprintf("values[%d]", j), err.Error())
+			}
+		}
 	case model.MatchIPCIDR:
 		if len(values) == 0 {
 			report(base+".values", base+".values", "请至少填写一个 CIDR")
@@ -741,6 +751,10 @@ func normalizeMatch(m *model.Match) {
 				v = strings.TrimPrefix(v, ".")
 			}
 			m.Values[i] = v
+		}
+	case model.MatchIPWildcard:
+		for i := range m.Values {
+			m.Values[i] = strings.ToLower(strings.TrimSpace(m.Values[i]))
 		}
 	case model.MatchIPSuffix:
 		for i := range m.Values {

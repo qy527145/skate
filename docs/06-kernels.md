@@ -40,6 +40,7 @@ sing-box 的可选能力通过 Go 构建标记开启，标记列表维护在 `sc
 | `domain_regex` | 支持 | 支持 | 使用两边共同支持的 RE2 风格语法 |
 | `domain_wildcard` | 支持 | 支持（编译为 `domain_regex`） | `*` 任意多个字符、`?` 单个字符；sing-box 无原生通配符规则，编译为锚定大小写不敏感的等价正则 |
 | `ip_suffix` | 支持（编译为 `IP-CIDR`） | 支持（编译为 `ip_cidr`） | 172.16.0.* 这类 IP 前缀，按前导段匹配 |
+| `ip_wildcard` | 支持（编译为 `IP-CIDR` 集合） | 支持（编译为 `ip_cidr` 集合） | 四段通配符，每段可 `*`/数字/范围（`192.168.48-55.*`），编译为等价的 CIDR 集合 |
 | `ip_cidr` | 支持 | 支持 | `no-resolve` 仅 mihomo 生效；sing-box 由内核在需要时解析目标地址 |
 | `port` / `port_range` | 支持 | 支持 | sing-box 使用 `port` / `port_range`（`start:end`） |
 | `network` | 支持 | 支持 | tcp / udp |

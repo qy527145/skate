@@ -916,6 +916,19 @@ func (c *sbCompileCtx) simpleRules(m model.Match) ([]map[string]any, error) {
 			regexes = append(regexes, model.DomainWildcardRegex(v))
 		}
 		return []map[string]any{{"domain_regex": regexes}}, nil
+	case model.MatchIPWildcard:
+		if err := need(); err != nil {
+			return nil, err
+		}
+		cidrs := make([]string, 0, len(values))
+		for _, v := range values {
+			pat, err := model.ParseIPWildcard(v)
+			if err != nil {
+				return nil, err
+			}
+			cidrs = append(cidrs, pat.CIDRs()...)
+		}
+		return []map[string]any{{"ip_cidr": cidrs}}, nil
 	case model.MatchIPSuffix:
 		if err := need(); err != nil {
 			return nil, err
