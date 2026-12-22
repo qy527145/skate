@@ -114,10 +114,8 @@ func TestResolveCaptureFallsBackWhenPortClosed(t *testing.T) {
 		}
 	}
 	r := core.rtm
-	if cfg, warn := r.resolveCapture(false); cfg != nil || !strings.Contains(warn, "TUN") {
-		t.Fatalf("capture without TUN = %#v, warn %q", cfg, warn)
-	}
-	cfg, warn := r.resolveCapture(true)
+	// Capture works for the mixed proxy port without TUN.
+	cfg, warn := r.resolveCapture()
 	if cfg == nil || !cfg.Fallback || !strings.Contains(warn, "未启动") || !strings.Contains(warn, "回落") {
 		t.Fatalf("capture with closed port = %#v, warn %q", cfg, warn)
 	}
@@ -128,7 +126,7 @@ func TestResolveCaptureFallsBackWhenPortClosed(t *testing.T) {
 		t.Fatalf("listen: %v", err)
 	}
 	defer ln.Close()
-	cfg, warn = r.resolveCapture(true)
+	cfg, warn = r.resolveCapture()
 	if cfg == nil || cfg.Fallback || warn != "" {
 		t.Fatalf("capture with open port = %#v, warn %q", cfg, warn)
 	}

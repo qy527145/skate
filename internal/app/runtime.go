@@ -250,8 +250,8 @@ func (c *Core) captureEnabledSetting() bool {
 }
 
 // captureConfig builds the compiler capture options from settings. It
-// returns nil when capture is disabled; capture itself only takes effect
-// when TUN is also enabled.
+// returns nil when capture is disabled. Capture applies to traffic entering
+// from the TUN inbound (when TUN is on) and from the mixed proxy port.
 func (c *Core) captureConfig() *compiler.CaptureConfig {
 	if !c.captureEnabledSetting() {
 		return nil
@@ -539,7 +539,7 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 	}
 	base := r.core.dataDir
 	tun := r.core.tunSetting()
-	capture, captureWarning := r.resolveCapture(tun)
+	capture, captureWarning := r.resolveCapture()
 	allRuleSets, err := NewRuleSetService(r.core).PrepareRuleSets()
 	if err != nil {
 		return nil, model.Strategy{}, err
@@ -570,16 +570,12 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 	return res, row.Data, nil
 }
 
-// resolveCapture decides whether capture rules should be compiled. When
-// mitmproxy is not listening on the capture port, capture is skipped so
-// matched traffic simply follows the normal strategy (default routing).
-func (r *runtimeManager) resolveCapture(tun bool) (*compiler.CaptureConfig, string) {
-	if !tun {
-		if r.core.captureEnabledSetting() {
-			return nil, "抓包已启用但未开启 TUN 模式，抓包规则未生效"
-		}
-		return nil, ""
-	}
+// resolveCapture decides whether capture rules should be compiled. Capture
+// works for both the TUN inbound and the mixed proxy port, so it does not
+// depend on TUN mode. When mitmproxy is not listening on the capture port,
+// capture is skipped so matched traffic simply follows the normal strategy
+// (default routing).
+func (r *runtimeManager) resolveCapture() (*compiler.CaptureConfig, string) {
 	cfg := r.core.captureConfig()
 	if cfg == nil {
 		return nil, ""
@@ -1552,7 +1548,7 @@ func (r *runtimeManager) watchCapture(ctx context.Context) {
 			if !running {
 				return
 			}
-			if !r.core.captureEnabledSetting() || !r.core.tunSetting() {
+			if !r.core.captureEnabledSetting() {
 				continue
 			}
 			cfg := r.core.captureConfig()

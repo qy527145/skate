@@ -775,7 +775,7 @@ export function Settings() {
               <ToggleRow
                 icon="search"
                 title={t("启用抓包")}
-                description={t("开启 TUN 模式时生效；关闭时不会改动内核配置。")}
+                description={t("对 TUN 入站和代理端口入站的 TCP 流量生效；关闭时不会改动内核配置。")}
               >
                 <Toggle
                   checked={form.captureEnabled}
@@ -784,19 +784,7 @@ export function Settings() {
                 />
               </ToggleRow>
             </div>
-            {form.captureEnabled && !form.tunMode && (
-              <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-warn/8 px-2.5 py-2 text-[12px] text-warn">
-                <Icon name="alert" className="size-3.5 shrink-0" />
-                {t("抓包依赖 TUN 模式，请同时在「基础」中开启 TUN 模式，否则抓包规则不会生效。")}
-              </p>
-            )}
-            {form.captureEnabled && status?.running && !status?.tun && (
-              <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-warn/8 px-2.5 py-2 text-[12px] text-warn">
-                <Icon name="alert" className="size-3.5 shrink-0" />
-                {t("代理正在运行但未开启 TUN 模式，抓包规则暂未生效。")}
-              </p>
-            )}
-            {form.captureEnabled && status?.running && status?.tun && status?.capture && (
+            {form.captureEnabled && status?.running && status?.capture && (
               <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-ok/8 px-2.5 py-2 text-[12px] text-ok">
                 <Icon name="check" className="size-3.5 shrink-0" />
                 {t("抓包已生效：捕获流量发往 127.0.0.1:{port}，mitmproxy 上游指向 127.0.0.1:{reentry}。", {
@@ -805,7 +793,7 @@ export function Settings() {
                 })}
               </p>
             )}
-            {form.captureEnabled && status?.running && status?.tun && !status?.capture && (
+            {form.captureEnabled && status?.running && !status?.capture && (
               <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-warn/8 px-2.5 py-2 text-[12px] text-warn">
                 <Icon name="alert" className="size-3.5 shrink-0" />
                 {t("抓包端口 127.0.0.1:{port} 未启动（mitmproxy 未监听），已回落到默认路由。", {

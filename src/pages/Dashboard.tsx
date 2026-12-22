@@ -808,12 +808,10 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                   title={t("抓包")}
                   description={
                     captureChecked
-                      ? !tunChecked
-                        ? t("需要开启 TUN 模式后才能生效。")
-                        : running && !status?.capture
-                          ? t("抓包端口未启动，已回落到默认路由。")
-                          : t("捕获流量交给本机 mitmweb 解密，再按策略路由。")
-                      : t("将命中范围的流量交给本机 mitmweb 解密，依赖 TUN 模式。")
+                      ? running && !status?.capture
+                        ? t("抓包端口未启动，已回落到默认路由。")
+                        : t("捕获流量交给本机 mitmweb 解密，再按策略路由。")
+                      : t("将命中范围的流量交给本机 mitmweb 解密。")
                   }
                 >
                   <Toggle

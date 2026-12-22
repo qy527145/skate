@@ -54,7 +54,7 @@ func TestCompileCaptureMihomo(t *testing.T) {
 
 	joined := strings.Join(pc.Rules, "\n")
 	for _, want := range []string{
-		"IN-TYPE,TUN",
+		"IN-TYPE,TUN/HTTP/SOCKS4/SOCKS5",
 		"PROCESS-NAME,WeChat.exe",
 		"DOMAIN-SUFFIX,example.com",
 		"DOMAIN-SUFFIX,api.test",
@@ -87,7 +87,7 @@ func TestCompileCaptureMihomoAllTCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	pc := parseYAML(t, res.Config)
-	want := "AND,((IN-TYPE,TUN),(NETWORK,TCP))," + CaptureOutboundName
+	want := "AND,((IN-TYPE,TUN/HTTP/SOCKS4/SOCKS5),(NETWORK,TCP))," + CaptureOutboundName
 	if len(pc.Rules) == 0 || pc.Rules[0] != want {
 		t.Fatalf("first rule = %q, want %q", pc.Rules[0], want)
 	}
@@ -158,7 +158,7 @@ func TestCompileCaptureSingBox(t *testing.T) {
 		t.Fatalf("missing capture rules: %#v", rules)
 	}
 	for _, r := range []map[string]any{processRule, domainRule} {
-		if in, _ := r["inbound"].([]any); len(in) != 1 || in[0] != "tun-in" {
+		if in, _ := r["inbound"].([]any); len(in) != 2 || in[0] != "tun-in" || in[1] != "mixed-in" {
 			t.Fatalf("capture rule inbound = %#v", r)
 		}
 		if netw, _ := r["network"].([]any); len(netw) != 1 || netw[0] != "tcp" {
@@ -250,11 +250,11 @@ func TestCompileCaptureValidation(t *testing.T) {
 		opts func() Options
 		want string
 	}{
-		{"requires TUN", func() Options {
+		{"missing port", func() Options {
 			o := baseOpts()
-			o.Capture = &CaptureConfig{Port: 8080, ReentryPort: 18081}
+			o.Capture = &CaptureConfig{Port: 0, ReentryPort: 18081}
 			return o
-		}, "TUN"},
+		}, "监听端口"},
 		{"bad port", func() Options {
 			o := baseOpts()
 			o.TUN = true
@@ -278,6 +278,36 @@ func TestCompileCaptureValidation(t *testing.T) {
 		_, err := CompileStrategy(st, testNodes(), tc.opts())
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s: err = %v, want contains %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestCompileCapturePortInboundWithoutTUN(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinGlobalID)
+	opts := baseOpts()
+	opts.TUN = false
+	opts.Capture = &CaptureConfig{Port: 18080, ReentryPort: 18081}
+	res, err := CompileStrategy(st, testNodes(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Capture || res.TUN {
+		t.Fatalf("capture=%v tun=%v, want capture without TUN", res.Capture, res.TUN)
+	}
+	pc := parseYAML(t, res.Config)
+	found := false
+	for _, p := range pc.Proxies {
+		if p["name"] == CaptureOutboundName {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("capture outbound missing without TUN: %#v", pc.Proxies)
+	}
+	joined := strings.Join(pc.Rules, "\n")
+	for _, want := range []string{"IN-TYPE,TUN/HTTP/SOCKS4/SOCKS5", "NETWORK,TCP", CaptureOutboundName} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("rules missing %q:\n%s", want, joined)
 		}
 	}
 }

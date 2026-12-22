@@ -37,8 +37,8 @@ type Options struct {
 	Kernel string
 	// TUN enables a TUN inbound that captures all system traffic.
 	TUN bool
-	// Capture enables mitmproxy capture for TUN TCP traffic. Nil disables
-	// capture. It requires TUN to be enabled.
+	// Capture enables mitmproxy capture for TCP traffic entering through the
+	// TUN inbound and the mixed proxy port. Nil disables capture.
 	Capture *CaptureConfig
 	// AllowLan binds the user-facing mixed listener on all interfaces so
 	// other devices on the LAN can use this proxy. The probe listener stays
