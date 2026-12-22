@@ -59,6 +59,7 @@ const EN: Record<string, string> = {
   "下行": "Download",
   "上行": "Upload",
   "内核": "Kernel",
+  "内核详情": "Kernel details",
   "内嵌 mihomo 运行态。": "Embedded mihomo runtime.",
   "状态": "Status",
   "版本": "Version",
@@ -77,6 +78,19 @@ const EN: Record<string, string> = {
   "开启代理后在这里显示各组与当前出口。": "Groups and current exits appear here while the proxy is running.",
   "等待流量数据…": "Waiting for traffic…",
   "活动连接": "Active connections",
+  "实时查看经代理转发的连接、命中规则与出站链路。每 2 秒自动刷新。":
+    "Live view of proxied connections, matched rules and outbound chains. Refreshes every 2 seconds.",
+  "搜索主机、IP、端口、规则或出站链路": "Search host, IP, port, rule or outbound chain",
+  "清除搜索": "Clear search",
+  "共 {n} 条连接": "{n} connections",
+  "匹配 {n} 条": "{n} matched",
+  "没有符合搜索条件的连接。": "No connections match the search.",
+  "确定关闭全部活动连接吗？": "Close all active connections?",
+  "开启代理后，这里会实时显示活动的连接、命中规则与出站链路。":
+    "While the proxy is running, active connections, matched rules and outbound chains appear here.",
+  "仅显示前 {n} 条": "Showing first {n}",
+  "搜索支持多个关键词（空格分隔，同时匹配）；可按主机、IP、端口、规则、出站链路或进程名定位。":
+    "Search accepts multiple space-separated keywords (all must match) across host, IP, port, rule, outbound chain or process name.",
   "每 2 秒刷新，显示命中的规则与出站链路。": "Refreshes every 2 seconds with matched rules and outbound chains.",
   "关闭全部": "Close all",
   "暂无活动连接。": "No active connections.",

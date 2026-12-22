@@ -7,6 +7,7 @@ import { Groups } from "./pages/Groups";
 import { Strategies } from "./pages/Strategies";
 import { Settings } from "./pages/Settings";
 import { RuleSets } from "./pages/RuleSets";
+import { Connections } from "./pages/Connections";
 import { Diagnostics } from "./pages/Diagnostics";
 import { useInitI18n, useT } from "./lib/i18n";
 
@@ -45,6 +46,7 @@ export function App() {
             {page === "groups" && <Groups />}
             {page === "strategies" && <Strategies onNavigate={setPage} />}
             {page === "rulesets" && <RuleSets />}
+            {page === "connections" && <Connections />}
             {page === "diagnostics" && <Diagnostics />}
             {page === "settings" && <Settings />}
           </div>

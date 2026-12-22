@@ -3,8 +3,17 @@ import { RuntimeService, type RuntimeStatus } from "../mygo";
 import { t, useT } from "../lib/i18n";
 import { Icon, type IconName } from "./Icon";
 import { cn } from "./ui";
+import { formatTime } from "../lib/format";
 
-export type PageId = "dashboard" | "nodes" | "groups" | "strategies" | "rulesets" | "diagnostics" | "settings";
+export type PageId =
+  | "dashboard"
+  | "nodes"
+  | "groups"
+  | "strategies"
+  | "rulesets"
+  | "connections"
+  | "diagnostics"
+  | "settings";
 
 const items: { id: PageId; label: string; icon: IconName }[] = [
   { id: "dashboard", label: "总览", icon: "dashboard" },
@@ -12,6 +21,7 @@ const items: { id: PageId; label: string; icon: IconName }[] = [
   { id: "groups", label: "代理组", icon: "layers" },
   { id: "strategies", label: "策略", icon: "route" },
   { id: "rulesets", label: "规则集", icon: "database" },
+  { id: "connections", label: "活动连接", icon: "server" },
   { id: "diagnostics", label: "网络诊断", icon: "activity" },
   { id: "settings", label: "设置", icon: "sliders" },
 ];
@@ -41,6 +51,19 @@ export function Sidebar({ page, onNavigate }: { page: PageId; onNavigate: (p: Pa
   useT();
   const status = useSidebarStatus();
   const running = !!status?.running;
+  const [kernelDetailOpen, setKernelDetailOpen] = useState(false);
+  const kernelLine = status?.kernel
+    ? `${status.kernel}${status.kernelVersion ? ` ${status.kernelVersion}` : ""}`
+    : "—";
+  const phaseLabel = status?.phase === "probing" ? t("测试中") : running ? t("运行中") : t("未运行");
+  const kernelRows: [string, string, boolean][] = [
+    [t("状态"), phaseLabel, false],
+    [t("内核"), status?.kernel || "—", true],
+    [t("版本"), status?.kernelVersion || "—", true],
+    [t("混合端口"), status?.mixedPort ? String(status.mixedPort) : "—", true],
+    [t("测速端口"), running && status?.probePort ? String(status.probePort) : "—", true],
+    [t("启动时间"), running ? formatTime(status?.startedAt) || "—" : "—", true],
+  ];
   return (
     <aside className="flex w-[216px] shrink-0 flex-col gap-5 border-r border-line bg-panel px-3 py-5">
       <div className="flex items-center gap-3 px-1.5">
@@ -90,7 +113,12 @@ export function Sidebar({ page, onNavigate }: { page: PageId; onNavigate: (p: Pa
         type="button"
         onClick={() => onNavigate("dashboard")}
         title={t("前往总览")}
-        className="mt-auto rounded-xl border border-line bg-panel-2/50 p-3 text-left transition-colors hover:border-accent/40"
+        onMouseEnter={() => setKernelDetailOpen(true)}
+        onMouseLeave={() => setKernelDetailOpen(false)}
+        onFocus={() => setKernelDetailOpen(true)}
+        onBlur={() => setKernelDetailOpen(false)}
+        aria-describedby={kernelDetailOpen ? "sidebar-kernel-detail" : undefined}
+        className="relative mt-auto rounded-xl border border-line bg-panel-2/50 p-3 text-left transition-colors hover:border-accent/40"
       >
         <div className="flex items-center gap-2">
           <span className="relative flex size-2 shrink-0">
@@ -105,9 +133,27 @@ export function Sidebar({ page, onNavigate }: { page: PageId; onNavigate: (p: Pa
           ) : null}
         </div>
         <p className="mt-1.5 flex items-center gap-1.5 text-[11px] leading-relaxed text-faint">
-          <Icon name="shield" className="size-3 shrink-0" />
-          {t("数据仅保存在本机")}
+          <Icon name="cpu" className="size-3 shrink-0" />
+          <span className="min-w-0 truncate font-mono">{kernelLine}</span>
+          <Icon name="info" className="ml-auto size-3 shrink-0" />
         </p>
+        {kernelDetailOpen && status && (
+          <div
+            id="sidebar-kernel-detail"
+            role="tooltip"
+            className="animate-pop-in pointer-events-none absolute bottom-full left-0 z-50 mb-2 w-64 rounded-xl border border-line-strong bg-panel p-3 text-left shadow-pop"
+          >
+            <p className="mb-2 text-[11px] font-semibold text-muted">{t("内核详情")}</p>
+            <dl className="space-y-1.5 text-[11px]">
+              {kernelRows.map(([label, value, mono]) => (
+                <div key={label} className="flex items-center justify-between gap-3">
+                  <dt className="shrink-0 text-muted">{label}</dt>
+                  <dd className={cn("truncate text-right text-fg", mono && "font-mono tabular-nums")}>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        )}
       </button>
     </aside>
   );

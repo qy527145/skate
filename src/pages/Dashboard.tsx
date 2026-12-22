@@ -5,7 +5,6 @@ import {
   RuntimeService,
   SettingsService,
   StrategiesService,
-  type ConnectionsSnapshot,
   type GroupView,
   type NodeTest,
   type StrategyDetail,
@@ -32,7 +31,7 @@ import {
 } from "../components/ui";
 import type { PageId } from "../components/Sidebar";
 import { useRuntime } from "../stores/useRuntime";
-import { errorMessage, formatBytes, formatRate, formatTime } from "../lib/format";
+import { errorMessage, formatBytes, formatRate } from "../lib/format";
 import { primaryDelay } from "../lib/latency";
 import { t, useT } from "../lib/i18n";
 
@@ -157,7 +156,7 @@ function TrafficSparkline({ samples }: { samples: TrafficSample[] }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   if (samples.length < 2) {
     return (
-      <div className="mt-4 flex h-24 items-center justify-center rounded-xl border border-dashed border-line text-[12px] text-muted">
+      <div className="flex h-28 items-center justify-center rounded-xl border border-dashed border-line text-[12px] text-muted">
         {t("等待流量数据…")}
       </div>
     );
@@ -175,7 +174,7 @@ function TrafficSparkline({ samples }: { samples: TrafficSample[] }) {
       .join(" ");
   const areaPoints = (key: "up" | "down") => `${linePoints(key)} ${w},${h} 0,${h}`;
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="mt-4 h-24 w-full" aria-hidden="true">
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="h-28 w-full" aria-hidden="true">
       <defs>
         <linearGradient id={`down-${id}`} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="var(--color-accent)" stopOpacity="0.24" />
@@ -225,97 +224,6 @@ function TrafficSparkline({ samples }: { samples: TrafficSample[] }) {
   );
 }
 
-function ConnectionsCard({
-  running,
-  snapshot,
-  onCloseAll,
-  closing,
-}: {
-  running: boolean;
-  snapshot: ConnectionsSnapshot | null;
-  onCloseAll: () => void;
-  closing: boolean;
-}) {
-  const list = snapshot?.connections ?? [];
-  const shown = list.slice(0, 50);
-  return (
-    <Card
-      className="md:col-span-2"
-      icon={<Icon name="activity" className="size-4" />}
-      title={t("活动连接")}
-      subtitle={running ? t("每 2 秒刷新，显示命中的规则与出站链路。") : t("开启代理后显示活动连接。")}
-      actions={
-        running && list.length > 0 ? (
-          <button type="button" disabled={closing} onClick={onCloseAll} className={smallBtnCls}>
-            {t("关闭全部")}
-          </button>
-        ) : undefined
-      }
-    >
-      {!running ? (
-        <p className="text-[13px] text-muted">{t("开启代理后在这里显示各组与当前出口。")}</p>
-      ) : list.length === 0 ? (
-        <p className="text-[13px] text-muted">{t("暂无活动连接。")}</p>
-      ) : (
-        <>
-          <div className="mb-1 flex items-center justify-between text-[11px] text-faint">
-            <span>
-              {t("活动连接")} · {list.length}
-            </span>
-            {list.length > shown.length ? <span>{t("仅显示前 50 条")}</span> : null}
-          </div>
-          <div className="hidden gap-4 border-b border-line pb-1.5 text-[10px] font-medium text-faint md:grid md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
-            <span>{t("主机")}</span>
-            <span>{t("规则")}</span>
-            <span>{t("出站链路")}</span>
-            <span>{t("流量")}</span>
-          </div>
-          <ul className="max-h-[420px] divide-y divide-line overflow-y-auto pr-1">
-            {shown.map((c) => {
-              const host = c.host || c.destIp || "—";
-              const port = c.destPort ? `:${c.destPort}` : "";
-              const rule = c.rule ? `${c.rule}${c.rulePayload ? `(${c.rulePayload})` : ""}` : "—";
-              const chain = (c.chains ?? []).length > 0 ? [...(c.chains ?? [])].reverse().join(" → ") : "—";
-              return (
-                <li
-                  key={c.id}
-                  className="grid gap-1.5 py-2.5 text-[12px] md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-center md:gap-4"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="shrink-0 rounded border border-line bg-panel-2/60 px-1 py-0.5 font-mono text-[10px] uppercase text-muted">
-                        {c.network || "—"}
-                      </span>
-                      <span className="truncate font-mono text-[12px] text-fg">
-                        {host}
-                        {port}
-                      </span>
-                    </div>
-                    {(c.type || c.processPath) && (
-                      <div className="mt-0.5 truncate text-[11px] text-faint">
-                        {[c.type, c.processPath].filter(Boolean).join(" · ")}
-                      </div>
-                    )}
-                  </div>
-                  <div className="min-w-0 truncate text-muted" title={rule}>
-                    {rule}
-                  </div>
-                  <div className="min-w-0 truncate font-mono text-[11px] text-muted" title={chain}>
-                    {chain}
-                  </div>
-                  <div className="shrink-0 font-mono text-[11px] whitespace-nowrap text-muted tabular-nums">
-                    ↑ {formatBytes(c.upload ?? 0)} · ↓ {formatBytes(c.download ?? 0)}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </>
-      )}
-    </Card>
-  );
-}
-
 function ToggleLine({
   icon,
   title,
@@ -354,8 +262,6 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
   const [prefPort, setPrefPort] = useState(7890);
   const [prefLoaded, setPrefLoaded] = useState(false);
   const [strategies, setStrategies] = useState<StrategySummary[]>([]);
-  const [connections, setConnections] = useState<ConnectionsSnapshot | null>(null);
-  const [closingConns, setClosingConns] = useState(false);
   const [subs, setSubs] = useState<Subscription[]>([]);
   const [nodeTests, setNodeTests] = useState<Record<string, Record<string, NodeTest>>>({});
   const [offlineGroups, setOfflineGroups] = useState<GroupView[]>([]);
@@ -453,28 +359,6 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
     }
     void loadOfflineGroups(activeStrategy);
   }, [running, activeStrategy, loadOfflineGroups]);
-
-  useEffect(() => {
-    if (!running) {
-      setConnections(null);
-      return;
-    }
-    let stopped = false;
-    const load = async () => {
-      try {
-        const snap = await RuntimeService.connections();
-        if (!stopped) setConnections(snap);
-      } catch {
-        // Keep the last snapshot if the kernel is reloading.
-      }
-    };
-    void load();
-    const timer = window.setInterval(() => void load(), 2000);
-    return () => {
-      stopped = true;
-      window.clearInterval(timer);
-    };
-  }, [running]);
 
   const toggleProxy = async () => {
     if (running) {
@@ -625,20 +509,6 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
       setActionNotice({ tone: "danger", text: errorMessage(e) });
     } finally {
       setNodePending(null);
-    }
-  };
-
-  const closeAllConnections = async () => {
-    if (!window.confirm(t("关闭全部活动连接？"))) return;
-    setClosingConns(true);
-    try {
-      await RuntimeService.closeAllConnections();
-      const snap = await RuntimeService.connections();
-      setConnections(snap);
-    } catch (e) {
-      runtime.setError(errorMessage(e));
-    } finally {
-      setClosingConns(false);
     }
   };
 
@@ -860,71 +730,52 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
           </section>
 
           <Card
+            className="md:col-span-2"
             icon={<Icon name="activity" className="size-4" />}
             title={t("实时流量")}
             subtitle={running ? t("每秒钟更新，蓝色为下行，绿色虚线为上行。") : t("开启代理后显示实时速率。")}
           >
-            <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-xl border border-line bg-panel-2/40 p-3">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
-                  <Icon name="download" className="size-3.5 text-accent" />
-                  {t("下行")}
+            <div className="grid gap-4 lg:grid-cols-[minmax(0,240px)_minmax(0,1fr)] lg:items-center">
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-1">
+                <div className="rounded-xl border border-line bg-panel-2/40 p-3">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
+                    <Icon name="download" className="size-3.5 text-accent" />
+                    {t("下行")}
+                  </div>
+                  <div className="mt-1.5 font-mono text-[22px] leading-none font-semibold tracking-tight text-fg tabular-nums">
+                    {traffic ? formatRate(traffic.down) : "—"}
+                  </div>
                 </div>
-                <div className="mt-1.5 font-mono text-[22px] leading-none font-semibold tracking-tight text-fg tabular-nums">
-                  {traffic ? formatRate(traffic.down) : "—"}
+                <div className="rounded-xl border border-line bg-panel-2/40 p-3">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
+                    <Icon name="upload" className="size-3.5 text-ok" />
+                    {t("上行")}
+                  </div>
+                  <div className="mt-1.5 font-mono text-[22px] leading-none font-semibold tracking-tight text-fg tabular-nums">
+                    {traffic ? formatRate(traffic.up) : "—"}
+                  </div>
                 </div>
               </div>
-              <div className="rounded-xl border border-line bg-panel-2/40 p-3">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
-                  <Icon name="upload" className="size-3.5 text-ok" />
-                  {t("上行")}
-                </div>
-                <div className="mt-1.5 font-mono text-[22px] leading-none font-semibold tracking-tight text-fg tabular-nums">
-                  {traffic ? formatRate(traffic.up) : "—"}
-                </div>
+              <div className="flex min-w-0 flex-col">
+                {running ? (
+                  <>
+                    <TrafficSparkline samples={samples} />
+                    {traffic && (
+                      <p className="mt-2 font-mono text-[11px] text-muted tabular-nums">
+                        {t("累计 ↓ {down} · ↑ {up}", {
+                          down: formatBytes(traffic.downTotal),
+                          up: formatBytes(traffic.upTotal),
+                        })}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex h-28 items-center justify-center rounded-xl border border-dashed border-line text-[12px] text-muted">
+                    {t("开启代理后显示实时速率。")}
+                  </div>
+                )}
               </div>
             </div>
-            {running ? (
-              <>
-                <TrafficSparkline samples={samples} />
-                {traffic && (
-                  <p className="mt-2 font-mono text-[11px] text-muted tabular-nums">
-                    {t("累计 ↓ {down} · ↑ {up}", {
-                      down: formatBytes(traffic.downTotal),
-                      up: formatBytes(traffic.upTotal),
-                    })}
-                  </p>
-                )}
-              </>
-            ) : (
-              <div className="mt-4 flex h-24 items-center justify-center rounded-xl border border-dashed border-line text-[12px] text-muted">
-                {t("开启代理后显示实时速率。")}
-              </div>
-            )}
-          </Card>
-
-          <Card
-            icon={<Icon name="cpu" className="size-4" />}
-            title={t("内核")}
-            subtitle={t("内嵌代理内核运行态。")}
-          >
-            <dl className="space-y-2.5 text-[13px]">
-              {[
-                [t("状态"), phaseLabel, false],
-                [t("内核"), status.kernel || "mihomo", true],
-                [t("版本"), status.kernelVersion || "—", true],
-                [t("混合端口"), running ? String(status.mixedPort) : "—", true],
-                [t("测速端口"), running ? String(status.probePort) : "—", true],
-                [t("启动时间"), running ? formatTime(status.startedAt) : "—", true],
-              ].map(([label, value, mono]) => (
-                <div key={String(label)} className="flex items-center justify-between gap-3">
-                  <dt className="shrink-0 text-muted">{label}</dt>
-                  <dd className={cn("truncate text-right text-fg", mono && "font-mono text-[12px] tabular-nums")}>
-                    {value}
-                  </dd>
-                </div>
-              ))}
-            </dl>
           </Card>
 
           <Card
@@ -993,13 +844,6 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
               </div>
             )}
           </Card>
-
-          <ConnectionsCard
-            running={running}
-            snapshot={connections}
-            closing={closingConns}
-            onCloseAll={() => void closeAllConnections()}
-          />
         </div>
       )}
 
