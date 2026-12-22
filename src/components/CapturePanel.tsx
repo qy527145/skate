@@ -98,12 +98,6 @@ export function CapturePanel({
   // reentry port skate allocates for the kernel's capture config.
   const activePort = status?.port ? String(status.port) : capturePort ? String(capturePort) : t("随机端口");
   const activeWebPort = status?.webPort ? String(status.webPort) : t("随机端口");
-  const randomPort = t("随机空闲端口");
-  const portArg = status?.running && status.port ? status.port : "<" + randomPort + ">";
-  const webArg = status?.running && status.webPort ? status.webPort : "<" + randomPort + ">";
-  const command = `mitmweb --listen-port ${portArg} --web-port ${webArg} --mode upstream:http://127.0.0.1:${
-    status?.reentryPort || captureReentryPort || "<" + randomPort + ">"
-  }`;
   const webURL = status?.webUrl
     ? `${status.webUrl}/?token=skate`
     : status?.webPort
@@ -237,14 +231,6 @@ export function CapturePanel({
           {notice}
         </Alert>
       )}
-
-      <details className="rounded-xl border border-line bg-bg/60 p-3 text-[12px]">
-        <summary className="cursor-pointer text-muted select-none hover:text-fg">{t("手动启动命令（不使用自动管理时）")}</summary>
-        <div className="mt-2 flex items-center justify-between gap-2">
-          <code className="min-w-0 flex-1 break-all font-mono text-[12px] text-fg">{command}</code>
-          <CopyButton text={command} label={t("复制命令")} />
-        </div>
-      </details>
     </div>
   );
 }

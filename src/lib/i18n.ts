@@ -703,8 +703,6 @@ const EN: Record<string, string> = {
   "抓包域名后缀（每行一个，可选）": "Capture domain suffixes (one per line, optional)",
   "例如 example.com 会匹配 example.com 及其子域；前缀点会被忽略。":
     "For example example.com matches example.com and its subdomains; a leading dot is ignored.",
-  "启动 mitmweb（上游指向回程端口）": "Start mitmweb (upstream points at the reentry port)",
-  "复制命令": "Copy command",
   "• 解密 HTTPS 需要把 mitmproxy 的 CA 证书安装为系统受信任根证书（Windows 需管理员权限）。":
     "• Decrypting HTTPS requires installing mitmproxy's CA as a trusted root certificate (administrator rights on Windows).",
   "• 使用了证书固定（pinning）的应用会因证书校验失败而无法访问；可缩小抓包范围。":
