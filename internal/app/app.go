@@ -118,6 +118,9 @@ func (c *Core) Open() error {
 	if err := c.ensureStrategies(); err != nil {
 		return fmt.Errorf("初始化策略数据失败：%w", err)
 	}
+	if err := c.ensureRuleSetTables(); err != nil {
+		return fmt.Errorf("初始化规则集表失败：%w", err)
+	}
 	if err := NewRuleSetService(c).ensureBuiltinRuleSets(); err != nil {
 		return fmt.Errorf("初始化规则集数据失败：%w", err)
 	}
@@ -285,5 +288,43 @@ func (s *SettingsService) Set(key, value string) error {
 	}
 	_, err = st.DB().Exec(`INSERT INTO settings(key,value) VALUES(?,?)
 		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
+	return err
+}
+
+// ensureRuleSetTables creates the rule set tables when they are missing. A
+// database that recorded every migration version before the rule set
+// migration was added (or a database restored from an older backup) would
+// otherwise fail every rule set query at startup.
+func (c *Core) ensureRuleSetTables() error {
+	st, err := c.db()
+	if err != nil {
+		return err
+	}
+	var n int
+	if err := st.DB().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('rule_sets','rule_set_toggles')`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 2 {
+		return nil
+	}
+	_, err = st.DB().Exec(`
+CREATE TABLE IF NOT EXISTS rule_sets (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  kind       TEXT NOT NULL DEFAULT 'domain',
+  builtin    INTEGER NOT NULL DEFAULT 0,
+  position   INTEGER NOT NULL DEFAULT 0,
+  data       TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rule_set_toggles (
+  id     TEXT PRIMARY KEY,
+  toggle TEXT NOT NULL
+);`)
+	if err != nil {
+		return err
+	}
+	_, err = st.DB().Exec(`INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (5, strftime('%s','now'))`)
 	return err
 }
