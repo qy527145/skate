@@ -17,6 +17,7 @@ const (
 	MatchDomainKeyword = "domain_keyword"
 	MatchDomainRegex   = "domain_regex"
 	MatchIPCIDR        = "ip_cidr"
+	MatchIPSuffix      = "ip_suffix"
 	MatchGeoSite       = "geosite"
 	MatchGeoIP         = "geoip"
 	MatchPort          = "port"

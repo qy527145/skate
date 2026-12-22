@@ -46,6 +46,7 @@ export const MATCH_TYPES: MatchTypeMeta[] = [
   { type: "domain_keyword", label: "域名关键词", kind: "values", placeholder: "google", hint: "域名中包含该关键词即命中，每行一个" },
   { type: "domain_regex", label: "域名正则", kind: "values", placeholder: "^.*\\.example\\.com$", hint: "Go RE2 正则，每行一条" },
   { type: "ip_cidr", label: "IP 段", kind: "values", placeholder: "10.0.0.0/8", hint: "CIDR 写法，每行一个；单个 IP 请写成 /32 或 /128" },
+  { type: "ip_suffix", label: "IP 前缀通配", kind: "values", placeholder: "172.16.0.*", hint: "按 IP 从前到后的前缀匹配，每行一个；例如 172.16.0.* 或 172.16.0（等价于 172.16.0.0/24）。只支持末尾的 *，星号可省略" },
   { type: "geosite", label: "GeoSite 分类", kind: "value", placeholder: "cn", hint: "内置 GeoSite 分类名，例如 cn、geolocation-!cn、category-ads-all" },
   { type: "geoip", label: "GeoIP 地区", kind: "value", placeholder: "cn", hint: "国家或地区代码，例如 cn、us" },
   { type: "port", label: "目标端口", kind: "values", placeholder: "80", hint: "单个端口或端口段（8000-9000）混写均可，每行一个" },
@@ -116,6 +117,8 @@ export function describeMatch(m: Match, depth = 0): string {
       return t("域名匹配正则 {values}", { values: valuesText(m) });
     case "ip_cidr":
       return `${t("目标 IP 属于 {values}", { values: valuesText(m) })}${m.noResolve ? t("（不解析域名）") : ""}`;
+    case "ip_suffix":
+      return t("目标 IP 前缀 {values}", { values: valuesText(m) });
     case "geosite":
       return t("GeoSite 分类 `{value}`", { value: m.value || t("未填写") });
     case "geoip":
@@ -164,6 +167,7 @@ export function emptyMatch(type = "domain_suffix"): Match {
     case "logical":
       return { type, op: "and", rules: [emptyMatch("domain_suffix"), emptyMatch("domain_suffix")] };
     case "ip_cidr":
+    case "ip_suffix":
       return { type, values: [] };
     default:
       return { type, values: [] };

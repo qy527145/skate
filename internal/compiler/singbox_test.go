@@ -735,3 +735,39 @@ func TestCompileSingBoxTunFakeIPPersistsCache(t *testing.T) {
 		t.Fatalf("non-fakeip config should not enable cache_file: %#v", plainExp)
 	}
 }
+
+func TestCompileSingBoxIPSuffix(t *testing.T) {
+	st := model.Strategy{
+		ID: "s", Name: "前缀通配",
+		Groups: []model.Group{
+			{ID: "g1", Name: "kotei", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
+		},
+		Rules: []model.Rule{
+			{ID: "r1", Enabled: true, Match: model.Match{Type: model.MatchIPSuffix, Values: []string{"172.16.0.*", "192.168.145"}}, Action: model.Action{Type: model.ActionProxy, GroupID: "g1"}},
+		},
+		Final: model.Action{Type: model.ActionProxy, GroupID: "g1"},
+	}
+	res, err := CompileStrategy(st, testNodes(), singBoxOpts(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := parseSingBoxJSON(t, res.Config)
+	rules := root["route"].(map[string]any)["rules"].([]any)
+	var found map[string]any
+	for _, raw := range rules {
+		r := raw.(map[string]any)
+		if vals, ok := r["ip_cidr"].([]any); ok && len(vals) == 2 && vals[0] == "172.16.0.0/24" {
+			found = r
+		}
+	}
+	if found == nil {
+		t.Fatalf("ip_suffix rule not compiled: %#v", rules)
+	}
+	if found["outbound"] != "kotei" {
+		t.Fatalf("ip_suffix outbound = %#v", found["outbound"])
+	}
+	vals := found["ip_cidr"].([]any)
+	if vals[1] != "192.168.145.0/24" {
+		t.Fatalf("ip_suffix values = %#v", vals)
+	}
+}

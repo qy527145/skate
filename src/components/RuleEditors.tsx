@@ -48,14 +48,14 @@ export function MatchEditor({
       {meta.kind === "values" && (
         <div>
           <textarea
-            rows={meta.type === "ip_cidr" || meta.type === "port" || meta.type === "port_range" ? 2 : 3}
+            rows={meta.type === "ip_cidr" || meta.type === "ip_suffix" || meta.type === "port" || meta.type === "port_range" ? 2 : 3}
             value={(match.values ?? []).join("\n")}
             onChange={(e) => setValues(linesValues(e.target.value))}
             placeholder={meta.placeholder}
             className={cn(inputCls, "resize-y font-mono text-[12px]")}
           />
           {meta.hint && <p className="mt-1.5 text-[11px] leading-relaxed text-faint">{t(meta.hint)}</p>}
-          {match.type === "ip_cidr" && (
+          {(match.type === "ip_cidr" || match.type === "ip_suffix") && (
             <label className="mt-2 flex items-center gap-2 text-[12px] text-muted">
               <input
                 type="checkbox"

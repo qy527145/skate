@@ -463,6 +463,16 @@ func validateMatch(m model.Match, base string, depth int, report reportFunc) {
 				report(fmt.Sprintf("%s.values[%d]", base, j), fmt.Sprintf("values[%d]", j), "正则无效（需兼容 Go RE2 语法）："+err.Error())
 			}
 		}
+	case model.MatchIPSuffix:
+		if len(values) == 0 {
+			report(base+".values", base+".values", "请至少填写一个 IP 前缀，例如 172.16.0.*")
+			return
+		}
+		for j, v := range values {
+			if _, err := model.ParseIPSuffix(v); err != nil {
+				report(fmt.Sprintf("%s.values[%d]", base, j), fmt.Sprintf("values[%d]", j), err.Error())
+			}
+		}
 	case model.MatchIPCIDR:
 		if len(values) == 0 {
 			report(base+".values", base+".values", "请至少填写一个 CIDR")
@@ -716,6 +726,15 @@ func normalizeMatch(m *model.Match) {
 			if m.Type == model.MatchDomainSuffix {
 				v = strings.TrimPrefix(v, ".")
 			}
+			m.Values[i] = v
+		}
+	case model.MatchIPSuffix:
+		for i := range m.Values {
+			v := strings.ToLower(strings.TrimSpace(m.Values[i]))
+			if strings.HasSuffix(v, ".*") {
+				v = strings.TrimSuffix(v, ".*")
+			}
+			v = strings.TrimSuffix(v, ".")
 			m.Values[i] = v
 		}
 	case model.MatchDomainKeyword:

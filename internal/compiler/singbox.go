@@ -905,6 +905,19 @@ func (c *sbCompileCtx) simpleRules(m model.Match) ([]map[string]any, error) {
 			return nil, err
 		}
 		return []map[string]any{{"domain_regex": values}}, nil
+	case model.MatchIPSuffix:
+		if err := need(); err != nil {
+			return nil, err
+		}
+		cidrs := make([]string, 0, len(values))
+		for _, v := range values {
+			pat, err := model.ParseIPSuffix(v)
+			if err != nil {
+				return nil, err
+			}
+			cidrs = append(cidrs, pat.CIDR())
+		}
+		return []map[string]any{{"ip_cidr": cidrs}}, nil
 	case model.MatchIPCIDR:
 		if err := need(); err != nil {
 			return nil, err
