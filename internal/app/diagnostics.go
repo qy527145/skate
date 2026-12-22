@@ -208,20 +208,20 @@ func (s *DiagnosticsService) checkPorts(st RuntimeStatus) DiagnosticCheck {
 	}
 	parts = append(parts, fmt.Sprintf("混合端口 %d", mixedPort))
 
-	capturePort := parsePortSetting(c, settingCapturePort, defaultCapturePort)
-	reentryPort := parsePortSetting(c, settingCaptureReentry, defaultCaptureReentryPort)
-	parts = append(parts, fmt.Sprintf("抓包端口 %d：%s", capturePort, listeningWord(capturePort)))
-	parts = append(parts, fmt.Sprintf("回程端口 %d：%s", reentryPort, listeningWord(reentryPort)))
+	capturePort, reentryPort := c.rtm.capturePorts()
+	if capturePort > 0 {
+		parts = append(parts, fmt.Sprintf("抓包端口 %d：%s", capturePort, listeningWord(capturePort)))
+	} else {
+		parts = append(parts, "抓包端口：尚未分配")
+	}
+	if reentryPort > 0 {
+		parts = append(parts, fmt.Sprintf("回程端口 %d：%s", reentryPort, listeningWord(reentryPort)))
+	}
 	chk.Detail = strings.Join(parts, "；")
-	if st.Running && capturePort == mixedPort {
+	if st.Running && capturePort > 0 && capturePort == mixedPort {
 		chk.Status = "error"
 		chk.Summary = fmt.Sprintf("抓包端口与混合端口冲突（都是 %d）", mixedPort)
-		chk.Detail = "请到设置 → 抓包修改端口，两个端口不能相同。"
-	}
-	if capturePort == reentryPort {
-		chk.Status = "error"
-		chk.Summary = "抓包端口与回程端口相同"
-		chk.Detail = fmt.Sprintf("两者都是 %d，请到设置 → 抓包修改。", capturePort)
+		chk.Detail = "抓包端口由 skate 随机分配，出现冲突时停止并重新开启抓包即可重新分配。"
 	}
 	return chk
 }
@@ -397,8 +397,7 @@ func (s *DiagnosticsService) checkCapture(st RuntimeStatus) DiagnosticCheck {
 	c := s.core
 	chk := DiagnosticCheck{ID: "capture", Title: "抓包（mitmproxy）"}
 	enabled := c.captureEnabledSetting()
-	port := parsePortSetting(c, settingCapturePort, defaultCapturePort)
-	reentry := parsePortSetting(c, settingCaptureReentry, defaultCaptureReentryPort)
+	port, reentry := c.rtm.capturePorts()
 	mgr := c.captureManager()
 	bin := capture.FindMitmweb(strings.TrimSpace(c.getSetting(settingCaptureMitmweb, "")))
 	var capStatus capture.Status
@@ -406,7 +405,10 @@ func (s *DiagnosticsService) checkCapture(st RuntimeStatus) DiagnosticCheck {
 		capStatus = mgr.Status(bin, port, reentry)
 	}
 	cert := capStatus.CA
-	detail := fmt.Sprintf("监听端口 %d；回程端口 %d；", port, reentry)
+	detail := "抓包端口未分配；"
+	if port > 0 {
+		detail = fmt.Sprintf("监听端口 %d；回程端口 %d；", port, reentry)
+	}
 	if capStatus.MitmwebFound {
 		detail += "mitmweb：" + capStatus.MitmwebPath
 	} else {
@@ -438,11 +440,12 @@ func (s *DiagnosticsService) checkCapture(st RuntimeStatus) DiagnosticCheck {
 		return chk
 	}
 	var issues []string
-	if !st.TUN {
-		issues = append(issues, "未开启 TUN 模式，抓包规则未生效")
-	}
 	if !capStatus.Listening {
-		issues = append(issues, fmt.Sprintf("mitmproxy 未监听 127.0.0.1:%d，流量会回落到默认路由", port))
+		if port > 0 {
+			issues = append(issues, fmt.Sprintf("mitmproxy 未监听 127.0.0.1:%d，流量会回落到默认路由", port))
+		} else {
+			issues = append(issues, "尚未分配抓包端口，请启动 mitmweb")
+		}
 	}
 	if cert.Supported && cert.CertExists && !cert.Trusted {
 		issues = append(issues, "mitmproxy CA 证书未受信任，HTTPS 将无法解密")

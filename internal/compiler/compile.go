@@ -148,6 +148,11 @@ type Result struct {
 	Kernel          string
 	TUN             bool
 	Capture         bool
+	// CapturePort and CaptureReentryPort are the effective capture ports
+	// compiled into the configuration (the HTTP outbound target and the
+	// reentry listener). Zero when capture is disabled.
+	CapturePort        int
+	CaptureReentryPort int
 	// CaptureWarning explains why capture is configured but inactive (for
 	// example mitmproxy is not listening on the capture port). The runtime
 	// fills it in and surfaces it to the UI.
@@ -523,6 +528,10 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 	}
 	res.TUN = opts.TUN
 	res.Capture = capture != nil && !capture.Fallback
+	if capture != nil {
+		res.CapturePort = capture.Port
+		res.CaptureReentryPort = capture.ReentryPort
+	}
 	res.AllowLan = opts.AllowLan
 	bindAddress := "127.0.0.1"
 	if opts.AllowLan {

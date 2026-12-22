@@ -21,8 +21,6 @@ func TestCaptureSettings(t *testing.T) {
 	ss := NewSettingsService(core)
 	for k, v := range map[string]string{
 		settingCaptureEnabled: "1",
-		settingCapturePort:    "18080",
-		settingCaptureReentry: "18081",
 		settingCaptureProcs:   "WeChat.exe\nchrome.exe",
 		settingCaptureDomains: ".Example.com, api.test;api.test",
 	} {
@@ -37,8 +35,8 @@ func TestCaptureSettings(t *testing.T) {
 	if cfg == nil {
 		t.Fatal("captureConfig = nil, want enabled")
 	}
-	if cfg.Port != 18080 || cfg.ReentryPort != 18081 {
-		t.Fatalf("ports = %d/%d", cfg.Port, cfg.ReentryPort)
+	if cfg.Port != 0 || cfg.ReentryPort != 0 {
+		t.Fatalf("unallocated ports = %d/%d, want dynamic allocation by runtime", cfg.Port, cfg.ReentryPort)
 	}
 	if !reflect.DeepEqual(cfg.Processes, []string{"WeChat.exe", "chrome.exe"}) {
 		t.Fatalf("processes = %#v", cfg.Processes)
@@ -47,15 +45,24 @@ func TestCaptureSettings(t *testing.T) {
 		t.Fatalf("domains = %#v", cfg.Domains)
 	}
 
-	// Missing port settings fall back to defaults.
+	// The runtime allocates random ephemeral ports for capture and reentry.
 	if err := core.setSetting(settingCaptureEnabled, "1"); err != nil {
 		t.Fatal(err)
 	}
-	core.setSetting(settingCapturePort, "")
-	core.setSetting(settingCaptureReentry, "")
-	cfg = core.captureConfig()
-	if cfg.Port != defaultCapturePort || cfg.ReentryPort != defaultCaptureReentryPort {
-		t.Fatalf("default ports = %d/%d", cfg.Port, cfg.ReentryPort)
+	port, reentry := core.rtm.ensureCapturePorts(7890, 7891)
+	if port <= 0 || reentry <= 0 || port == reentry {
+		t.Fatalf("allocated ports = %d/%d", port, reentry)
+	}
+	if port == 7890 || port == 7891 || reentry == 7890 || reentry == 7891 {
+		t.Fatalf("allocated ports %d/%d collided with reserved ports", port, reentry)
+	}
+	if port < 49152 || reentry < 49152 {
+		t.Fatalf("allocated ports %d/%d must be in the ephemeral range", port, reentry)
+	}
+	// Repeated calls reuse the same pair so the kernel and mitmweb agree.
+	port2, reentry2 := core.rtm.ensureCapturePorts(7890, 7891)
+	if port2 != port || reentry2 != reentry {
+		t.Fatalf("ensureCapturePorts not stable: %d/%d then %d/%d", port, reentry, port2, reentry2)
 	}
 
 	if err := ss.Set(settingCaptureEnabled, "off"); err != nil {
@@ -91,37 +98,29 @@ func TestSetCaptureWhileStopped(t *testing.T) {
 }
 
 func TestResolveCaptureFallsBackWhenPortClosed(t *testing.T) {
-	// Reserve a port, then close it so capturePortListening sees it closed.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
-
 	core := NewCore(t.TempDir())
 	if err := core.Open(); err != nil {
 		t.Fatalf("open: %v", err)
 	}
 	defer core.Close()
-	for k, v := range map[string]string{
-		settingCaptureEnabled: "1",
-		settingCapturePort:    strconv.Itoa(port),
-		settingCaptureReentry: "18081",
-	} {
-		if err := core.setSetting(k, v); err != nil {
-			t.Fatal(err)
-		}
+	if err := core.setSetting(settingCaptureEnabled, "1"); err != nil {
+		t.Fatal(err)
 	}
 	r := core.rtm
-	// Capture works for the mixed proxy port without TUN.
+	// Capture works for the mixed proxy port without TUN. Nothing listens on
+	// the random capture port yet, so capture falls back and the allocated
+	// ports are still reported in the config.
 	cfg, warn := r.resolveCapture()
 	if cfg == nil || !cfg.Fallback || !strings.Contains(warn, "未启动") || !strings.Contains(warn, "回落") {
 		t.Fatalf("capture with closed port = %#v, warn %q", cfg, warn)
 	}
+	port := cfg.Port
+	if port < 49152 || cfg.ReentryPort < 49152 || port == cfg.ReentryPort {
+		t.Fatalf("allocated capture config = %+v", cfg)
+	}
 
-	// Once mitmproxy listens on the port, capture is compiled again.
-	ln, err = net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	// Once mitmproxy listens on the allocated port, capture is compiled again.
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -130,7 +129,7 @@ func TestResolveCaptureFallsBackWhenPortClosed(t *testing.T) {
 	if cfg == nil || cfg.Fallback || warn != "" {
 		t.Fatalf("capture with open port = %#v, warn %q", cfg, warn)
 	}
-	if cfg.Port != port || cfg.ReentryPort != 18081 {
+	if cfg.Port != port || cfg.ReentryPort <= 0 {
 		t.Fatalf("capture config = %+v", cfg)
 	}
 }

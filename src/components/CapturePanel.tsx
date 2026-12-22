@@ -10,7 +10,13 @@ import { t, useT } from "../lib/i18n";
  * CapturePanel manages the local mitmweb process and the mitmproxy CA
  * certificate trust state for TUN packet capture.
  */
-export function CapturePanel({ port, reentryPort }: { port: string; reentryPort: string }) {
+export function CapturePanel({
+  capturePort,
+  captureReentryPort,
+}: {
+  capturePort?: number;
+  captureReentryPort?: number;
+}) {
   useT();
   const confirm = useConfirm();
   const [status, setStatus] = useState<CaptureStatus | null>(null);
@@ -87,14 +93,17 @@ export function CapturePanel({ port, reentryPort }: { port: string; reentryPort:
   };
 
   const ca: CAStatus | undefined = status?.ca;
-  // Show the effective ports: the managed mitmweb picks random ports for both
-  // its proxy and web listeners and receives them via explicit flags.
-  const activePort = status?.running && status.port ? String(status.port) : port || t("随机端口");
-  const activeWebPort = status?.running && status.webPort ? String(status.webPort) : t("随机端口");
+  // Show the effective ports: the managed mitmweb gets random ports for both
+  // its proxy and web listeners via explicit flags, and its upstream is the
+  // reentry port skate allocates for the kernel's capture config.
+  const activePort = status?.port ? String(status.port) : capturePort ? String(capturePort) : t("随机端口");
+  const activeWebPort = status?.webPort ? String(status.webPort) : t("随机端口");
   const randomPort = t("随机空闲端口");
-  const command = `mitmweb --listen-port ${status?.running && status.port ? status.port : "<" + randomPort + ">"} --web-port ${
-    status?.running && status.webPort ? status.webPort : "<" + randomPort + ">"
-  } --mode upstream:http://127.0.0.1:${reentryPort || "18081"}`;
+  const portArg = status?.running && status.port ? status.port : "<" + randomPort + ">";
+  const webArg = status?.running && status.webPort ? status.webPort : "<" + randomPort + ">";
+  const command = `mitmweb --listen-port ${portArg} --web-port ${webArg} --mode upstream:http://127.0.0.1:${
+    status?.reentryPort || captureReentryPort || "<" + randomPort + ">"
+  }`;
   const webURL = status?.webUrl
     ? `${status.webUrl}/?token=skate`
     : status?.webPort

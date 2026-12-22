@@ -458,6 +458,8 @@ export interface RuntimeStatus {
   tun: boolean;
   capture: boolean;
   captureEnabled: boolean;
+  capturePort?: number;
+  captureReentryPort?: number;
   captureWarning?: string;
   allowLan: boolean;
   lanIp?: string;
@@ -981,9 +983,10 @@ export const CaptureService = {
    */
   mitmwebLocation: bind<[], string>("CaptureService.MitmwebLocation", () => []),
   /**
-   * Start launches mitmweb pointed at the configured capture and reentry
-   * ports. mitmproxy captures traffic on capturePort and sends decrypted
-   * requests back through the reentry port.
+   * Start launches mitmweb pointed at the capture and reentry ports
+   * allocated by skate (random free ephemeral ports). mitmproxy captures
+   * traffic on capturePort and sends decrypted requests back through the
+   * reentry port; its web UI port is chosen by skate as well.
    */
   start: bind<[], Status>("CaptureService.Start", () => []),
   /**

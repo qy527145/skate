@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"skate/internal/assets"
+	"skate/internal/capture"
 	"skate/internal/compiler"
 	"skate/internal/core/mihomo"
 	"skate/internal/core/singbox"
@@ -42,14 +43,9 @@ const (
 	settingAllowLan       = "allowLan"
 	settingAutoStart      = "autoStartProxy"
 	settingCaptureEnabled = "captureEnabled"
-	settingCapturePort    = "capturePort"
-	settingCaptureReentry = "captureReentryPort"
 	settingCaptureProcs   = "captureProcesses"
 	settingCaptureDomains = "captureDomains"
 	settingCaptureMitmweb = "captureMitmwebPath"
-
-	defaultCapturePort        = 8080
-	defaultCaptureReentryPort = 18081
 
 	backendEmbedded = "embedded"
 	backendHelper   = "helper"
@@ -93,6 +89,8 @@ type RuntimeStatus struct {
 	TUN                  bool        `json:"tun"`
 	Capture              bool        `json:"capture"`
 	CaptureEnabled       bool        `json:"captureEnabled"`
+	CapturePort          int         `json:"capturePort,omitempty"`
+	CaptureReentryPort   int         `json:"captureReentryPort,omitempty"`
 	CaptureWarning       string      `json:"captureWarning,omitempty"`
 	AllowLan             bool        `json:"allowLan"`
 	LanIP                string      `json:"lanIp,omitempty"`
@@ -160,6 +158,14 @@ type runtimeManager struct {
 	captureActive bool
 	captureWarn   string
 	captureCancel context.CancelFunc
+	// capturePort and captureReentryPort are the randomly allocated ports
+	// used for the current capture configuration: the initial compile round
+	// allocates them and every reload reuses them while capture stays
+	// enabled, so the compiled kernel and the mitmweb process agree. If
+	// mitmweb has to move to another capture port (the allocated one was
+	// taken), capturePort is updated and the kernel reloaded.
+	capturePort        int
+	captureReentryPort int
 
 	trafficUp     int64
 	trafficDown   int64
@@ -251,17 +257,61 @@ func (c *Core) captureEnabledSetting() bool {
 
 // captureConfig builds the compiler capture options from settings. It
 // returns nil when capture is disabled. Capture applies to traffic entering
-// from the TUN inbound (when TUN is on) and from the mixed proxy port.
+// from the TUN inbound (when TUN is on) and from the mixed proxy port. The
+// capture and reentry ports are not user-configurable: the runtime allocates
+// random free ports and passes them in through captureConfigWithPorts.
 func (c *Core) captureConfig() *compiler.CaptureConfig {
 	if !c.captureEnabledSetting() {
 		return nil
 	}
 	return &compiler.CaptureConfig{
-		Port:        parsePortSetting(c, settingCapturePort, defaultCapturePort),
-		ReentryPort: parsePortSetting(c, settingCaptureReentry, defaultCaptureReentryPort),
-		Processes:   compiler.SplitList(c.getSetting(settingCaptureProcs, "")),
-		Domains:     compiler.SplitList(c.getSetting(settingCaptureDomains, "")),
+		Processes: compiler.SplitList(c.getSetting(settingCaptureProcs, "")),
+		Domains:   compiler.SplitList(c.getSetting(settingCaptureDomains, "")),
 	}
+}
+
+// captureConfigWithPorts returns the capture configuration using the given
+// allocated ports, or nil when capture is disabled.
+func (c *Core) captureConfigWithPorts(port, reentry int) *compiler.CaptureConfig {
+	cfg := c.captureConfig()
+	if cfg == nil {
+		return nil
+	}
+	cfg.Port = port
+	cfg.ReentryPort = reentry
+	return cfg
+}
+
+// ensureCapturePorts returns the capture/reentry port pair for the current
+// configuration, allocating fresh random free ports when none are held yet.
+// The ports are remembered on the runtime manager so the compiled kernel and
+// the mitmweb process always agree; passing reserved ports (the mixed and
+// probe listeners) keeps the random choices clear of user-facing ports.
+func (r *runtimeManager) ensureCapturePorts(reserved ...int) (int, int) {
+	r.mu.Lock()
+	if r.capturePort > 0 && r.captureReentryPort > 0 {
+		p, re := r.capturePort, r.captureReentryPort
+		r.mu.Unlock()
+		return p, re
+	}
+	r.mu.Unlock()
+	p := capture.RandomFreePort(reserved...)
+	re := capture.RandomFreePort(append(reserved, p)...)
+	if p == 0 || re == 0 {
+		return 0, 0
+	}
+	r.mu.Lock()
+	r.capturePort, r.captureReentryPort = p, re
+	r.mu.Unlock()
+	return p, re
+}
+
+// releaseCapturePorts forgets the allocated capture ports so the next capture
+// configuration draws fresh ones.
+func (r *runtimeManager) releaseCapturePorts() {
+	r.mu.Lock()
+	r.capturePort, r.captureReentryPort = 0, 0
+	r.mu.Unlock()
 }
 
 // lanCandidate is one IPv4 address together with the interface it belongs to.
@@ -539,7 +589,7 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 	}
 	base := r.core.dataDir
 	tun := r.core.tunSetting()
-	capture, captureWarning := r.resolveCapture()
+	capture, captureWarning := r.resolveCapture(mixedPort, probePort)
 	allRuleSets, err := NewRuleSetService(r.core).PrepareRuleSets()
 	if err != nil {
 		return nil, model.Strategy{}, err
@@ -572,11 +622,17 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 
 // resolveCapture decides whether capture rules should be compiled. Capture
 // works for both the TUN inbound and the mixed proxy port, so it does not
-// depend on TUN mode. When mitmproxy is not listening on the capture port,
-// capture is skipped so matched traffic simply follows the normal strategy
-// (default routing).
-func (r *runtimeManager) resolveCapture() (*compiler.CaptureConfig, string) {
-	cfg := r.core.captureConfig()
+// depend on TUN mode. The capture and reentry ports are allocated randomly by
+// skate. When mitmproxy is not listening on the capture port, capture is
+// skipped so matched traffic simply follows the normal strategy (default
+// routing).
+func (r *runtimeManager) resolveCapture(reserved ...int) (*compiler.CaptureConfig, string) {
+	base := r.core.captureConfig()
+	if base == nil {
+		return nil, ""
+	}
+	port, reentry := r.ensureCapturePorts(reserved...)
+	cfg := r.core.captureConfigWithPorts(port, reentry)
 	if cfg == nil {
 		return nil, ""
 	}
@@ -596,6 +652,14 @@ func capturePortListening(port int) bool {
 	return true
 }
 
+// capturePorts returns the currently allocated capture and reentry ports,
+// or zeros when none have been allocated yet.
+func (r *runtimeManager) capturePorts() (int, int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.capturePort, r.captureReentryPort
+}
+
 func (r *runtimeManager) setCaptureState(active bool, warning string) {
 	r.mu.Lock()
 	prevActive := r.captureActive
@@ -610,8 +674,9 @@ func (r *runtimeManager) setCaptureState(active bool, warning string) {
 		r.core.logs.app("warn", "%s", warning)
 	}
 	if active && !prevActive {
-		if cfg := r.core.captureConfig(); cfg != nil {
-			r.core.logs.app("info", "抓包已生效：捕获流量发往 127.0.0.1:%d，回程入站 127.0.0.1:%d", cfg.Port, cfg.ReentryPort)
+		port, reentry := r.capturePorts()
+		if port > 0 && reentry > 0 {
+			r.core.logs.app("info", "抓包已生效：捕获流量发往 127.0.0.1:%d，回程入站 127.0.0.1:%d", port, reentry)
 		}
 	}
 }
@@ -993,6 +1058,63 @@ func (r *runtimeManager) reloadRunningLocked() error {
 	return nil
 }
 
+// compileCapturePorts ensures the capture configuration has allocated ports
+// and returns them. When the proxy is running and capture is enabled, the
+// kernel is reloaded if the compiled config does not yet carry the allocated
+// ports (for example capture was just enabled or mitmweb moved to another
+// port), so the kernel's capture rules and outbound always target the port
+// mitmweb listens on.
+func (r *runtimeManager) compileCapturePorts() (int, int, error) {
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	if r.core.captureConfig() == nil {
+		return 0, 0, nil
+	}
+	r.mu.Lock()
+	running := r.running && !r.probeOnly
+	plan := r.plan
+	r.mu.Unlock()
+	var reserved []int
+	if plan != nil {
+		reserved = []int{plan.MixedPort, plan.ProbePort}
+	} else {
+		reserved = []int{parsePortSetting(r.core, settingMixedPort, mihomo.DefaultMixedPort)}
+	}
+	port, reentry := r.ensureCapturePorts(reserved...)
+	if port <= 0 || reentry <= 0 {
+		return 0, 0, nil
+	}
+	if running {
+		if plan == nil || plan.CapturePort != port || plan.CaptureReentryPort != reentry {
+			if err := r.reloadRunningLocked(); err != nil {
+				return port, reentry, err
+			}
+		}
+	}
+	return port, reentry, nil
+}
+
+// adaptCapturePort forces the kernel to use port for the capture outbound.
+// It is called after mitmweb moved to a different port than the one the
+// kernel compiled (the requested port was occupied).
+func (r *runtimeManager) adaptCapturePort(port, reentry int) (int, int, error) {
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	r.mu.Lock()
+	r.capturePort, r.captureReentryPort = port, reentry
+	r.mu.Unlock()
+	if r.core.captureConfig() == nil {
+		return port, reentry, nil
+	}
+	r.mu.Lock()
+	running := r.running && !r.probeOnly
+	r.mu.Unlock()
+	if running {
+		return port, reentry, r.reloadRunningLocked()
+	}
+	return port, reentry, nil
+}
+
 // reloadCurrent recompiles and hot reloads the running strategy so changed
 // settings (DNS, log level, ...) take effect without stopping the proxy.
 func (r *runtimeManager) reloadCurrent() (RuntimeStatus, error) {
@@ -1369,6 +1491,10 @@ func (r *runtimeManager) setCapture(enabled bool) (RuntimeStatus, error) {
 	if err := r.core.setSetting(settingCaptureEnabled, boolString(enabled)); err != nil {
 		return r.status(), err
 	}
+	savedPort, savedReentry := r.capturePorts()
+	if !enabled {
+		r.releaseCapturePorts()
+	}
 	r.mu.Lock()
 	running := r.running && !r.probeOnly
 	r.mu.Unlock()
@@ -1377,6 +1503,12 @@ func (r *runtimeManager) setCapture(enabled bool) (RuntimeStatus, error) {
 		return r.status(), nil
 	}
 	if _, err := r.reloadCurrentLocked(); err != nil {
+		// Restore the previous ports when a failed reload had released them.
+		if !enabled && savedPort > 0 && savedReentry > 0 {
+			r.mu.Lock()
+			r.capturePort, r.captureReentryPort = savedPort, savedReentry
+			r.mu.Unlock()
+		}
 		_ = r.core.setSetting(settingCaptureEnabled, boolString(prev))
 		r.setError(err)
 		return r.status(), err
@@ -1551,11 +1683,11 @@ func (r *runtimeManager) watchCapture(ctx context.Context) {
 			if !r.core.captureEnabledSetting() {
 				continue
 			}
-			cfg := r.core.captureConfig()
-			if cfg == nil {
+			port, _ := r.capturePorts()
+			if port <= 0 {
 				continue
 			}
-			up := capturePortListening(cfg.Port)
+			up := capturePortListening(port)
 			if up == active {
 				continue
 			}
@@ -1612,6 +1744,8 @@ func (r *runtimeManager) status() RuntimeStatus {
 	rtKernel := r.rtKernel
 	captureActive := r.captureActive
 	captureWarn := r.captureWarn
+	capturePort := r.capturePort
+	captureReentry := r.captureReentryPort
 	r.mu.Unlock()
 
 	if strategyID == "" {
@@ -1651,6 +1785,8 @@ func (r *runtimeManager) status() RuntimeStatus {
 		TUN:                  tunActive,
 		Capture:              captureActive && running,
 		CaptureEnabled:       captureEnabled,
+		CapturePort:          capturePort,
+		CaptureReentryPort:   captureReentry,
 		CaptureWarning:       captureWarn,
 		AllowLan:             allowLan,
 		LanIP:                lanIP,

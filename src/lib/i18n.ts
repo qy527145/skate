@@ -155,6 +155,41 @@ const EN: Record<string, string> = {
   "fake-ip + 国内/国外分流解析，适合大多数场景。": "fake-ip with domestic/foreign split resolution for most networks.",
   "自定义": "Custom",
   "手动指定上游 DNS 服务器。": "Specify upstream DNS servers manually.",
+  "以下按当前生效的「{kernel} · TUN {tun}」显示实际行为。":
+    "Showing actual behavior for the active \"{kernel} · TUN {tun}\".",
+  "以下按当前配置的「{kernel} · TUN {tun}」显示实际行为。":
+    "Showing actual behavior for the configured \"{kernel} · TUN {tun}\".",
+  "开": "on",
+  "关": "off",
+  "fake-ip": "fake-ip",
+  "无 fake-ip": "no fake-ip",
+  "redir-host": "redir-host",
+  "本地解析": "local resolver",
+  "系统解析": "system resolver",
+  "真实解析": "real resolution",
+  "DoH 分流": "DoH split",
+  "TUN 接管 DNS：直连/国内域名用系统上游真实解析，其余域名返回 fake-ip。":
+    "TUN hijacks DNS: direct/domestic domains resolve for real via system upstreams; everything else gets a fake-ip.",
+  "TUN 下与「防污染」几乎等效，区别只在真实解析所用上游。":
+    "Nearly identical to Anti-poisoning under TUN; only the real-resolution upstream differs.",
+  "TUN 接管 DNS：直连/国内域名用 223.5.5.5 / 119.29.29.29 真实解析，其余域名返回 fake-ip。":
+    "TUN hijacks DNS: direct/domestic domains resolve for real via 223.5.5.5 / 119.29.29.29; everything else gets a fake-ip.",
+  "TUN 接管 DNS：转发到自定义上游并返回真实 IP；域名规则依赖 TLS/HTTP 嗅探，部分协议可能无法按域名分流。":
+    "TUN hijacks DNS: forwards to custom upstreams and returns real IPs; domain rules rely on TLS/HTTP sniffing, so some protocols may not route by domain.",
+  "由内核本机解析（type: local），不启用 fake-ip。":
+    "Resolved locally by the kernel (type: local), no fake-ip.",
+  "国内域名走阿里/腾讯 UDP 直连，其余走 Cloudflare/Google DoH；不启用 fake-ip。":
+    "Domestic domains use Ali/Tencent UDP directly, the rest use Cloudflare/Google DoH; no fake-ip.",
+  "手动指定上游 DNS 服务器；不启用 fake-ip，备用列表不生效。":
+    "Custom upstream DNS servers; no fake-ip, and the fallback list is ignored.",
+  "TUN 接管 DNS：用系统上游真实解析，并记录 IP→域名映射供域名规则匹配。":
+    "TUN hijacks DNS: resolves for real via system upstreams and records IP→domain mappings for domain rules.",
+  "TUN 接管 DNS：国内域名走 223.5.5.5 / 119.29.29.29，国外域名走 DoH fallback。":
+    "TUN hijacks DNS: domestic domains use 223.5.5.5 / 119.29.29.29, foreign domains use the DoH fallback.",
+  "TUN 接管 DNS：主上游真实解析并记录 IP→域名映射，备用列表按 GEOIP CN 过滤。":
+    "TUN hijacks DNS: the primary upstream resolves for real and records IP→domain mappings; the fallback list is filtered by GEOIP CN.",
+  "手动指定上游 DNS 服务器，备用列表按 GEOIP CN 过滤。":
+    "Custom upstream DNS servers; the fallback list is filtered by GEOIP CN.",
   "上游 DNS 服务器": "Upstream DNS servers",
   "每行或逗号分隔，例如 223.5.5.5、https://dns.alidns.com/dns-query":
     "One per line or comma separated, e.g. 223.5.5.5, https://dns.alidns.com/dns-query",
@@ -648,30 +683,20 @@ const EN: Record<string, string> = {
   "局域网可见：其他设备可通过 {host}:{port} 使用代理。": "LAN visible: other devices can use the proxy at {host}:{port}.",
 
   // Capture (mitmproxy)
-  "mitmweb 已启动：抓包端口 {port} 被占用，已改用 {actual}，Web 界面 {url}":
-    "mitmweb started: capture port {port} was in use, switched to {actual}; web UI {url}",
-  "mitmweb 已启动，Web 界面 {url}": "mitmweb started, web UI {url}",
   "mitmweb 已启动：抓包端口 127.0.0.1:{port}，Web 界面 {url}":
     "mitmweb started: capture port 127.0.0.1:{port}, web UI {url}",
   "抓包端口 127.0.0.1:{port}": "Capture port 127.0.0.1:{port}",
   "Web 端口 {port}": "Web port {port}",
   "随机端口": "random port",
   "随机空闲端口": "random free port",
-  "留空则随机分配": "Leave empty to pick a random port",
   "抓包": "Capture",
   "抓包（mitmproxy）": "Capture (mitmproxy)",
   "把命中范围的 TCP 流量（TUN 入站与代理端口入站）交给本机 mitmproxy 解密，再经回程端口回到 skate 按策略路由。":
     "Matched TCP traffic (from both the TUN inbound and the proxy port inbound) is handed to a local mitmproxy for decryption and returns through the reentry port to be routed by skate's strategy.",
   "保存抓包设置": "Save capture settings",
   "启用抓包": "Enable capture",
-  "对 TUN 入站和代理端口入站的 TCP 流量生效；关闭时不会改动内核配置。":
-    "Applies to TCP traffic from the TUN inbound and the proxy port inbound; nothing changes in the core config while disabled.",
-  "mitmproxy / mitmweb 监听端口": "mitmproxy / mitmweb listen port",
-  "内核通过 HTTP 代理把捕获流量发到 127.0.0.1 的该端口。mitmweb 的监听端口与 Web 端口均由 skate 启动时在随机空闲端口范围内指定并通过 --listen-port / --web-port 显式传入，此处可留空。":
-    "The core sends captured traffic via an HTTP proxy to this 127.0.0.1 port. Both mitmweb's listen port and web port are chosen by skate from random free ephemeral ports and passed explicitly via --listen-port / --web-port; this field can be left empty.",
-  "回程代理端口": "Reentry proxy port",
-  "mitmproxy 的上游代理指向本机该端口；回程流量按当前策略路由，不会再次被抓包。":
-    "Point mitmproxy's upstream proxy at this local port; reentry traffic follows the current strategy and is never captured again.",
+  "对 TUN 入站和代理端口入站的 TCP 流量生效；关闭时不会改动内核配置。抓包端口与回程端口由 skate 自动随机分配，无需配置。":
+    "Applies to TCP traffic from the TUN inbound and the proxy port inbound; nothing changes in the core config while disabled. Capture and reentry ports are allocated randomly by skate; no port configuration is needed.",
   "抓包进程名（每行一个，可选）": "Capture process names (one per line, optional)",
   "例如 WeChat.exe（Windows）或 WeChat（macOS）；留空且域名也为空时捕获 TUN 与代理端口的全部 TCP。域名与进程满足任一即抓包。":
     "For example WeChat.exe (Windows) or WeChat (macOS). Leave both processes and domains empty to capture all TCP traffic from TUN and the proxy port. Matching either a process or a domain captures the flow.",
@@ -688,15 +713,10 @@ const EN: Record<string, string> = {
     "• While capture is enabled, UDP 443 (QUIC) on TUN and the proxy port is rejected so apps fall back to TCP.",
   "• mitmproxy 解包后的请求会以 mitmproxy 进程身份进入回程端口，按进程分流的规则不会保留原应用进程名。":
     "• Decrypted requests enter the reentry port as the mitmproxy process, so process-based routing rules do not see the original app.",
-  "抓包监听端口需为 1–65535 的整数。": "The capture listen port must be an integer from 1 to 65535.",
-  "回程代理端口需为 1–65535 的整数。": "The reentry proxy port must be an integer from 1 to 65535.",
-  "抓包监听端口与回程代理端口不能相同。": "The capture listen port and reentry port must differ.",
   "抓包设置已保存并生效": "Capture settings saved and applied",
   "抓包设置已保存，代理启动后生效": "Capture settings saved; they take effect when the proxy starts",
   "抓包已生效：捕获流量发往 127.0.0.1:{port}，mitmproxy 上游指向 127.0.0.1:{reentry}。":
     "Capture is active: captured traffic goes to 127.0.0.1:{port}; point mitmproxy's upstream at 127.0.0.1:{reentry}.",
-  "抓包端口 127.0.0.1:{port} 未启动（mitmproxy 未监听），已回落到默认路由。":
-    "Capture port 127.0.0.1:{port} is not listening (mitmproxy not started); traffic falls back to normal routing.",
   "抓包端口未启动，已回落到默认路由。": "Capture port is not listening; traffic falls back to normal routing.",
   "捕获流量交给本机 mitmweb 解密，再按策略路由。":
     "Captured traffic is decrypted by local mitmweb and routed by the current strategy.",

@@ -187,6 +187,10 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		Capture:         capture != nil && !capture.Fallback,
 		AllowLan:        opts.AllowLan,
 	}
+	if capture != nil {
+		res.CapturePort = capture.Port
+		res.CaptureReentryPort = capture.ReentryPort
+	}
 
 	// sing-box groups are flat too: url-test for auto groups and selector
 	// for select and fallback (composition) groups.

@@ -15,9 +15,12 @@ type CaptureService struct{ core *Core }
 // NewCaptureService binds a CaptureService to core.
 func NewCaptureService(core *Core) *CaptureService { return &CaptureService{core: core} }
 
+// ports returns the capture and reentry ports the runtime allocated for the
+// current configuration. They are random free ports chosen by skate; zero
+// means capture has not been compiled yet (no proxy started, or capture was
+// just enabled and no compile has happened).
 func (s *CaptureService) ports() (port, reentry int) {
-	port = parsePortSetting(s.core, settingCapturePort, defaultCapturePort)
-	reentry = parsePortSetting(s.core, settingCaptureReentry, defaultCaptureReentryPort)
+	port, reentry = s.core.rtm.capturePorts()
 	return port, reentry
 }
 
@@ -37,17 +40,30 @@ func (s *CaptureService) Status() capture.Status {
 	return mgr.Status(s.binary(), port, reentry)
 }
 
-// Start launches mitmweb pointed at the configured capture and reentry
-// ports. mitmproxy captures traffic on capturePort and sends decrypted
-// requests back through the reentry port. If the capture or web port is
-// already occupied, mitmweb is moved to a free port; the effective ports are
-// reported in the returned status.
+// Start launches mitmweb pointed at the capture port the runtime will
+// compile into the kernel and at the reentry port mitmweb uses as its
+// upstream proxy. When capture has not been compiled yet (for example
+// capture was enabled while the proxy is stopped or just toggled), the
+// runtime allocates the ports and reloads the running kernel so the compiled
+// rules target the same port mitmweb listens on. If the capture or web port
+// is already occupied, mitmweb is moved to a free port; the effective ports
+// are reported in the returned status.
 func (s *CaptureService) Start() (capture.Status, error) {
 	mgr := s.core.captureManager()
 	if mgr == nil {
 		return capture.Status{}, errors.New("抓包管理器未初始化")
 	}
 	port, reentry := s.ports()
+	if port <= 0 || reentry <= 0 {
+		// Allocate ports and compile them into the kernel if it is running.
+		if _, _, err := s.core.rtm.compileCapturePorts(); err != nil {
+			return s.Status(), err
+		}
+		port, reentry = s.ports()
+	}
+	if port <= 0 || reentry <= 0 {
+		return s.Status(), errors.New("未能分配抓包端口")
+	}
 	bin := s.binary()
 	if bin == "" {
 		return s.Status(), errors.New("未找到 mitmweb，请先安装 mitmproxy（macOS 可执行 brew install mitmproxy）")
@@ -58,10 +74,15 @@ func (s *CaptureService) Start() (capture.Status, error) {
 	st := s.Status()
 	if s.core.logs != nil {
 		msg := "已启动 mitmweb：监听 127.0.0.1:" + fmt.Sprint(st.Port) + "，上游 127.0.0.1:" + fmt.Sprint(reentry) + "，Web 界面 " + st.WebURL
-		if st.Port != port {
-			msg += fmt.Sprintf("（抓包端口 %d 被占用，已改用 %d）", port, st.Port)
-		}
 		s.core.logs.app("info", "%s", msg)
+	}
+	// The allocated capture port was occupied and mitmweb moved to a free
+	// one: point the runtime and the kernel at the effective port so the
+	// compiled outbound targets what mitmweb actually listens on.
+	if st.Port > 0 && st.Port != port {
+		if _, _, err := s.core.rtm.adaptCapturePort(st.Port, reentry); err != nil && s.core.logs != nil {
+			s.core.logs.app("warn", "切换抓包端口后重新加载内核失败：%v", err)
+		}
 	}
 	s.core.notifyState()
 	return st, nil

@@ -53,8 +53,6 @@ interface SettingsForm {
   subscriptionRefreshMinutes: string;
   kernel: string;
   captureEnabled: boolean;
-  capturePort: string;
-  captureReentryPort: string;
   captureProcesses: string;
   captureDomains: string;
 }
@@ -76,8 +74,6 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
     subscriptionRefreshMinutes: all.subscriptionRefreshMinutes || "0",
     kernel: all.kernel === "sing-box" ? "sing-box" : "mihomo",
     captureEnabled: all.captureEnabled === "1",
-    capturePort: all.capturePort || "",
-    captureReentryPort: all.captureReentryPort || "18081",
     captureProcesses: all.captureProcesses || "",
     captureDomains: all.captureDomains || "",
   };
@@ -99,11 +95,79 @@ function logTone(level: string): Tone {
   }
 }
 
-const DNS_PRESETS: { id: string; label: string; desc: string; icon: IconName }[] = [
-  { id: "system", label: "系统DNS", desc: "使用系统 DNS 解析，最省心。", icon: "cpu" },
-  { id: "anti-poison", label: "防污染", desc: "fake-ip + 国内/国外分流解析，适合大多数场景。", icon: "shield" },
-  { id: "custom", label: "自定义", desc: "手动指定上游 DNS 服务器。", icon: "terminal" },
+const DNS_PRESETS: { id: string; label: string; icon: IconName }[] = [
+  { id: "system", label: "系统DNS", icon: "cpu" },
+  { id: "anti-poison", label: "防污染", icon: "shield" },
+  { id: "custom", label: "自定义", icon: "terminal" },
 ];
+
+// dnsPresetInfo describes how a DNS preset actually behaves for the given
+// kernel and TUN state, mirroring internal/compiler/dns.go (mihomo) and
+// singBoxDNS in internal/compiler/singbox.go (sing-box).
+function dnsPresetInfo(preset: string, kernel: string, tun: boolean): { badge: string; desc: string; note?: string } {
+  const singbox = kernel === "sing-box";
+  if (singbox) {
+    if (tun) {
+      switch (preset) {
+        case "system":
+          return {
+            badge: "fake-ip",
+            desc: "TUN 接管 DNS：直连/国内域名用系统上游真实解析，其余域名返回 fake-ip。",
+            note: "TUN 下与「防污染」几乎等效，区别只在真实解析所用上游。",
+          };
+        case "anti-poison":
+          return {
+            badge: "fake-ip",
+            desc: "TUN 接管 DNS：直连/国内域名用 223.5.5.5 / 119.29.29.29 真实解析，其余域名返回 fake-ip。",
+          };
+        case "custom":
+          return {
+            badge: "无 fake-ip",
+            desc: "TUN 接管 DNS：转发到自定义上游并返回真实 IP；域名规则依赖 TLS/HTTP 嗅探，部分协议可能无法按域名分流。",
+          };
+      }
+    }
+    switch (preset) {
+      case "system":
+        return { badge: "本地解析", desc: "由内核本机解析（type: local），不启用 fake-ip。" };
+      case "anti-poison":
+        return {
+          badge: "DoH 分流",
+          desc: "国内域名走阿里/腾讯 UDP 直连，其余走 Cloudflare/Google DoH；不启用 fake-ip。",
+        };
+      case "custom":
+        return { badge: "真实解析", desc: "手动指定上游 DNS 服务器；不启用 fake-ip，备用列表不生效。" };
+    }
+  }
+  if (tun) {
+    switch (preset) {
+      case "system":
+        return {
+          badge: "redir-host",
+          desc: "TUN 接管 DNS：用系统上游真实解析，并记录 IP→域名映射供域名规则匹配。",
+        };
+      case "anti-poison":
+        return {
+          badge: "fake-ip",
+          desc: "TUN 接管 DNS：国内域名走 223.5.5.5 / 119.29.29.29，国外域名走 DoH fallback。",
+        };
+      case "custom":
+        return {
+          badge: "redir-host",
+          desc: "TUN 接管 DNS：主上游真实解析并记录 IP→域名映射，备用列表按 GEOIP CN 过滤。",
+        };
+    }
+  }
+  switch (preset) {
+    case "system":
+      return { badge: "系统解析", desc: "使用系统 DNS 解析，最省心。" };
+    case "anti-poison":
+      return { badge: "fake-ip", desc: "fake-ip + 国内/国外分流解析，适合大多数场景。" };
+    case "custom":
+      return { badge: "真实解析", desc: "手动指定上游 DNS 服务器，备用列表按 GEOIP CN 过滤。" };
+  }
+  return { badge: "", desc: "" };
+}
 
 export function Settings() {
   const { t, setLang } = useT();
@@ -323,34 +387,15 @@ export function Settings() {
 
   const captureEntries = (): Record<string, string> => ({
     captureEnabled: form.captureEnabled ? "1" : "0",
-    capturePort: form.capturePort,
-    captureReentryPort: form.captureReentryPort,
     captureProcesses: form.captureProcesses.trim(),
     captureDomains: form.captureDomains.trim(),
   });
 
   const saveCapture = async () => {
-    const rawPort = form.capturePort.trim();
-    const port = Number(rawPort);
-    const reentry = Number(form.captureReentryPort);
-    // An empty capture port means skate picks a random free port when
-    // mitmweb starts; a provided one must be a valid integer.
-    if (rawPort !== "" && (!Number.isInteger(port) || port <= 0 || port > 65535)) {
-      setError(t("抓包监听端口需为 1–65535 的整数。"));
-      return;
-    }
-    if (!Number.isInteger(reentry) || reentry <= 0 || reentry > 65535) {
-      setError(t("回程代理端口需为 1–65535 的整数。"));
-      return;
-    }
-    if (rawPort !== "" && port === reentry) {
-      setError(t("抓包监听端口与回程代理端口不能相同。"));
-      return;
-    }
     const running = !!status?.running;
     await persist(
       "capture",
-      { ...captureEntries(), capturePort: rawPort, captureReentryPort: String(reentry) },
+      captureEntries(),
       true,
       running ? t("抓包设置已保存并生效") : t("抓包设置已保存，代理启动后生效"),
     );
@@ -688,9 +733,21 @@ export function Settings() {
               </button>
             }
           >
+            <p className="mb-3 text-[11px] leading-relaxed text-muted">
+              {status?.running
+                ? t("以下按当前生效的「{kernel} · TUN {tun}」显示实际行为。", {
+                    kernel: status.kernel || form.kernel,
+                    tun: status.tun ? t("开") : t("关"),
+                  })
+                : t("以下按当前配置的「{kernel} · TUN {tun}」显示实际行为。", {
+                    kernel: form.kernel,
+                    tun: form.tunMode ? t("开") : t("关"),
+                  })}
+            </p>
             <div className="grid gap-2.5 sm:grid-cols-3">
               {DNS_PRESETS.map((preset) => {
                 const active = form.dnsPreset === preset.id;
+                const info = dnsPresetInfo(preset.id, form.kernel, form.tunMode);
                 return (
                   <label
                     key={preset.id}
@@ -730,7 +787,13 @@ export function Settings() {
                         {active && <span className="size-1.5 rounded-full bg-white" />}
                       </span>
                     </div>
-                    <span className="text-[11px] leading-relaxed text-muted">{t(preset.desc)}</span>
+                    {info.badge && (
+                      <span className="inline-flex w-fit items-center rounded-md border border-line bg-panel px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                        {t(info.badge)}
+                      </span>
+                    )}
+                    <span className="text-[11px] leading-relaxed text-muted">{t(info.desc)}</span>
+                    {info.note && <span className="text-[11px] leading-relaxed text-muted/80">{t(info.note)}</span>}
                   </label>
                 );
               })}
@@ -778,7 +841,7 @@ export function Settings() {
               <ToggleRow
                 icon="search"
                 title={t("启用抓包")}
-                description={t("对 TUN 入站和代理端口入站的 TCP 流量生效；关闭时不会改动内核配置。")}
+                description={t("对 TUN 入站和代理端口入站的 TCP 流量生效；关闭时不会改动内核配置。抓包端口与回程端口由 skate 自动随机分配，无需配置。")}
               >
                 <Toggle
                   checked={form.captureEnabled}
@@ -791,8 +854,8 @@ export function Settings() {
               <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-ok/8 px-2.5 py-2 text-[12px] text-ok">
                 <Icon name="check" className="size-3.5 shrink-0" />
                 {t("抓包已生效：捕获流量发往 127.0.0.1:{port}，mitmproxy 上游指向 127.0.0.1:{reentry}。", {
-                  port: String(form.capturePort || "随机端口"),
-                  reentry: form.captureReentryPort || "18081",
+                  port: String(status?.capturePort || "随机端口"),
+                  reentry: String(status?.captureReentryPort || "随机端口"),
                 })}
               </p>
             )}
@@ -802,32 +865,6 @@ export function Settings() {
                 {t("抓包端口未启动（mitmproxy 未监听），已回落到默认路由。")}
               </p>
             )}
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <Field
-                label={t("mitmproxy / mitmweb 监听端口")}
-                hint={t("内核通过 HTTP 代理把捕获流量发到 127.0.0.1 的该端口。mitmweb 的监听端口与 Web 端口均由 skate 启动时在随机空闲端口范围内指定并通过 --listen-port / --web-port 显式传入，此处可留空。")}
-              >
-                <PortInput
-                  value={form.capturePort}
-                  onChange={(value) => setForm((f) => ({ ...f, capturePort: value }))}
-                  ariaLabel={t("mitmproxy / mitmweb 监听端口")}
-                  placeholder={t("留空则随机分配")}
-                  prefix="127.0.0.1:"
-                />
-              </Field>
-              <Field
-                label={t("回程代理端口")}
-                hint={t("mitmproxy 的上游代理指向本机该端口；回程流量按当前策略路由，不会再次被抓包。")}
-              >
-                <PortInput
-                  value={form.captureReentryPort}
-                  onChange={(value) => setForm((f) => ({ ...f, captureReentryPort: value }))}
-                  ariaLabel={t("回程代理端口")}
-                  placeholder="18081"
-                  prefix="127.0.0.1:"
-                />
-              </Field>
-            </div>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <Field
                 label={t("抓包进程名（每行一个，可选）")}
@@ -884,7 +921,7 @@ export function Settings() {
                 </div>
               </Field>
             </div>
-            <CapturePanel port={form.capturePort} reentryPort={form.captureReentryPort} />
+            <CapturePanel capturePort={status?.capturePort} captureReentryPort={status?.captureReentryPort} />
             <ul className="mt-3 space-y-1 text-[11px] leading-relaxed text-faint">
               <li>{t("• 解密 HTTPS 需要把 mitmproxy 的 CA 证书安装为系统受信任根证书（Windows 需管理员权限）。")}</li>
               <li>{t("• 使用了证书固定（pinning）的应用会因证书校验失败而无法访问；可缩小抓包范围。")}</li>
