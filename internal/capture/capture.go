@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand"
 	"net"
 	"os"
 	"os/exec"
@@ -17,12 +18,9 @@ import (
 	"time"
 )
 
-// DefaultWebPort is mitmweb's default web interface port.
-const DefaultWebPort = 8081
-
 // DefaultWebPassword is the fixed password mitmweb uses for its local web
 // interface. Keeping it stable avoids the per-launch random token that makes
-// a freshly opened http://127.0.0.1:8081/ answer 403 Authentication Required.
+// a freshly opened web UI answer 403 Authentication Required.
 const DefaultWebPassword = "skate"
 
 // Status describes the capture helper process and certificate state.
@@ -53,15 +51,15 @@ type Manager struct {
 	logs    []string
 	lastErr string
 	// port and webPort are the ports the managed mitmweb process actually
-	// listens on. They default to the requested capture/web ports and may be
-	// reassigned when those ports are occupied.
+	// listens on. Both are chosen by skate for every start (never mitmweb's
+	// defaults) so occupied ports cannot block or hijack the process.
 	port    int
 	webPort int
 }
 
 // NewManager creates an idle capture process manager.
 func NewManager() *Manager {
-	return &Manager{webPort: DefaultWebPort}
+	return &Manager{}
 }
 
 // OpenWebURL opens the mitmweb web interface in the default browser.
@@ -134,33 +132,36 @@ func PortInUse(port int) bool {
 	return false
 }
 
-// PickFreePort returns preferred when it is free on loopback, otherwise the
-// first free port above it and then an OS-assigned port. skip lists ports
-// that must never be chosen (the reentry proxy port and the ports mitmweb
-// itself is about to bind).
-func PickFreePort(preferred int, skip ...int) int {
+// EphemeralPortMin is the lower bound of the ephemeral port range (RFC 6335
+// / IANA: 49152-65535). Tools such as systemd-resolved suggest staying in
+// 49152-65535 for dynamically allocated ports.
+const EphemeralPortMin = 49152
+
+// RandomFreePort returns a free loopback TCP port chosen at random from the
+// ephemeral range, avoiding any ports listed in skip (the configured capture,
+// web and reentry ports). It never picks a well-known port such as 8080/8081
+// so the dynamically chosen ports cannot collide with common services or
+// another local tool. Ports are probed with the kernel by binding them first.
+func RandomFreePort(skip ...int) int {
 	reserved := make(map[int]bool, len(skip))
 	for _, p := range skip {
 		if p > 0 {
 			reserved[p] = true
 		}
 	}
-	if preferred > 0 && preferred <= 65535 && !reserved[preferred] && !PortInUse(preferred) {
-		return preferred
-	}
-	if preferred <= 0 {
-		preferred = DefaultWebPort
-	}
-	const scan = 100
-	for p := preferred + 1; p <= preferred+scan && p <= 65535; p++ {
-		if reserved[p] {
+	// /proc/sys/net/ipv4/ip_local_port_range on Linux and
+	// net.inet.ip.portrange on macOS include the ephemeral range; drawing
+	// from 49152-65535 stays inside the typical dynamic range.
+	const span = 65535 - EphemeralPortMin + 1
+	for i := 0; i < 64; i++ {
+		p := EphemeralPortMin + randIntn(span)
+		if reserved[p] || PortInUse(p) {
 			continue
 		}
-		if !PortInUse(p) {
-			return p
-		}
+		return p
 	}
-	for i := 0; i < 20; i++ {
+	// Fall back to the OS-assigned port if random probes were all taken.
+	for i := 0; i < 32; i++ {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			continue
@@ -174,6 +175,29 @@ func PickFreePort(preferred int, skip ...int) int {
 	return 0
 }
 
+// PickFreePort returns preferred when it is free on loopback, otherwise a
+// random free ephemeral port. skip lists ports that must never be chosen.
+func PickFreePort(preferred int, skip ...int) int {
+	reserved := make([]int, 0, len(skip)+1)
+	reserved = append(reserved, skip...)
+	if preferred > 0 && preferred <= 65535 && !containsPort(reserved, preferred) && !PortInUse(preferred) {
+		return preferred
+	}
+	reserved = append(reserved, preferred)
+	return RandomFreePort(reserved...)
+}
+
+func randIntn(n int) int { return rand.Intn(n) }
+
+func containsPort(list []int, port int) bool {
+	for _, p := range list {
+		if p == port {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Manager) appendLog(line string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -183,18 +207,21 @@ func (m *Manager) appendLog(line string) {
 	}
 }
 
-// Start launches mitmweb on port (the capture listen port) with its upstream
-// pointed at the reentry port and its web UI on webPort. Both ports are
-// probed for availability first: an occupied capture or web port is replaced
-// by a free one rather than failing the start. The effective ports are
-// reported by Status. It fails when a process is already running or managed
-// by us.
-func (m *Manager) Start(bin string, port, reentryPort int) error {
+// Start launches mitmweb with both of its ports chosen by skate in the
+// ephemeral range (49152-65535):
+//   - the proxy (capture) listen port is a random free port, avoiding
+//     preferredPort (the configured value) so a common port such as 8080 is
+//     never bound;
+//   - the web UI port is a random free port, also avoiding the capture port.
+//
+// mitmweb's own defaults are never relied on; --listen-port and --web-port
+// are always passed explicitly so an occupied or common port can neither
+// block the start nor be hijacked by another process. The upstream proxy
+// points at reentryPort, the local mixed listener skate creates for decrypted
+// traffic. The effective ports are reported by Status.
+func (m *Manager) Start(bin string, preferredPort, reentryPort int) error {
 	if bin == "" {
 		return errors.New("未找到 mitmweb，请先安装 mitmproxy（例如 brew install mitmproxy）")
-	}
-	if port <= 0 || port > 65535 {
-		return fmt.Errorf("抓包端口无效：%d", port)
 	}
 	if reentryPort <= 0 || reentryPort > 65535 {
 		return fmt.Errorf("回程端口无效：%d", reentryPort)
@@ -210,32 +237,35 @@ func (m *Manager) Start(bin string, port, reentryPort int) error {
 			return errors.New("mitmweb 已在运行")
 		}
 	}
-	if port == reentryPort {
+	if preferredPort < 0 || preferredPort > 65535 {
 		m.mu.Unlock()
-		return fmt.Errorf("抓包端口与回程端口不能相同：%d", port)
+		return fmt.Errorf("抓包端口无效：%d", preferredPort)
 	}
-	webPort := m.webPort
-	if webPort <= 0 {
-		webPort = DefaultWebPort
+	if preferredPort == reentryPort {
+		m.mu.Unlock()
+		return fmt.Errorf("抓包端口与回程端口不能相同：%d", preferredPort)
 	}
-	if webPort == reentryPort {
-		webPort = DefaultWebPort
-	}
-	// Pick the capture port first so the web port never collides with it.
-	actualPort := PickFreePort(port, reentryPort)
-	if actualPort == 0 {
+	// Both ports are chosen by skate in the ephemeral range: mitmweb's
+	// defaults are never used and preference is always the randomized port.
+	// preferredPort is only avoided, never selected, so a configured common
+	// port (8080) cannot end up bound by mitmweb.
+	m.port = RandomFreePort(reentryPort, preferredPort)
+	if m.port == 0 {
 		m.mu.Unlock()
 		return errors.New("未找到可用的抓包端口")
 	}
-	actualWeb := PickFreePort(webPort, reentryPort, actualPort)
-	if actualWeb == 0 {
+	// Web port: always chosen by skate, never left to mitmweb's default.
+	// Keep it clear of the configured ports too, not just the effective ones.
+	m.webPort = RandomFreePort(reentryPort, preferredPort, m.port)
+	if m.webPort == 0 {
 		m.mu.Unlock()
 		return errors.New("未找到可用的 mitmweb Web 端口")
 	}
+	actualPort := m.port
+	actualWeb := m.webPort
 	m.logs = nil
 	m.lastErr = ""
-	m.port = actualPort
-	m.webPort = actualWeb
+
 	// mitmproxy 12+ protects the web UI with a random per-launch token
 	// unless web_password is set. With web_password set, mitmweb's own
 	// auto-open drops the token query, so the browser lands on a bare URL
@@ -357,9 +387,6 @@ func (m *Manager) Status(bin string, port, reentryPort int) Status {
 	actualPort := m.port
 	webPort := m.webPort
 	m.mu.Unlock()
-	if webPort <= 0 {
-		webPort = DefaultWebPort
-	}
 	if running && actualPort > 0 {
 		port = actualPort
 	} else {

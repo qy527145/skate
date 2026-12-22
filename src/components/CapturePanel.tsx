@@ -56,15 +56,12 @@ export function CapturePanel({ port, reentryPort }: { port: string; reentryPort:
     try {
       const st = await CaptureService.start();
       setStatus(st);
-      const movedPort = st.port && port && String(st.port) !== String(port);
+      const webURL = st.webUrl || (st.webPort ? `http://127.0.0.1:${st.webPort}` : "");
       setNotice(
-        movedPort
-          ? t("mitmweb 已启动：抓包端口 {port} 被占用，已改用 {actual}，Web 界面 {url}", {
-              port,
-              actual: String(st.port),
-              url: st.webUrl || `http://127.0.0.1:${st.webPort || 8081}`,
-            })
-          : t("mitmweb 已启动，Web 界面 {url}", { url: st.webUrl || `http://127.0.0.1:${st.webPort || 8081}` }),
+        t("mitmweb 已启动：抓包端口 127.0.0.1:{port}，Web 界面 {url}", {
+          port: String(st.port),
+          url: webURL,
+        }),
       );
     } catch (e) {
       setError(errorMessage(e));
@@ -90,8 +87,19 @@ export function CapturePanel({ port, reentryPort }: { port: string; reentryPort:
   };
 
   const ca: CAStatus | undefined = status?.ca;
-  const command = `mitmweb --listen-port ${port || "8080"} --mode upstream:http://127.0.0.1:${reentryPort || "18081"}`;
-  const webURL = status?.webUrl ? `${status.webUrl}/?token=skate` : "http://127.0.0.1:8081/?token=skate";
+  // Show the effective ports: the managed mitmweb picks random ports for both
+  // its proxy and web listeners and receives them via explicit flags.
+  const activePort = status?.running && status.port ? String(status.port) : port || t("随机端口");
+  const activeWebPort = status?.running && status.webPort ? String(status.webPort) : t("随机端口");
+  const randomPort = t("随机空闲端口");
+  const command = `mitmweb --listen-port ${status?.running && status.port ? status.port : "<" + randomPort + ">"} --web-port ${
+    status?.running && status.webPort ? status.webPort : "<" + randomPort + ">"
+  } --mode upstream:http://127.0.0.1:${reentryPort || "18081"}`;
+  const webURL = status?.webUrl
+    ? `${status.webUrl}/?token=skate`
+    : status?.webPort
+      ? `http://127.0.0.1:${status.webPort}/?token=skate`
+      : "http://127.0.0.1:<随机端口>/?token=skate";
 
   return (
     <div className="mt-4 space-y-3">
@@ -146,7 +154,11 @@ export function CapturePanel({ port, reentryPort }: { port: string; reentryPort:
                 {" · "}
               </>
             )}
-            {t("Web 界面 {url}", { url: status.webUrl })}
+            {t("抓包端口 127.0.0.1:{port}", { port: activePort })}
+            {" · "}
+            {t("Web 端口 {port}", { port: activeWebPort })}
+            {" · "}
+            {t("Web 界面 {url}", { url: status.webUrl || "—" })}
             {status.lastError ? ` · ${status.lastError}` : ""}
           </p>
         )}

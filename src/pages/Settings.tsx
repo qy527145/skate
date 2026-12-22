@@ -76,7 +76,7 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
     subscriptionRefreshMinutes: all.subscriptionRefreshMinutes || "0",
     kernel: all.kernel === "sing-box" ? "sing-box" : "mihomo",
     captureEnabled: all.captureEnabled === "1",
-    capturePort: all.capturePort || "8080",
+    capturePort: all.capturePort || "",
     captureReentryPort: all.captureReentryPort || "18081",
     captureProcesses: all.captureProcesses || "",
     captureDomains: all.captureDomains || "",
@@ -330,9 +330,12 @@ export function Settings() {
   });
 
   const saveCapture = async () => {
-    const port = Number(form.capturePort);
+    const rawPort = form.capturePort.trim();
+    const port = Number(rawPort);
     const reentry = Number(form.captureReentryPort);
-    if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    // An empty capture port means skate picks a random free port when
+    // mitmweb starts; a provided one must be a valid integer.
+    if (rawPort !== "" && (!Number.isInteger(port) || port <= 0 || port > 65535)) {
       setError(t("抓包监听端口需为 1–65535 的整数。"));
       return;
     }
@@ -340,14 +343,14 @@ export function Settings() {
       setError(t("回程代理端口需为 1–65535 的整数。"));
       return;
     }
-    if (port === reentry) {
+    if (rawPort !== "" && port === reentry) {
       setError(t("抓包监听端口与回程代理端口不能相同。"));
       return;
     }
     const running = !!status?.running;
     await persist(
       "capture",
-      { ...captureEntries(), capturePort: String(port), captureReentryPort: String(reentry) },
+      { ...captureEntries(), capturePort: rawPort, captureReentryPort: String(reentry) },
       true,
       running ? t("抓包设置已保存并生效") : t("抓包设置已保存，代理启动后生效"),
     );
@@ -788,7 +791,7 @@ export function Settings() {
               <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-ok/8 px-2.5 py-2 text-[12px] text-ok">
                 <Icon name="check" className="size-3.5 shrink-0" />
                 {t("抓包已生效：捕获流量发往 127.0.0.1:{port}，mitmproxy 上游指向 127.0.0.1:{reentry}。", {
-                  port: form.capturePort || "8080",
+                  port: String(form.capturePort || "随机端口"),
                   reentry: form.captureReentryPort || "18081",
                 })}
               </p>
@@ -796,21 +799,19 @@ export function Settings() {
             {form.captureEnabled && status?.running && !status?.capture && (
               <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-warn/8 px-2.5 py-2 text-[12px] text-warn">
                 <Icon name="alert" className="size-3.5 shrink-0" />
-                {t("抓包端口 127.0.0.1:{port} 未启动（mitmproxy 未监听），已回落到默认路由。", {
-                  port: form.capturePort || "8080",
-                })}
+                {t("抓包端口未启动（mitmproxy 未监听），已回落到默认路由。")}
               </p>
             )}
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <Field
                 label={t("mitmproxy / mitmweb 监听端口")}
-                hint={t("内核通过 HTTP 代理把捕获流量发到 127.0.0.1 的该端口，mitmweb 需监听此端口（Web 界面默认在 8081）。")}
+                hint={t("内核通过 HTTP 代理把捕获流量发到 127.0.0.1 的该端口。mitmweb 的监听端口与 Web 端口均由 skate 启动时在随机空闲端口范围内指定并通过 --listen-port / --web-port 显式传入，此处可留空。")}
               >
                 <PortInput
                   value={form.capturePort}
                   onChange={(value) => setForm((f) => ({ ...f, capturePort: value }))}
                   ariaLabel={t("mitmproxy / mitmweb 监听端口")}
-                  placeholder="8080"
+                  placeholder={t("留空则随机分配")}
                   prefix="127.0.0.1:"
                 />
               </Field>

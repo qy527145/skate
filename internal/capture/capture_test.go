@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -125,26 +126,55 @@ func TestStartReassignsOccupiedPorts(t *testing.T) {
 	if err := m.Start(script, occupied, reentry); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	// The fake exits immediately; check the ports chosen by Start before the
-	// process is reaped.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		m.mu.Lock()
-		p, w := m.port, m.webPort
-		m.mu.Unlock()
-		if p != occupied && p > 0 && w > 0 && w != occupied && w != reentry && w != p {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
 	m.mu.Lock()
 	p, w := m.port, m.webPort
 	m.mu.Unlock()
 	if p == occupied || p <= 0 {
-		t.Fatalf("effective port = %d, want reassigned from %d", p, occupied)
+		t.Fatalf("effective port = %d, want random port not %d", p, occupied)
 	}
-	if w == occupied || w == reentry || w == p {
-		t.Fatalf("web port = %d, must not collide with capture %d / reentry %d", w, p, reentry)
+	if w <= 0 || w == occupied || w == reentry || w == p {
+		t.Fatalf("web port = %d, must differ from capture %d / reentry %d / requested %d", w, p, reentry, occupied)
+	}
+	if p < EphemeralPortMin || w < EphemeralPortMin {
+		t.Fatalf("ports %d/%d must be in the ephemeral range", p, w)
+	}
+	_ = m.Stop()
+}
+
+func TestStartPassesExplicitRandomPorts(t *testing.T) {
+	m := NewManager()
+	script := filepath.Join(t.TempDir(), "mitmweb")
+	argsFile := filepath.Join(t.TempDir(), "args")
+	body := "#!/bin/sh\necho \"$@\" > " + argsFile + "\nexit 0\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(script, 8080, 18081); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	var args string
+	for time.Now().Before(deadline) {
+		if b, err := os.ReadFile(argsFile); err == nil && strings.TrimSpace(string(b)) != "" {
+			args = strings.TrimSpace(string(b))
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	m.mu.Lock()
+	p, w := m.port, m.webPort
+	m.mu.Unlock()
+	for _, want := range []string{
+		"--listen-port " + strconv.Itoa(p),
+		"--web-port " + strconv.Itoa(w),
+		"--mode upstream:http://127.0.0.1:18081",
+	} {
+		if !strings.Contains(args, want) {
+			t.Fatalf("mitmweb args missing %q: %q", want, args)
+		}
+	}
+	if p == 8080 || w == 8080 || p == 8081 || w == 8081 {
+		t.Fatalf("ports %d/%d must not use mitmweb defaults 8080/8081", p, w)
 	}
 	_ = m.Stop()
 }

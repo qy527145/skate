@@ -651,6 +651,13 @@ const EN: Record<string, string> = {
   "mitmweb 已启动：抓包端口 {port} 被占用，已改用 {actual}，Web 界面 {url}":
     "mitmweb started: capture port {port} was in use, switched to {actual}; web UI {url}",
   "mitmweb 已启动，Web 界面 {url}": "mitmweb started, web UI {url}",
+  "mitmweb 已启动：抓包端口 127.0.0.1:{port}，Web 界面 {url}":
+    "mitmweb started: capture port 127.0.0.1:{port}, web UI {url}",
+  "抓包端口 127.0.0.1:{port}": "Capture port 127.0.0.1:{port}",
+  "Web 端口 {port}": "Web port {port}",
+  "随机端口": "random port",
+  "随机空闲端口": "random free port",
+  "留空则随机分配": "Leave empty to pick a random port",
   "抓包": "Capture",
   "抓包（mitmproxy）": "Capture (mitmproxy)",
   "把命中范围的 TCP 流量（TUN 入站与代理端口入站）交给本机 mitmproxy 解密，再经回程端口回到 skate 按策略路由。":
@@ -660,8 +667,8 @@ const EN: Record<string, string> = {
   "对 TUN 入站和代理端口入站的 TCP 流量生效；关闭时不会改动内核配置。":
     "Applies to TCP traffic from the TUN inbound and the proxy port inbound; nothing changes in the core config while disabled.",
   "mitmproxy / mitmweb 监听端口": "mitmproxy / mitmweb listen port",
-  "内核通过 HTTP 代理把捕获流量发到 127.0.0.1 的该端口，mitmweb 需监听此端口（Web 界面默认在 8081）。":
-    "The core sends captured traffic via an HTTP proxy to this 127.0.0.1 port; mitmweb must listen here (its web UI defaults to 8081).",
+  "内核通过 HTTP 代理把捕获流量发到 127.0.0.1 的该端口。mitmweb 的监听端口与 Web 端口均由 skate 启动时在随机空闲端口范围内指定并通过 --listen-port / --web-port 显式传入，此处可留空。":
+    "The core sends captured traffic via an HTTP proxy to this 127.0.0.1 port. Both mitmweb's listen port and web port are chosen by skate from random free ephemeral ports and passed explicitly via --listen-port / --web-port; this field can be left empty.",
   "回程代理端口": "Reentry proxy port",
   "mitmproxy 的上游代理指向本机该端口；回程流量按当前策略路由，不会再次被抓包。":
     "Point mitmproxy's upstream proxy at this local port; reentry traffic follows the current strategy and is never captured again.",
