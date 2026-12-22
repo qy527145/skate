@@ -73,13 +73,15 @@ sing-box 的可选能力通过 Go 构建标记开启，标记列表维护在 `sc
 
 | 预设 | mihomo | sing-box |
 | --- | --- | --- |
-| 系统 DNS | `system` | 本地 DNS 服务（`type: local`） |
-| 防污染 | fake-ip + 国内/国外 fallback 分流 | TUN 模式：fake-ip + 国内域名走 ali/tencent UDP；非 TUN：DoH 解析（ali/tencent 直连 UDP，Cloudflare/Google DoH 作为默认出口），DoH 不可达时回落 ali/tencent UDP |
+| 系统 DNS | `system` | 本地 DNS 服务（`type: local`）；TUN 模式改用 ali/tencent DoT（223.5.5.5 / 1.12.12.12:853）做真实解析 |
+| 防污染 | fake-ip + 国内/国外 fallback 分流 | TUN 模式：fake-ip + 国内域名走 ali/tencent DoT（223.5.5.5 / 1.12.12.12:853，固定 IP + SNI）；非 TUN：DoH 解析（Cloudflare/Google DoH 作为默认出口，ali/tencent DoT 作为回落），DoH 不可达时回落 ali/tencent DoT |
 | 自定义 | 主服务器 + fallback 过滤 | 支持 `udp/tcp/tls/quic/https/http/dhcp` 与裸 IP/host 写法；域名上游自动引用本地解析器；**fallback 列表不生效**并在启动日志给出提示 |
 
-sing-box 下所有带域名的节点出站都会固定 `domain_resolver` 指向 DNS 块中的本地/明文上游（优先 `local`，其次 UDP/TCP 上游，不指向 fake-ip）。否则节点服务器域名会走 DNS 块的 `final`；防污染预设下 `final` 是 DoH，在拦截或阻断 DoH 的网络里会直接解析失败，导致所有节点不可用。
+sing-box 下所有带域名的节点出站都会固定 `domain_resolver` 指向 DNS 块中的本地/加密上游（优先 `local`，其次 UDP/TCP 上游，再次 `final` 的 DoT/DoH；不指向 fake-ip）。否则节点服务器域名会走 DNS 块的 `final`；防污染预设下 `final` 是 DoH，在拦截或阻断 DoH 的网络里会直接解析失败，导致所有节点不可用。
 
-TUN + 「系统 DNS / 防污染」的 fake-ip 模式下，非直连域名的 A/AAAA 查询由 fake-ip 池应答；其它查询类型（HTTPS/SVCB/TXT 等，fake-ip 无法应答）会追加一条规则，路由到经策略默认出口代理的 DoH 服务器 `remote`（`type: https`、`detour` 为默认代理组），避免这些查询落到 `final` 的国内 UDP 解析器而泄漏给本地 DNS/ISP。若策略默认出口是直连，则不生成 `remote`。
+sing-box 的「系统 DNS（TUN）/防污染」预设不使用明文 UDP 53：当网关本身跑透明代理并启用 fake-ip DNS 劫持（如 OpenWrt/OpenClash）时，内核发往任意公网 DNS 的明文 53 查询都会被网关截走并返回网关自己 fake-ip 池里的地址（同一 `198.18.0.0/15` 段，TTL 1），内核会把它们误认成自己的 fake-ip 记录而报 `missing fakeip record`，国内域名的真实解析也会失效。因此真实解析统一走 DoT（`type: tls`，`server` 使用 IP 字面量、`tls.server_name` 显式指定证书域名，无需 bootstrap 解析），端口 853 不受网关 53 劫持影响。
+
+TUN + 「系统 DNS / 防污染」的 fake-ip 模式下，非直连域名的 A/AAAA 查询由 fake-ip 池应答；其它查询类型（HTTPS/SVCB/TXT 等，fake-ip 无法应答）会追加一条规则，路由到经策略默认出口代理的 DoH 服务器 `remote`（`type: https`、`detour` 为默认代理组），避免这些查询落到 `final` 的国内解析器而泄漏给本地 DNS/ISP。若策略默认出口是直连，则不生成 `remote`。
 
 ## 验证与测试
 

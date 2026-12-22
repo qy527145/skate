@@ -468,8 +468,8 @@ func TestCompileSingBoxDNS(t *testing.T) {
 func TestCompileSingBoxNodeDomainResolverAndAntiPoisonFallback(t *testing.T) {
 	st, _ := strategy.Builtin(strategy.BuiltinGlobalID)
 
-	// Non-TUN anti-poison: DoH first, local UDP fallback rule so a blocked or
-	// intercepted DoH endpoint does not break resolution.
+	// Non-TUN anti-poison: DoH first with encrypted domestic fallback (DoT,
+	// never plain UDP 53, which a gateway fake-ip hijack can intercept).
 	opts := singBoxOpts(t)
 	opts.DNS = &DNSConfig{Preset: "anti-poison"}
 	res, err := CompileStrategy(st, testNodes(), opts)
@@ -489,14 +489,19 @@ func TestCompileSingBoxNodeDomainResolverAndAntiPoisonFallback(t *testing.T) {
 	if last["action"] != "route" || last["server"] != "ali" {
 		t.Fatalf("anti-poison fallback rule = %#v, want route to ali", last)
 	}
+	antiTypes := dnsServerTypesJSON(dns)
+	for _, tag := range []string{"ali", "tencent"} {
+		if antiTypes[tag] != "tls" {
+			t.Fatalf("anti-poison server %s type = %q, want tls", tag, antiTypes[tag])
+		}
+	}
 	var seenResolver int
 	for _, raw := range root["outbounds"].([]any) {
 		ob := raw.(map[string]any)
 		if ob["type"] == "http" && ob["server"] == "proxy.test" {
-			types := dnsServerTypesJSON(dns)
 			tag, _ := ob["domain_resolver"].(string)
-			if tag != "ali" || types[tag] != "udp" {
-				t.Fatalf("node outbound domain_resolver = %v, want ali (udp)", ob["domain_resolver"])
+			if tag != "cf" || antiTypes[tag] != "https" {
+				t.Fatalf("node outbound domain_resolver = %v, want cf (https)", ob["domain_resolver"])
 			}
 			seenResolver++
 		}
@@ -505,8 +510,8 @@ func TestCompileSingBoxNodeDomainResolverAndAntiPoisonFallback(t *testing.T) {
 		t.Fatalf("node outbounds with domain_resolver = %d, want 2", seenResolver)
 	}
 
-	// TUN fake-ip presets pin nodes to a local UDP resolver instead of the
-	// fake-ip pool.
+	// TUN fake-ip presets pin nodes to an encrypted real resolver instead of
+	// the fake-ip pool.
 	for _, preset := range []string{"system", "anti-poison"} {
 		opts := singBoxOpts(t)
 		opts.TUN = true
@@ -517,6 +522,11 @@ func TestCompileSingBoxNodeDomainResolverAndAntiPoisonFallback(t *testing.T) {
 		}
 		root := parseSingBoxJSON(t, res.Config)
 		types := dnsServerTypesJSON(root["dns"].(map[string]any))
+		for tag, typ := range types {
+			if typ == "udp" || typ == "tcp" {
+				t.Fatalf("%s: TUN dns server %s uses plain %s (port 53 can be hijacked)", preset, tag, typ)
+			}
+		}
 		for _, raw := range root["outbounds"].([]any) {
 			ob := raw.(map[string]any)
 			if ob["type"] != "http" || ob["server"] != "proxy.test" {

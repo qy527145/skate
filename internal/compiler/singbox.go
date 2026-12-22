@@ -511,7 +511,7 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 	if strings.EqualFold(st.Final.Type, model.ActionProxy) && finalTarget != "" {
 		dnsProxyOutbound = finalTarget
 	}
-	dnsBlock, dnsWarn, err := singBoxDNS(dnsCfg, tunDNS, opts.SystemDNS, dnsProxyOutbound)
+	dnsBlock, dnsWarn, err := singBoxDNS(dnsCfg, tunDNS, dnsProxyOutbound)
 	if err != nil {
 		return nil, err
 	}
@@ -1422,10 +1422,45 @@ func tunFakeIPDNSServers(realServers []map[string]any) []map[string]any {
 	return append(servers, realServers...)
 }
 
+// domesticDoTServers returns the two domestic resolvers used for real
+// (non-fake-ip) DNS resolution, spoken over DoT instead of plain UDP 53.
+//
+// A gateway that runs a transparent proxy with fake-ip DNS hijacking (for
+// example OpenWrt/OpenClash) intercepts every plain port-53 query and answers
+// with its own fake-ip addresses in the same 198.18.0.0/15 range. The kernel
+// then mistakes those answers for its own fake-ip pool and rejects the
+// connections with "missing fakeip record". DoT on 853 bypasses that hijack.
+//
+// Both endpoints use an IP literal for "server" and an explicit TLS
+// server_name so no bootstrap resolution is needed (which would itself be
+// hijacked) and the certificate still verifies.
+func domesticDoTServers(tags ...string) []map[string]any {
+	aliTag, tencentTag := "ali", "tencent"
+	if len(tags) >= 2 {
+		aliTag, tencentTag = tags[0], tags[1]
+	}
+	return []map[string]any{
+		{
+			"type":        "tls",
+			"tag":         aliTag,
+			"server":      "223.5.5.5",
+			"server_port": 853,
+			"tls":         map[string]any{"enabled": true, "server_name": "dns.alidns.com"},
+		},
+		{
+			"type":        "tls",
+			"tag":         tencentTag,
+			"server":      "1.12.12.12",
+			"server_port": 853,
+			"tls":         map[string]any{"enabled": true, "server_name": "dot.pub"},
+		},
+	}
+}
+
 // singBoxDNS converts the shared DNS preset into the sing-box 1.12+ DNS
 // server format. When tunDNS is non-nil (TUN mode with system/anti-poison
 // preset), non-direct domains are answered from a fake-ip pool.
-func singBoxDNS(cfg *DNSConfig, tunDNS *singBoxTunDNS, systemDNS []string, proxyOutbound string) (map[string]any, string, error) {
+func singBoxDNS(cfg *DNSConfig, tunDNS *singBoxTunDNS, proxyOutbound string) (map[string]any, string, error) {
 	if cfg == nil {
 		return nil, "", nil
 	}
@@ -1436,20 +1471,12 @@ func singBoxDNS(cfg *DNSConfig, tunDNS *singBoxTunDNS, systemDNS []string, proxy
 	switch preset {
 	case "system":
 		if tunDNS != nil {
-			upstreams := uniqueStrings(systemDNS)
-			if len(upstreams) == 0 {
-				upstreams = []string{"223.5.5.5", "119.29.29.29"}
-			}
-			realServers := make([]map[string]any, 0, len(upstreams))
-			realTag := ""
-			for i, server := range upstreams {
-				tag := fmt.Sprintf("sys-%d", i+1)
-				if realTag == "" {
-					realTag = tag
-				}
-				realServers = append(realServers, map[string]any{"type": "udp", "tag": tag, "server": server})
-			}
-			return tunFakeIPDNSBlock(realServers, tunDNS, realTag, proxyOutbound), "", nil
+			// The OS resolver usually points at the gateway, which under a
+			// router-side fake-ip hijack only returns foreign fake-ip answers.
+			// Resolve real IPs over encrypted domestic DNS instead; tags stay
+			// sys-N so the compiled rules look the same as before.
+			realServers := domesticDoTServers("sys-1", "sys-2")
+			return tunFakeIPDNSBlock(realServers, tunDNS, "sys-1", proxyOutbound), "", nil
 		}
 		return map[string]any{
 			"servers": []map[string]any{{"type": "local", "tag": "local"}},
@@ -1457,18 +1484,13 @@ func singBoxDNS(cfg *DNSConfig, tunDNS *singBoxTunDNS, systemDNS []string, proxy
 		}, "", nil
 	case "anti-poison":
 		if tunDNS != nil {
-			real := []map[string]any{
-				{"type": "udp", "tag": "ali", "server": "223.5.5.5"},
-				{"type": "udp", "tag": "tencent", "server": "119.29.29.29"},
-			}
-			return tunFakeIPDNSBlock(real, tunDNS, "ali", proxyOutbound), "sing-box 的防污染 DNS 在 TUN 模式下使用 fake-ip 地址池，国内域名由 223.5.5.5/119.29.29.29 解析", nil
+			real := domesticDoTServers()
+			return tunFakeIPDNSBlock(real, tunDNS, "ali", proxyOutbound), "sing-box 的防污染 DNS 在 TUN 模式下使用 fake-ip 地址池，国内域名由阿里/腾讯 DoT（223.5.5.5、1.12.12.12）解析", nil
 		}
-		servers := []map[string]any{
-			{"type": "udp", "tag": "ali", "server": "223.5.5.5"},
-			{"type": "udp", "tag": "tencent", "server": "119.29.29.29"},
-			{"type": "https", "tag": "cf", "server": "1.1.1.1", "tls": map[string]any{"enabled": true, "server_name": "cloudflare-dns.com"}},
-			{"type": "https", "tag": "google", "server": "8.8.8.8", "tls": map[string]any{"enabled": true, "server_name": "dns.google"}},
-		}
+		servers := append(domesticDoTServers(),
+			map[string]any{"type": "https", "tag": "cf", "server": "1.1.1.1", "tls": map[string]any{"enabled": true, "server_name": "cloudflare-dns.com"}},
+			map[string]any{"type": "https", "tag": "google", "server": "8.8.8.8", "tls": map[string]any{"enabled": true, "server_name": "dns.google"}},
+		)
 		return map[string]any{
 			"servers": servers,
 			"final":   "cf",
