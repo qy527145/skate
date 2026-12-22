@@ -2,6 +2,9 @@
 // Runs the mygo CLI with the build tags and CGO setting needed by the embedded
 // sing-box core.
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { binaryPath } from "mygo-cli";
 import {
   SINGBOX_BASE_TAGS,
@@ -25,10 +28,23 @@ if (!/(^|\s)-ldflags=/.test(flags)) {
   flags = `${flags} -ldflags=-s -w`;
 }
 
-const child = spawn(binaryPath(), args, {
-  stdio: "inherit",
-  env: { ...process.env, GOFLAGS: flags, CGO_ENABLED: cgo },
-});
+const env = { ...process.env, GOFLAGS: flags, CGO_ENABLED: cgo };
+const command = args[0];
+
+// `mygo dev` 每次启动都会先编译一个临时二进制来生成 src/mygo.ts（约 15s），
+// 且构建时用裸 `-ldflags` 覆盖 GOFLAGS 导致产物不带 -s -w。
+// .mygo/mygo-fast 是打过补丁的 CLI：构建时补上 -s -w，并在 SKIP_DEV_GENERATE=1
+// 时跳过绑定生成。绑定改动后跑 `bun run generate` 即可。
+let binary = binaryPath();
+if (command === "dev") {
+  const fast = join(dirname(fileURLToPath(import.meta.url)), "..", ".mygo", "mygo-fast");
+  if (existsSync(fast)) {
+    binary = fast;
+    if (env.SKIP_DEV_GENERATE === undefined) env.SKIP_DEV_GENERATE = "1";
+  }
+}
+
+const child = spawn(binary, args, { stdio: "inherit", env });
 child.on("error", (err) => {
   console.error(err);
   process.exit(1);
