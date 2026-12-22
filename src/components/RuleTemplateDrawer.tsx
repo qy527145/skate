@@ -44,7 +44,7 @@ export function RuleTemplateDrawer({
   const [templates, setTemplates] = useState<RuleTemplate[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("all");
-  const [position, setPosition] = useState<"last" | "first">("last");
+  const [position, setPosition] = useState<"last" | "first">("first");
   const [copyBuiltin, setCopyBuiltin] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

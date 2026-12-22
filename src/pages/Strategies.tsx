@@ -150,31 +150,28 @@ function RuleCard({
         onDrop(pos);
       }}
       className={cn(
-        "relative scroll-mt-28 rounded-xl border bg-panel shadow-card transition-[border-color,opacity,box-shadow]",
-        errors.size > 0 ? "border-danger/50" : "border-line",
-        expanded && "border-accent/40",
+        "relative scroll-mt-28 transition-[background-color,opacity]",
         dragging && "opacity-45",
-        dropPos && "border-accent/60",
+        errors.size > 0
+          ? "bg-danger/[0.04]"
+          : expanded
+            ? "bg-panel-2/30"
+            : "bg-panel hover:bg-panel-2/40",
       )}
     >
       {dropPos && (
         <div
           aria-hidden="true"
           className={cn(
-            "pointer-events-none absolute right-1 left-1 z-10 h-[3px] rounded-full bg-accent shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_22%,transparent)]",
-            dropPos === "before" ? "-top-[6px]" : "-bottom-[6px]",
+            "pointer-events-none absolute right-0 left-0 z-10 h-[3px] bg-accent shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_22%,transparent)]",
+            dropPos === "before" ? "top-0" : "bottom-0",
           )}
         >
-          <span
-            className={cn(
-              "absolute top-1/2 left-0 size-2.5 -translate-y-1/2 rounded-full border-2 border-bg bg-accent",
-              dropPos === "before" ? "-left-1" : "-right-1",
-            )}
-          />
+          <span className="absolute top-1/2 left-2 size-2.5 -translate-y-1/2 rounded-full border-2 border-bg bg-accent" />
         </div>
       )}
       <div
-        className="flex items-center gap-1 px-2.5 py-2"
+        className="flex items-center gap-1 px-3 py-2"
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -198,7 +195,11 @@ function RuleCard({
         <span
           className={cn(
             "grid size-6 shrink-0 place-items-center rounded-md font-mono text-[10px] font-semibold",
-            rule.enabled ? "border border-accent/25 bg-accent/10 text-accent" : "bg-panel-2 text-faint",
+            errors.size > 0
+              ? "border border-danger/35 bg-danger/10 text-danger"
+              : rule.enabled
+                ? "border border-accent/25 bg-accent/10 text-accent"
+                : "bg-panel-2 text-faint",
           )}
         >
           {index + 1}
@@ -414,6 +415,17 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
     },
     [draft, loadList],
   );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (dirty && !busy) void save();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dirty, busy, save]);
 
   const activate = useCallback(async () => {
     if (!selectedID) return;
@@ -635,13 +647,13 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
       return {
         ...s,
         rules: [
-          ...s.rules,
           {
             id,
             enabled: true,
             match: emptyMatch("domain_suffix"),
             action: defaultGroup ? { type: "proxy", groupId: defaultGroup } : { type: "direct" },
           },
+          ...s.rules,
         ],
       };
     });
@@ -719,9 +731,21 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[248px_minmax(0,1fr)]">
         {/* Strategy list */}
         <aside className="space-y-1.5 lg:sticky lg:top-6 lg:self-start">
-          <div className="flex items-center justify-between px-1 pb-1">
-            <span className="text-[12px] font-medium text-muted">{t("路由策略库")}</span>
-            <span className="font-mono text-[11px] text-faint tabular-nums">{list.length}</span>
+          <div className="flex items-center justify-between gap-2 px-1 pb-1">
+            <span className="text-[12px] font-medium text-muted">
+              {t("路由策略库")}
+              <span className="ml-1.5 font-mono text-[11px] font-normal text-faint tabular-nums">{list.length}</span>
+            </span>
+            <button
+              type="button"
+              disabled={busy || !selectedID}
+              onClick={() => void copyStrategy()}
+              title={t("复制为新路由策略")}
+              className={smallBtnCls + " " + smBtn}
+            >
+              <Icon name="copy" className="size-3" />
+              {t("复制")}
+            </button>
           </div>
           {list.map((s) => {
             const selected = s.id === selectedID;
@@ -732,7 +756,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
                 onClick={() => void switchStrategy(s.id)}
                 aria-current={selected ? "true" : undefined}
                 className={cn(
-                  "relative w-full overflow-hidden rounded-xl border p-3 text-left transition-[border-color,background-color] duration-150",
+                  "relative w-full overflow-hidden rounded-xl border p-3 text-left transition-[border-color,background-color] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-accent/60",
                   selected
                     ? "border-accent/50 bg-accent/[0.07]"
                     : "border-line bg-panel hover:border-accent/30 hover:bg-panel-2/50",
@@ -767,10 +791,6 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
               </button>
             );
           })}
-          <p className="flex items-start gap-1.5 px-1 pt-1 text-[11px] leading-relaxed text-faint">
-            <Icon name="info" className="mt-0.5 size-3.5 shrink-0" />
-            {t("想创建自定义路由策略？在右侧点「更多」→「复制为新路由策略」。")}
-          </p>
         </aside>
 
         {/* Editor */}
@@ -816,7 +836,13 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
                       {dirty ? t("保存并激活") : t("激活")}
                     </button>
                   )}
-                  <button type="button" disabled={busy || !dirty} onClick={() => void save()} className={primaryBtnCls}>
+                  <button
+                    type="button"
+                    disabled={busy || !dirty}
+                    onClick={() => void save()}
+                    className={primaryBtnCls}
+                    title={t("保存（⌘S / Ctrl+S）")}
+                  >
                     {busy ? <Spinner className="border-white/40 border-t-white" /> : <Icon name="check" className="size-3.5" />}
                     {busy ? t("处理中…") : t("保存")}
                   </button>
@@ -896,26 +922,20 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
                   {draft.rules.length}
                 </span>
               </h3>
-              <button
-                type="button"
-                onClick={() => onNavigate?.("groups")}
-                className={cn(smallBtnCls, smBtn, "ml-auto")}
-              >
-                <Icon name="layers" className="size-3" />
-                {t("管理代理组")}
-              </button>
-              <button
-                type="button"
-                onClick={() => setTemplateOpen(true)}
-                className={cn(smallBtnCls, smBtn)}
-              >
-                <Icon name="layers" className="size-3" />
-                {t("从模板添加规则")}
-              </button>
-              <button type="button" onClick={addRule} className={cn(primaryBtnCls, smBtn)}>
-                <Icon name="plus" className="size-3.5" />
-                {t("添加规则")}
-              </button>
+              <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                <button type="button" onClick={() => onNavigate?.("groups")} className={smallBtnCls}>
+                  <Icon name="layers" className="size-3.5" />
+                  {t("管理代理组")}
+                </button>
+                <button type="button" onClick={() => setTemplateOpen(true)} className={smallBtnCls}>
+                  <Icon name="layers" className="size-3.5" />
+                  {t("从模板添加规则")}
+                </button>
+                <button type="button" onClick={addRule} className={primaryBtnCls}>
+                  <Icon name="plus" className="size-3.5" />
+                  {t("添加规则")}
+                </button>
+              </div>
             </div>
 
             <RuleTemplateDrawer
@@ -938,8 +958,8 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
               }}
             />
 
-            <p className="flex items-start gap-1.5 rounded-xl border border-line bg-panel-2/30 px-3 py-2 text-[12px] leading-relaxed text-muted">
-              <Icon name="info" className="mt-0.5 size-3.5 shrink-0 text-faint" />
+            <p className="flex items-start gap-1.5 px-1 text-[11px] leading-relaxed text-faint">
+              <Icon name="info" className="mt-0.5 size-3.5 shrink-0" />
               {t("规则从上到下依次匹配，命中第一条后按它的动作转发；拖动左侧 ⋮⋮ 到目标规则上沿或下沿，可插到它前面或后面。出口可选择任意代理组。")}
             </p>
 
@@ -952,10 +972,25 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
                     onChange={(e) => setRuleQuery(e.target.value)}
                     placeholder={t("搜索规则（域名、关键词、动作…）")}
                     aria-label={t("搜索规则（域名、关键词、动作…）")}
-                    className={cn(inputCls, "h-8 py-0 pl-8 text-[12px]")}
+                    className={cn(inputCls, "h-8 py-0 pr-8 pl-8 text-[12px]")}
                   />
+                  {ruleQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setRuleQuery("")}
+                      aria-label={t("清除搜索")}
+                      className="absolute top-1/2 right-2 grid size-5 -translate-y-1/2 place-items-center rounded text-faint transition-colors hover:bg-panel-2 hover:text-fg"
+                    >
+                      <Icon name="x" className="size-3" />
+                    </button>
+                  )}
                 </div>
-                <Select value={ruleAction} onChange={(e) => setRuleAction(e.target.value)} aria-label={t("全部动作")}>
+                <Select
+                  value={ruleAction}
+                  onChange={(e) => setRuleAction(e.target.value)}
+                  aria-label={t("全部动作")}
+                  className="w-28 [&_select]:h-8 [&_select]:text-[12px]"
+                >
                   <option value="all">{t("全部动作")}</option>
                   <option value="proxy">{t("走代理组")}</option>
                   <option value="direct">{t("直连")}</option>
@@ -969,42 +1004,42 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
               </div>
             )}
 
-            <div className="space-y-2">
-              {draft.rules.length === 0 && (
-                <div className="rounded-[var(--radius-card)] border border-dashed border-line bg-panel/40 p-8 text-center text-[13px] text-muted">
-                  {t("还没有规则，所有流量都会使用下面的默认出口。")}
-                </div>
-              )}
-              {draft.rules.length > 0 && visibleRules.length === 0 && (
-                <div className="rounded-[var(--radius-card)] border border-dashed border-line p-6 text-center text-[12px] text-muted">
-                  {t("没有符合筛选条件的规则。")}
-                </div>
-              )}
-              {visibleRules.map(({ rule: r, index: i }) => (
-                <RuleCard
-                  key={r.id || i}
-                  rule={r}
-                  index={i}
-                  total={draft.rules.length}
-                  groups={groups}
-                  expanded={expandedRule === r.id}
-                  onToggleExpand={() => setExpandedRule(expandedRule === r.id ? null : r.id)}
-                  onChange={(nr) => setRule(i, nr)}
-                  onRemove={() => removeRule(i)}
-                  onDuplicate={() => duplicateRule(i)}
-                  onMove={(dir) => moveRule(i, dir)}
-                  onDragStart={() => setDragRuleIndex(i)}
-                  onDragEnd={() => setDragRuleIndex(null)}
-                  onDrop={(position) => {
-                    dropRule(i, position);
-                    setDragRuleIndex(null);
-                  }}
-                  dragging={dragRuleIndex === i}
-                  dragActive={dragRuleIndex !== null}
-                  errors={groupedErrors.get(i) ?? new Set<string>()}
-                />
-              ))}
-            </div>
+            {draft.rules.length === 0 ? (
+              <div className="rounded-[var(--radius-card)] border border-dashed border-line bg-panel/40 p-8 text-center text-[13px] text-muted">
+                {t("还没有规则，所有流量都会使用下面的默认出口。")}
+              </div>
+            ) : visibleRules.length === 0 ? (
+              <div className="rounded-[var(--radius-card)] border border-dashed border-line p-6 text-center text-[12px] text-muted">
+                {t("没有符合筛选条件的规则。")}
+              </div>
+            ) : (
+              <div className="divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
+                {visibleRules.map(({ rule: r, index: i }) => (
+                  <RuleCard
+                    key={r.id || i}
+                    rule={r}
+                    index={i}
+                    total={draft.rules.length}
+                    groups={groups}
+                    expanded={expandedRule === r.id}
+                    onToggleExpand={() => setExpandedRule(expandedRule === r.id ? null : r.id)}
+                    onChange={(nr) => setRule(i, nr)}
+                    onRemove={() => removeRule(i)}
+                    onDuplicate={() => duplicateRule(i)}
+                    onMove={(dir) => moveRule(i, dir)}
+                    onDragStart={() => setDragRuleIndex(i)}
+                    onDragEnd={() => setDragRuleIndex(null)}
+                    onDrop={(position) => {
+                      dropRule(i, position);
+                      setDragRuleIndex(null);
+                    }}
+                    dragging={dragRuleIndex === i}
+                    dragActive={dragRuleIndex !== null}
+                    errors={groupedErrors.get(i) ?? new Set<string>()}
+                  />
+                ))}
+              </div>
+            )}
 
             <section
               id="final-card"
