@@ -360,6 +360,46 @@ func (h *helperRuntime) Stop() error {
 	return kernelhost.StopKernel(h.controlAddr, h.controlSecret)
 }
 
+// StopStaleKernel stops a kernel that is still running inside the helper even
+// if this runtime did not start it. A previous app session can leave one
+// behind when it is killed before graceful shutdown (for example `mygo dev`
+// hot reload terminates the app): that kernel keeps listening on the mixed
+// port and keeps TUN routes, so the next start must release it before probing
+// its own mixed port.
+func (h *helperRuntime) StopStaleKernel() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.proc != nil && h.proc.Exited() {
+		return nil
+	}
+	if h.controlAddr == "" {
+		return nil
+	}
+	if h.proc == nil {
+		// Adopted resident helper: only reachable while it answers ping.
+		if kernelhost.Ping(h.controlAddr, h.controlSecret, 300*time.Millisecond) != nil {
+			return nil
+		}
+	} else if err := h.waitControlUpLocked(h.proc); err != nil {
+		return err
+	}
+	err := kernelhost.StopKernel(h.controlAddr, h.controlSecret)
+	// On Unix the helper re-execs into idle mode after stopping the kernel and
+	// rebinds its control listener; wait until it answers again before the
+	// caller reloads a config into it.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if kernelhost.Ping(h.controlAddr, h.controlSecret, 200*time.Millisecond) == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	h.running = false
+	h.probePort = 0
+	h.lastGoodCfg = nil
+	return err
+}
+
 // Terminate stops the kernel and exits the helper process. Used when the
 // helper will no longer be reused (runtime switch, app shutdown).
 func (h *helperRuntime) Terminate() error {

@@ -827,6 +827,16 @@ func (r *runtimeManager) startLocked(strategyID string, systemProxy bool, prefer
 			return r.status(), err
 		}
 	}
+	// A helper adopted at startup (or kept from a previous run) may still be
+	// running a kernel from before: `mygo dev` hot reload kills the app
+	// without running shutdown, leaving the kernel (and its mixed port and TUN
+	// routes) alive in the resident helper. Stop it before probing the port,
+	// otherwise the probe sees our own listener and reports it busy.
+	if h, ok := r.runtimePtr().(*helperRuntime); ok {
+		if err := h.StopStaleKernel(); err != nil && r.core.logs != nil {
+			r.core.logs.app("warn", "清理残留内核失败：%v", err)
+		}
+	}
 	preferred := preferredPort
 	if preferred <= 0 {
 		preferred = parsePortSetting(r.core, settingMixedPort, mihomo.DefaultMixedPort)

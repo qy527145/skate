@@ -309,12 +309,17 @@ func serveControl(ln net.Listener, state *hostState, spec Spec, stopCh chan<- st
 				state.disableSystemDNS()
 				writeControlResponse(c, nil)
 			case "stop-kernel":
+				wasRunning := state.running
 				err := state.stopKernel()
 				if err != nil {
 					log.Printf("停止内核失败：%v", err)
 				}
 				writeControlResponse(c, err)
-				if err == nil {
+				// Only switch to idle mode when a kernel was actually running;
+				// a stop-kernel sent to an already idle helper (for example to
+				// clear a kernel left by a killed previous app session) must
+				// not drop the control listener it is serving this request on.
+				if err == nil && wasRunning {
 					select {
 					case reexecCh <- struct{}{}:
 					default:

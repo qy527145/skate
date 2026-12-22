@@ -359,6 +359,88 @@ func TestNewHelperRuntimeAdoptsResidentHelper(t *testing.T) {
 	}
 }
 
+// A developer hot reload (`mygo dev`) kills the app before graceful shutdown,
+// leaving the resident helper's kernel running: it still owns the mixed port
+// and TUN routes. The next session adopts that helper, and starting the proxy
+// must release the stale kernel instead of failing its own port probe.
+func TestStartReleasesStaleHelperKernelOnMixedPort(t *testing.T) {
+	requireSingBox(t)
+	if IsElevated() {
+		t.Skip("running as root; embedded backend is used")
+	}
+	core, _ := newRuntimeTestCore(t)
+	if err := core.setSetting(settingKernel, compiler.KernelSingBox); err != nil {
+		t.Fatal(err)
+	}
+	mixedPort := freePortForTest(t)
+	if err := core.setSetting(settingMixedPort, fmt.Sprint(mixedPort)); err != nil {
+		t.Fatal(err)
+	}
+	oldLauncher := helperLauncher
+	helperLauncher = testHelperLauncher(t)
+	t.Cleanup(func() { helperLauncher = oldLauncher })
+
+	// Previous session: a helper is running a kernel on the configured port.
+	oldCtrl := fmt.Sprintf("127.0.0.1:%d", freePortForTest(t))
+	st, _ := strategy.Builtin(strategy.BuiltinGlobalID)
+	n := node.Node{ID: "n1", Name: "节点 A", Protocol: node.ProtoHTTP, Server: "proxy.test", Port: 8080, Enabled: true}
+	res, err := compiler.CompileStrategy(st, []node.Node{n}, compiler.Options{
+		MixedPort:  mixedPort,
+		ProbePort:  freePortForTest(t),
+		Controller: oldCtrl,
+		Secret:     "old-secret",
+		Kernel:     compiler.KernelSingBox,
+		GeoDir:     filepath.Join(core.dataDir, "geo"),
+		RuleSetDir: filepath.Join(core.dataDir, "rulesets"),
+	})
+	if err != nil {
+		t.Fatalf("compile stale config: %v", err)
+	}
+	hOld, err := newHelperRuntime(compiler.KernelSingBox, filepath.Join(core.dataDir, compiler.KernelSingBox), oldCtrl, "old-secret", core.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hOld.launch = testHelperLauncher(t)
+	hOld.launchTimeout = 20 * time.Second
+	if err := hOld.Start(res.Config); err != nil {
+		t.Fatalf("start stale helper kernel: %v", err)
+	}
+	t.Cleanup(func() { _ = hOld.Terminate() })
+	readyCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	err = hOld.WaitReady(readyCtx)
+	cancel()
+	if err != nil {
+		t.Fatalf("stale kernel not ready: %v", err)
+	}
+	if mihomo.PortAvailable(mixedPort) {
+		t.Fatalf("stale helper kernel should hold mixed port %d", mixedPort)
+	}
+
+	// New session adopts the resident helper whose kernel is still running.
+	r := core.rtm
+	r.opMu.Lock()
+	rt, err := r.ensureRuntimeForLocked(compiler.KernelSingBox, backendHelper)
+	r.opMu.Unlock()
+	if err != nil {
+		t.Fatalf("adopt helper: %v", err)
+	}
+	if _, ok := rt.(*helperRuntime); !ok {
+		t.Fatalf("runtime = %T, want *helperRuntime", rt)
+	}
+
+	svc := NewRuntimeService(core)
+	status, err := svc.Start(strategy.BuiltinGlobalID, false)
+	if err != nil {
+		t.Fatalf("start after hot reload: %v", err)
+	}
+	if !status.Running || status.MixedPort != mixedPort {
+		t.Fatalf("status after start = %+v, want running on port %d", status, mixedPort)
+	}
+	if _, err := svc.Stop(); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+}
+
 func TestHelperRuntimeUsesServiceLauncher(t *testing.T) {
 	tmp := t.TempDir()
 	controller := fmt.Sprintf("127.0.0.1:%d", freePortForTest(t))
