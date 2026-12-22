@@ -714,6 +714,8 @@ const EN: Record<string, string> = {
     "Matched TCP traffic (from both the TUN inbound and the proxy port inbound) is handed to a local mitmproxy for decryption and returns through the reentry port to be routed by skate's strategy.",
   "保存抓包设置": "Save capture settings",
   "启用抓包": "Enable capture",
+  "对 TUN 入站和代理端口入站的 TCP 流量生效；开启时会自动启动 mitmweb，关闭时自动停止。抓包端口与回程端口由 skate 自动随机分配，无需配置。":
+    "Applies to TCP traffic from the TUN inbound and the proxy port inbound; enabling starts mitmweb automatically and disabling stops it. Capture and reentry ports are allocated randomly by skate; no port configuration is needed.",
   "对 TUN 入站和代理端口入站的 TCP 流量生效；关闭时不会改动内核配置。抓包端口与回程端口由 skate 自动随机分配，无需配置。":
     "Applies to TCP traffic from the TUN inbound and the proxy port inbound; nothing changes in the core config while disabled. Capture and reentry ports are allocated randomly by skate; no port configuration is needed.",
   "抓包进程名（每行一个，可选）": "Capture process names (one per line, optional)",

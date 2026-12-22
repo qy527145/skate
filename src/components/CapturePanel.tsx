@@ -55,28 +55,6 @@ export function CapturePanel({
     }
   };
 
-  const start = async () => {
-    setBusy("start");
-    setError(null);
-    setNotice(null);
-    try {
-      const st = await CaptureService.start();
-      setStatus(st);
-      const webURL = st.webUrl || (st.webPort ? `http://127.0.0.1:${st.webPort}` : "");
-      setNotice(
-        t("mitmweb 已启动：抓包端口 127.0.0.1:{port}，Web 界面 {url}", {
-          port: String(st.port),
-          url: webURL,
-        }),
-      );
-    } catch (e) {
-      setError(errorMessage(e));
-      await refresh();
-    } finally {
-      setBusy(null);
-    }
-  };
-  const stop = () => act("stop", () => CaptureService.stop(), t("mitmweb 已停止"));
   const installCA = () =>
     act("install", () => CaptureService.installCA(), t("mitmproxy CA 证书已加入受信任根证书"));
   const uninstallCA = async () => {
@@ -126,23 +104,6 @@ export function CapturePanel({
           )}
           {status && !status.mitmwebFound && !status.listening && <Badge tone="warn">{t("未找到 mitmweb")}</Badge>}
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            {status?.running ? (
-              <button type="button" disabled={busy !== null} onClick={() => void stop()} className={cn(dangerBtnCls, smBtn)}>
-                {busy === "stop" ? <Spinner className="size-3" /> : <Icon name="stop" className="size-3" />}
-                {t("停止 mitmweb")}
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={busy !== null || !status?.mitmwebFound || status?.listening}
-                onClick={() => void start()}
-                className={cn(primaryBtnCls, smBtn)}
-                title={!status?.mitmwebFound ? t("未检测到 mitmweb，请先安装 mitmproxy") : undefined}
-              >
-                {busy === "start" ? <Spinner className="border-white/40 border-t-white" /> : <Icon name="play" className="size-3" />}
-                {t("启动 mitmweb")}
-              </button>
-            )}
             {status?.listening && (
               <CopyButton text={webURL} label={t("复制 Web 界面地址（含令牌）")} />
             )}

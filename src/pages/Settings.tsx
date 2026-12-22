@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Channel } from "mygo-runtime";
 import {
   AppService,
+  CaptureService,
   DataService,
   DesktopService,
   RuntimeService,
@@ -516,10 +517,26 @@ export function Settings() {
     setError(null);
     setNotice(null);
     try {
-      const st = await RuntimeService.setCapture(next);
-      setStatus(st);
+      if (status?.running) {
+        // Enabling starts the managed mitmweb; disabling stops it.
+        const st = await RuntimeService.setCaptureAndMitmweb(next);
+        setStatus(st);
+      } else {
+        await SettingsService.set("captureEnabled", next ? "1" : "0");
+        const st = await RuntimeService.status();
+        setStatus(st);
+        if (next) {
+          try {
+            await CaptureService.start();
+          } catch (e) {
+            setError(errorMessage(e));
+          }
+        } else {
+          await CaptureService.stop().catch(() => {});
+        }
+      }
       setNotice(
-        st.running ? t("抓包设置已保存并生效") : t("抓包设置已保存，代理启动后生效"),
+        status?.running ? t("抓包设置已保存并生效") : t("抓包设置已保存，代理启动后生效"),
       );
     } catch (e) {
       setForm((f) => ({ ...f, captureEnabled: prev }));
@@ -1014,7 +1031,7 @@ export function Settings() {
               <ToggleRow
                 icon="search"
                 title={t("启用抓包")}
-                description={t("对 TUN 入站和代理端口入站的 TCP 流量生效；关闭时不会改动内核配置。抓包端口与回程端口由 skate 自动随机分配，无需配置。")}
+                description={t("对 TUN 入站和代理端口入站的 TCP 流量生效；开启时自动启动 mitmweb，关闭时自动停止。抓包端口与回程端口由 skate 自动随机分配，无需配置。")}
               >
                 <Toggle
                   checked={form.captureEnabled}
