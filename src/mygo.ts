@@ -9,6 +9,14 @@ export interface Action {
   groupId?: string;
 }
 
+export interface CAStatus {
+  supported: boolean;
+  certPath?: string;
+  certExists: boolean;
+  trusted: boolean;
+  error?: string;
+}
+
 export interface Candidate {
   nodeId: string;
   name: string;
@@ -40,6 +48,38 @@ export interface ConnectionsSnapshot {
   uploadTotal: number;
   downloadTotal: number;
   connections: Connection[];
+}
+
+/** CustomRuleTemplate is a user-saved rule template. */
+export interface CustomRuleTemplate {
+  id: string;
+  title: string;
+  description?: string;
+  match: Match;
+  action: Action;
+}
+
+/** DiagnosticCheck is one result in a network diagnostics report. */
+export interface DiagnosticCheck {
+  id: string;
+  title: string;
+  /** ok | warn | error | info */
+  status: string;
+  summary: string;
+  detail?: string;
+  fixable?: boolean;
+  fixLabel?: string;
+  fixId?: string;
+}
+
+/** DiagnosticsReport is the complete result of one diagnostic run. */
+export interface DiagnosticsReport {
+  generatedAt: number;
+  version: string;
+  os: string;
+  dataDir: string;
+  checks: DiagnosticCheck[];
+  text: string;
 }
 
 export interface Evaluation {
@@ -317,11 +357,62 @@ export interface Rule {
   action: Action;
 }
 
+export interface RuleSet {
+  id: string;
+  name: string;
+  kind: string;
+  description?: string;
+  builtin: boolean;
+  url?: string;
+  intervalHours?: number;
+  entries: string[];
+  enabled: boolean;
+  updatedAt?: number;
+  lastError?: string;
+  entryCount?: number;
+  localRel?: string;
+}
+
+export interface RuleSetFile {
+  ID: string;
+  Kind: string;
+  Path: string;
+  URL: string;
+  Size: number;
+  Loaded: string;
+  Version: number;
+}
+
 /** RuleSuggestion is a prefilled condition derived from the user's input. */
 export interface RuleSuggestion {
   input: MatchInput;
   match: Match;
   alternatives?: Match[];
+}
+
+/**
+ * RuleTemplate is one entry of the rule template library, with the resolved
+ * action group for the strategy being edited.
+ */
+export interface RuleTemplate {
+  id: string;
+  category: string;
+  categoryLabel: string;
+  title: string;
+  description: string;
+  match: Match;
+  action: Action;
+  enabled: boolean;
+  ruleSets?: string[];
+  missingRuleSet?: string;
+}
+
+/** RuleTemplateApplyResult reports what was added to a strategy. */
+export interface RuleTemplateApplyResult {
+  added: string[];
+  skipped?: string[];
+  duplicate?: string[];
+  detail: StrategyDetail;
 }
 
 /**
@@ -383,6 +474,22 @@ export interface SaveResult {
   ok: boolean;
   detail: StrategyDetail;
   error?: string;
+}
+
+export interface Status {
+  mitmwebFound: boolean;
+  mitmwebPath?: string;
+  running: boolean;
+  pid?: number;
+  listening: boolean;
+  port: number;
+  reentryPort: number;
+  webPort: number;
+  webUrl: string;
+  ca: CAStatus;
+  logs?: string[];
+  lastError?: string;
+  installHint?: string;
 }
 
 export interface Step {
@@ -647,6 +754,11 @@ export const RuntimeService = {
   /** SelectGroup switches a select group to the given kernel proxy name. */
   selectGroup: bind<[string, string], void>("RuntimeService.SelectGroup", (group: string, node: string) => [group, node]),
   /**
+   * SelectGroupNode switches a proxy group (by strategy group ID) to a node
+   * (by node ID) in the running kernel.
+   */
+  selectGroupNode: bind<[string, string], void>("RuntimeService.SelectGroupNode", (groupID: string, nodeID: string) => [groupID, nodeID]),
+  /**
    * SetAllowLan exposes or hides the mixed listener on the LAN, applying the
    * change immediately when the proxy is running.
    */
@@ -674,6 +786,11 @@ export const RuntimeService = {
   status: bind<[], RuntimeStatus>("RuntimeService.Status", () => []),
   /** Stop stops the proxy and restores the system proxy. */
   stop: bind<[], RuntimeStatus>("RuntimeService.Stop", () => []),
+  /**
+   * TrafficRate returns the most recent traffic sample sampled by the runtime.
+   * Rates are zero when the proxy is not running or no sample arrived yet.
+   */
+  trafficRate: bind<[], TrafficSample>("RuntimeService.TrafficRate", () => []),
   /** WatchLogs streams new log lines until the call is canceled. */
   watchLogs: bind<[Channel<LogLine>], void>("RuntimeService.WatchLogs", (ch: Channel<LogLine>) => [ch]),
   /**
@@ -769,6 +886,62 @@ export const GroupsService = {
 } as const;
 
 /**
+ * RuleSetService manages named rule sets (built-in lists and remote Clash
+ * compatible rule lists) used by strategy rule_set conditions.
+ */
+export const RuleSetService = {
+  /** Delete removes a user rule set. */
+  delete: bind<[string], void>("RuleSetService.Delete", (id: string) => [id]),
+  /** Get returns one rule set by ID. */
+  get: bind<[string], RuleSet>("RuleSetService.Get", (id: string) => [id]),
+  /** List returns every rule set with its entry count filled in. */
+  list: bind<[], RuleSet[]>("RuleSetService.List", () => []),
+  /**
+   * PrepareRuleSets renders every rule set into the cache dir and returns the
+   * compiler view keyed by rule set ID.
+   */
+  prepareRuleSets: bind<[], Record<string, RuleSetFile>>("RuleSetService.PrepareRuleSets", () => []),
+  /** Refresh downloads a remote rule set and replaces its entries. */
+  refresh: bind<[string], RuleSet>("RuleSetService.Refresh", (id: string) => [id]),
+  /**
+   * RefreshRemote refreshes every remote rule set; byID lists rule set IDs
+   * when only some should be refreshed (empty = all).
+   */
+  refreshRemote: bind<[string[]], RuleSet[]>("RuleSetService.RefreshRemote", (byID: string[]) => [byID]),
+  /**
+   * Save creates or updates a rule set. Built-in rule sets are read-only
+   * presets: they are stored with their built-in ID and cannot be modified.
+   */
+  save: bind<[RuleSet], RuleSet>("RuleSetService.Save", (rs: RuleSet) => [rs]),
+  /** Toggled sets the group toggle state for one rule set. */
+  toggled: bind<[string, boolean], void>("RuleSetService.Toggled", (id: string, on: boolean) => [id, on]),
+} as const;
+
+/**
+ * RuleTemplateService manages the rule template library and custom user
+ * templates stored in settings (JSON list).
+ */
+export const RuleTemplateService = {
+  /**
+   * Apply appends the selected templates' rules to the strategy with the
+   * given ID, saves it (or copies a built-in first when copyBuiltin is true),
+   * and returns the new detail. Rules whose match+action already exist are
+   * skipped as duplicates.
+   */
+  apply: bind<[string, string[], boolean, string], RuleTemplateApplyResult>("RuleTemplateService.Apply", (strategyID: string, templateIDs: string[], copyBuiltin: boolean, position: string) => [strategyID, templateIDs, copyBuiltin, position]),
+  /** DeleteCustom removes a user rule template. */
+  deleteCustom: bind<[string], void>("RuleTemplateService.DeleteCustom", (id: string) => [id]),
+  /**
+   * List returns every built-in preset plus custom templates. Group actions
+   * are resolved against the strategy's groups when strategy is non-nil; when
+   * empty the default proxy group is used.
+   */
+  list: bind<[string, Strategy | null], RuleTemplate[]>("RuleTemplateService.List", (strategyID: string, st: Strategy | null) => [strategyID, st]),
+  /** SaveCustom stores a user rule template built from an existing rule. */
+  saveCustom: bind<[string, string, Match, Action], CustomRuleTemplate>("RuleTemplateService.SaveCustom", (title: string, description: string, match: Match, action: Action) => [title, description, match, action]),
+} as const;
+
+/**
  * RuleTestService evaluates the strategy rules and exit chain for a target
  * input, and suggests prefilled rules for the "add rule" flow.
  */
@@ -785,6 +958,67 @@ export const RuleTestService = {
    * running the tested strategy.
    */
   test: bind<[RuleTestRequest], RuleTestResult>("RuleTestService.Test", (req: RuleTestRequest) => [req]),
+} as const;
+
+/**
+ * CaptureService manages the external mitmweb process and mitmproxy CA
+ * certificate used by TUN packet capture.
+ */
+export const CaptureService = {
+  /**
+   * InstallCA trusts the mitmproxy CA certificate in the current user's trust
+   * store.
+   */
+  installCA: bind<[], Status>("CaptureService.InstallCA", () => []),
+  /**
+   * MitmwebLocation exposes the resolved mitmweb binary path as a hint for
+   * manual setup.
+   */
+  mitmwebLocation: bind<[], string>("CaptureService.MitmwebLocation", () => []),
+  /**
+   * Start launches mitmweb pointed at the configured capture and reentry
+   * ports. mitmproxy captures traffic on capturePort and sends decrypted
+   * requests back through the reentry port.
+   */
+  start: bind<[], Status>("CaptureService.Start", () => []),
+  /**
+   * Status reports the mitmweb process state, port listening state and CA
+   * certificate trust state.
+   */
+  status: bind<[], Status>("CaptureService.Status", () => []),
+  /** Stop terminates the mitmweb process started by skate. */
+  stop: bind<[], Status>("CaptureService.Stop", () => []),
+  /**
+   * UninstallCA removes the mitmproxy CA certificate from the user's trust
+   * store.
+   */
+  uninstallCA: bind<[], Status>("CaptureService.UninstallCA", () => []),
+} as const;
+
+/**
+ * DiagnosticsService runs one-shot network diagnostics and offers safe
+ * repairs for detected residue.
+ */
+export const DiagnosticsService = {
+  /** ExportFile writes the current diagnostic report to a user-chosen text file. */
+  exportFile: bind<[], string>("DiagnosticsService.ExportFile", () => []),
+  /**
+   * Fix applies a safe repair for a diagnostic check. Currently supports
+   * recovering a leftover system proxy backup.
+   */
+  fix: bind<[string], DiagnosticsReport>("DiagnosticsService.Fix", (id: string) => [id]),
+  /**
+   * ResetRestorePoint clears a leftover system proxy backup by restoring it
+   * when the platform supports it, or by removing the backup file when the
+   * platform has no system proxy support (for example Windows before the
+   * WinINET implementation). It returns the file path that was cleared.
+   */
+  resetRestorePoint: bind<[], string>("DiagnosticsService.ResetRestorePoint", () => []),
+  /**
+   * Run executes all diagnostic checks and returns a structured report plus a
+   * redacted markdown export.
+   */
+  run: bind<[], DiagnosticsReport>("DiagnosticsService.Run", () => []),
 } as const;
 
 /** DataService exports and imports user configuration backups. */

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"skate/internal/capture"
 	"skate/internal/core/mihomo"
 	"skate/internal/store"
 	"skate/internal/sysproxy"
@@ -26,6 +27,7 @@ type Core struct {
 	store   *store.Store
 	rtm     *runtimeManager
 	sys     *sysproxy.Manager
+	cap     *capture.Manager
 
 	proxyRecoveredAt int64
 
@@ -37,6 +39,20 @@ type Core struct {
 	bgCancel context.CancelFunc
 
 	stateObserver func()
+}
+
+// requestReload schedules a hot reload of the running kernel after a change
+// in background data (rule sets, node lists). It is a no-op when nothing is
+// running and never blocks the caller.
+func (c *Core) requestReload() {
+	if c.rtm == nil {
+		return
+	}
+	go func() {
+		if err := c.rtm.reloadRunning(); err != nil && c.logs != nil {
+			c.logs.app("warn", "热重载内核失败：%v", err)
+		}
+	}()
 }
 
 // SetStateObserver registers a callback invoked (on its own goroutine) after
@@ -61,6 +77,7 @@ func (c *Core) notifyState() {
 func NewCore(dataDir string) *Core {
 	c := &Core{dataDir: dataDir}
 	c.rtm = newRuntimeManager(c)
+	c.cap = capture.NewManager()
 	return c
 }
 
@@ -101,6 +118,9 @@ func (c *Core) Open() error {
 	if err := c.ensureStrategies(); err != nil {
 		return fmt.Errorf("初始化策略数据失败：%w", err)
 	}
+	if err := NewRuleSetService(c).ensureBuiltinRuleSets(); err != nil {
+		return fmt.Errorf("初始化规则集数据失败：%w", err)
+	}
 
 	// Restore a system proxy left behind by an unclean exit.
 	if restored, err := sys.RecoverRestores(); err == nil && restored {
@@ -118,6 +138,9 @@ func (c *Core) Open() error {
 // database.
 func (c *Core) Close() {
 	c.stopBackground()
+	if c.cap != nil {
+		_ = c.cap.Stop()
+	}
 	if c.rtm != nil {
 		c.rtm.shutdown()
 	}
@@ -133,6 +156,12 @@ func (c *Core) Close() {
 		_ = c.store.Close()
 		c.store = nil
 	}
+}
+
+func (c *Core) captureManager() *capture.Manager {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cap
 }
 
 func (c *Core) sysproxyManager() *sysproxy.Manager {

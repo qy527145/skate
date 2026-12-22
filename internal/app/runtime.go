@@ -46,6 +46,7 @@ const (
 	settingCaptureReentry = "captureReentryPort"
 	settingCaptureProcs   = "captureProcesses"
 	settingCaptureDomains = "captureDomains"
+	settingCaptureMitmweb = "captureMitmwebPath"
 
 	defaultCapturePort        = 8080
 	defaultCaptureReentryPort = 18081
@@ -159,6 +160,11 @@ type runtimeManager struct {
 	captureActive bool
 	captureWarn   string
 	captureCancel context.CancelFunc
+
+	trafficUp     int64
+	trafficDown   int64
+	trafficAt     int64
+	trafficCancel context.CancelFunc
 }
 
 func newRuntimeManager(core *Core) *runtimeManager {
@@ -534,6 +540,11 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 	base := r.core.dataDir
 	tun := r.core.tunSetting()
 	capture, captureWarning := r.resolveCapture(tun)
+	allRuleSets, err := NewRuleSetService(r.core).PrepareRuleSets()
+	if err != nil {
+		return nil, model.Strategy{}, err
+	}
+	ruleSets := compiler.RuleSetFilesFor(row.Data, allRuleSets)
 	res, err := compiler.CompileStrategy(row.Data, nodes, compiler.Options{
 		MixedPort:  mixedPort,
 		ProbePort:  probePort,
@@ -550,6 +561,7 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 		AllowLan:   r.core.allowLanSetting(),
 		GeoDir:     filepath.Join(base, "singbox", "geo"),
 		RuleSetDir: filepath.Join(base, "singbox", "rulesets"),
+		RuleSets:   ruleSets,
 	})
 	if err != nil {
 		return nil, model.Strategy{}, err
@@ -620,6 +632,7 @@ func (r *runtimeManager) startKernelLocked(plan *compiler.Result) error {
 
 func (r *runtimeManager) stopKernelLocked() {
 	r.stopCaptureWatcher()
+	r.stopTrafficSampler()
 	if r.core.logs != nil {
 		r.core.logs.detach()
 	}
@@ -710,6 +723,16 @@ func (r *runtimeManager) startLocked(strategyID string, systemProxy bool, prefer
 	r.mu.Unlock()
 	if already {
 		return r.status(), errors.New("代理已在运行")
+	}
+	// A leftover system-proxy backup from a previous crash means the system
+	// proxy may still point at an old port; restore the user's settings
+	// before applying a new system proxy on start.
+	if r.core.getSetting(settingSystemProxy, "0") == "1" {
+		if mgr := r.core.sysproxyManager(); mgr != nil && mgr.HasBackup() {
+			if _, err := mgr.RecoverRestores(); err == nil && r.core.logs != nil {
+				r.core.logs.app("info", "已恢复上次残留的系统代理设置")
+			}
+		}
 	}
 
 	// Keep an already-authorized helper process across stop/start (rotating
@@ -1160,7 +1183,51 @@ func (r *runtimeManager) startPreparedLocked(rt kernelRuntime, plan *compiler.Re
 		r.core.logs.attach(rt, r.logLevel())
 	}
 	r.setCaptureState(plan.Capture, plan.CaptureWarning)
+	r.startTrafficSampler(rt)
 	return nil
+}
+
+// startTrafficSampler keeps the latest traffic rate from the kernel so the
+// tray title and status tooltip can show live rates without opening their
+// own controller stream.
+func (r *runtimeManager) startTrafficSampler(rt kernelRuntime) {
+	r.stopTrafficSampler()
+	if rt == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r.mu.Lock()
+	r.trafficCancel = cancel
+	r.trafficUp = 0
+	r.trafficDown = 0
+	r.trafficAt = 0
+	r.mu.Unlock()
+	go func() {
+		stream, err := rt.Traffic(ctx)
+		if err != nil {
+			return
+		}
+		for t := range stream {
+			r.mu.Lock()
+			r.trafficUp = t.Up
+			r.trafficDown = t.Down
+			r.trafficAt = time.Now().Unix()
+			r.mu.Unlock()
+		}
+	}()
+}
+
+func (r *runtimeManager) stopTrafficSampler() {
+	r.mu.Lock()
+	cancel := r.trafficCancel
+	r.trafficCancel = nil
+	r.trafficUp = 0
+	r.trafficDown = 0
+	r.trafficAt = 0
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // selectNode switches a select group of the active strategy to the given
@@ -1789,6 +1856,29 @@ func (s *RuntimeService) SelectGroup(group, node string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return rt.Select(ctx, group, node)
+}
+
+// TrafficRate returns the most recent traffic sample sampled by the runtime.
+// Rates are zero when the proxy is not running or no sample arrived yet.
+func (s *RuntimeService) TrafficRate() TrafficSample {
+	r := s.core.rtm
+	r.mu.Lock()
+	up, down, at := r.trafficUp, r.trafficDown, r.trafficAt
+	r.mu.Unlock()
+	if at == 0 {
+		return TrafficSample{}
+	}
+	return TrafficSample{Up: up, Down: down, Time: at * 1000}
+}
+
+// SelectGroupNode switches a proxy group (by strategy group ID) to a node
+// (by node ID) in the running kernel.
+func (s *RuntimeService) SelectGroupNode(groupID, nodeID string) error {
+	if err := s.core.rtm.selectNode(groupID, nodeID); err != nil {
+		return err
+	}
+	s.core.notifyState()
+	return nil
 }
 
 // Proxies returns the kernel's proxies and groups with their current state.

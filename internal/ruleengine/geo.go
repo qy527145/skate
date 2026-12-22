@@ -10,3 +10,9 @@ type Geo interface {
 	// MatchGeoIP reports whether ip belongs to the named country/region code.
 	MatchGeoIP(code string, ip netip.Addr) (bool, error)
 }
+
+// RuleSetMatcher evaluates rule_set conditions against user rule sets.
+type RuleSetMatcher interface {
+	// MatchRuleSet reports whether the host or IP matches the named rule set.
+	MatchRuleSet(id, host string, ip netip.Addr) (bool, error)
+}

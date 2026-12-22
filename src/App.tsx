@@ -6,6 +6,8 @@ import { Nodes } from "./pages/Nodes";
 import { Groups } from "./pages/Groups";
 import { Strategies } from "./pages/Strategies";
 import { Settings } from "./pages/Settings";
+import { RuleSets } from "./pages/RuleSets";
+import { Diagnostics } from "./pages/Diagnostics";
 import { useInitI18n, useT } from "./lib/i18n";
 
 export function App() {
@@ -22,6 +24,8 @@ export function App() {
             {page === "nodes" && <Nodes />}
             {page === "groups" && <Groups />}
             {page === "strategies" && <Strategies onNavigate={setPage} />}
+            {page === "rulesets" && <RuleSets />}
+            {page === "diagnostics" && <Diagnostics />}
             {page === "settings" && <Settings />}
           </div>
         </main>

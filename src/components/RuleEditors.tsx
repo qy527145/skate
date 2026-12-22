@@ -1,4 +1,5 @@
-import type { Action, Match } from "../mygo";
+import { useEffect, useState } from "react";
+import { RuleSetService, type Action, type Match, type RuleSet } from "../mygo";
 import { MATCH_TYPES, convertMatchType, emptyMatch, matchTypeMeta, type GroupRef } from "../lib/strategy";
 import { t } from "../lib/i18n";
 import { Icon } from "./Icon";
@@ -68,7 +69,11 @@ export function MatchEditor({
         </div>
       )}
 
-      {meta.kind === "value" && (
+      {meta.kind === "value" && match.type === "rule_set" && (
+        <RuleSetSelect value={match.value ?? ""} onChange={(value) => onChange({ ...match, value })} hint={meta.hint} />
+      )}
+
+      {meta.kind === "value" && match.type !== "rule_set" && (
         <div>
           <input
             value={match.value ?? ""}
@@ -260,6 +265,57 @@ export function ActionEditor({
         <p className="text-[11px] text-warn">{t("还没有可用的代理组，请先到「代理组」页创建。")}</p>
       )}
       {error && <p className="text-[11px] text-danger">{error}</p>}
+    </div>
+  );
+}
+
+
+// ---------- Rule set select ----------
+
+function RuleSetSelect({
+  value,
+  onChange,
+  hint,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  hint?: string;
+}) {
+  const [sets, setSets] = useState<RuleSet[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    RuleSetService.list()
+      .then((list) => {
+        if (alive) setSets(list);
+      })
+      .catch((e) => {
+        if (alive) setError(String(e));
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const list = sets ?? [];
+  const known = value !== "" && list.some((r) => r.id === value);
+  return (
+    <div>
+      <Select value={value} onChange={(e) => onChange(e.target.value)} className="w-full font-mono">
+        <option value="">{t("请选择规则集")}</option>
+        {!known && value && <option value={value}>{t("{id}（未找到）", { id: value })}</option>}
+        {list.map((r) => (
+          <option key={r.id} value={r.id}>
+            {r.name} · {r.kind === "ipcidr" ? "IP" : "域名"} · {r.entryCount ?? 0} {t("条")}
+          </option>
+        ))}
+      </Select>
+      {error && <p className="mt-1.5 text-[11px] text-danger">{error}</p>}
+      {list.length === 0 && !error && sets && (
+        <p className="mt-1.5 text-[11px] text-faint">
+          {t("还没有规则集，请先到「规则集」页创建或启用。")}
+        </p>
+      )}
+      {hint && <p className="mt-1.5 text-[11px] leading-relaxed text-faint">{t(hint)}</p>}
     </div>
   );
 }

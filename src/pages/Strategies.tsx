@@ -13,6 +13,7 @@ import {
 import { PageHeader } from "../components/Card";
 import { ActionEditor, MatchEditor, dangerBtnCls, inputCls, primaryBtnCls, smallBtnCls } from "../components/RuleEditors";
 import { RuleTestPanel, insertRuleAt, type AddRulePayload } from "../components/RuleTestPanel";
+import { RuleTemplateDrawer } from "../components/RuleTemplateDrawer";
 import { ContextMenu, type MenuAction } from "../components/ContextMenu";
 import { useConfirm } from "../components/Confirm";
 import { Icon } from "../components/Icon";
@@ -240,6 +241,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
   const [loaded, setLoaded] = useState<Strategy | null>(null);
   const [detail, setDetail] = useState<StrategyDetail | null>(null);
   const [draft, setDraft] = useState<Strategy | null>(null);
+  const [templateOpen, setTemplateOpen] = useState(false);
   const [validation, setValidation] = useState<Validation | null>(null);
   const [expandedRule, setExpandedRule] = useState<string | null>(null);
   const [showErrors, setShowErrors] = useState(false);
@@ -847,11 +849,39 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
                 <Icon name="layers" className="size-3" />
                 {t("管理代理组")}
               </button>
+              <button
+                type="button"
+                onClick={() => setTemplateOpen(true)}
+                className={cn(smallBtnCls, smBtn)}
+              >
+                <Icon name="layers" className="size-3" />
+                {t("从模板添加规则")}
+              </button>
               <button type="button" onClick={addRule} className={cn(primaryBtnCls, smBtn)}>
                 <Icon name="plus" className="size-3.5" />
                 {t("添加规则")}
               </button>
             </div>
+
+            <RuleTemplateDrawer
+              open={templateOpen}
+              onClose={() => setTemplateOpen(false)}
+              strategy={draft}
+              strategyID={selectedID}
+              groups={groups}
+              builtin={!!selectedSummary?.builtin}
+              onApplied={(detail, message) => {
+                setDetail(detail);
+                setLoaded(detail.strategy);
+                setDraft(detail.strategy);
+                setValidation(detail.validation);
+                setNotice(message);
+                void loadList();
+                if (detail.strategy.id !== selectedID) {
+                  setSelectedID(detail.strategy.id);
+                }
+              }}
+            />
 
             <p className="flex items-start gap-1.5 rounded-xl border border-line bg-panel-2/30 px-3 py-2 text-[12px] leading-relaxed text-muted">
               <Icon name="info" className="mt-0.5 size-3.5 shrink-0 text-faint" />

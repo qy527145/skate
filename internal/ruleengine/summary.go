@@ -50,6 +50,11 @@ func DescribeMatch(m model.Match) string {
 	}()
 
 	switch m.Type {
+	case model.MatchRuleSet:
+		if strings.TrimSpace(m.Value) != "" {
+			return "规则集 `" + strings.TrimSpace(m.Value) + "`"
+		}
+		return "规则集（未选择）"
 	case model.MatchGeoSite:
 		return "GeoSite 分类 `" + valueOr(m.Value, "未填写") + "`"
 	case model.MatchGeoIP:

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -261,4 +262,123 @@ func ParseRuleSetFile(path string) (option.PlainRuleSetCompat, error) {
 	}
 	defer func() { _ = f.Close() }()
 	return srs.Read(f, false)
+}
+
+// EnsureRemoteRuleSet converts a local text rule set (the same entry format
+// mihomo consumes) into a sing-box binary rule set (.srs) cached under
+// cacheDir. kind is "domain" or "ipcidr". The file is rewritten when the
+// source content changes.
+func EnsureRemoteRuleSet(cacheDir, kind, id string, entries []string) (RuleSet, error) {
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	if kind != "domain" && kind != "ipcidr" {
+		return RuleSet{}, fmt.Errorf("不支持的规则集类型 %q", kind)
+	}
+	if strings.TrimSpace(id) == "" {
+		return RuleSet{}, errors.New("规则集 ID 不能为空")
+	}
+	if cacheDir == "" {
+		return RuleSet{}, errors.New("缺少 sing-box 规则集缓存目录")
+	}
+	tag := RuleSetTag("rs", id)
+	path := filepath.Join(cacheDir, tag+".srs")
+	var rule option.DefaultHeadlessRule
+	if kind == "domain" {
+		var exact, suffix, keywords, regexes []string
+		seen := map[string]bool{}
+		add := func(dst *[]string, v string) {
+			v = strings.ToLower(strings.TrimSpace(v))
+			if v == "" || seen[v] {
+				return
+			}
+			seen[v] = true
+			*dst = append(*dst, v)
+		}
+		for _, raw := range entries {
+			lower := strings.ToLower(strings.TrimSpace(raw))
+			switch {
+			case strings.HasPrefix(lower, "keyword:"):
+				add(&keywords, strings.TrimPrefix(lower, "keyword:"))
+			case strings.HasPrefix(lower, "re:"):
+				add(&regexes, strings.TrimPrefix(lower, "re:"))
+			case strings.HasPrefix(lower, "domain-wildcard:"):
+				add(&keywords, strings.ReplaceAll(strings.TrimPrefix(lower, "domain-wildcard:"), "*", ""))
+			case strings.HasPrefix(lower, "+."):
+				add(&suffix, strings.TrimPrefix(lower, "+."))
+			case strings.HasPrefix(lower, "."):
+				add(&suffix, strings.TrimPrefix(lower, "."))
+			case lower != "":
+				add(&exact, lower)
+			}
+		}
+		rule = option.DefaultHeadlessRule{Domain: exact, DomainSuffix: suffix, DomainKeyword: keywords, DomainRegex: regexes}
+	} else {
+		var cidrs []string
+		for _, raw := range entries {
+			v := strings.TrimSpace(raw)
+			if v == "" {
+				continue
+			}
+			if _, _, err := net.ParseCIDR(v); err != nil {
+				return RuleSet{}, fmt.Errorf("规则集「%s」包含无效 IP 段 %q", id, v)
+			}
+			cidrs = append(cidrs, v)
+		}
+		rule = option.DefaultHeadlessRule{IPCIDR: cidrs}
+	}
+	if !rule.IsValid() {
+		return RuleSet{}, fmt.Errorf("规则集「%s」没有任何规则数据", id)
+	}
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		return RuleSet{}, fmt.Errorf("创建规则集目录失败：%w", err)
+	}
+	// Reuse the cached file when its mod time is newer than the change
+	// marker is not reliable; rewrite atomically only when the tag exists
+	// with the same content hash recorded in a sibling file.
+	if _, err := os.Stat(path); err == nil && sourceHash(cacheDir, tag, kind, entries) {
+		return RuleSet{Tag: tag, Path: path}, nil
+	}
+	rs := option.PlainRuleSet{Rules: []option.HeadlessRule{{
+		Type:           C.RuleTypeDefault,
+		DefaultOptions: rule,
+	}}}
+	tmp, err := os.CreateTemp(cacheDir, tag+"-*.tmp")
+	if err != nil {
+		return RuleSet{}, err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if err := srs.Write(tmp, rs, C.RuleSetVersionCurrent); err != nil {
+		_ = tmp.Close()
+		return RuleSet{}, fmt.Errorf("生成规则集 %s 失败：%w", id, err)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return RuleSet{}, err
+	}
+	if err := tmp.Close(); err != nil {
+		return RuleSet{}, err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return RuleSet{}, err
+	}
+	_ = os.WriteFile(path+".hash", []byte(contentDigest(kind, entries)), 0o600)
+	return RuleSet{Tag: tag, Path: path}, nil
+}
+
+func contentDigest(kind string, entries []string) string {
+	h := sha256.New()
+	h.Write([]byte(kind))
+	for _, e := range entries {
+		h.Write([]byte{0})
+		h.Write([]byte(e))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func sourceHash(cacheDir, tag, kind string, entries []string) bool {
+	raw, err := os.ReadFile(filepath.Join(cacheDir, tag+".srs.hash"))
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(raw)) == contentDigest(kind, entries)
 }

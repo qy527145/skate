@@ -37,6 +37,30 @@ type sbCompileCtx struct {
 	ruleSets   map[string]singbox.RuleSet
 	ruleOrder  []string
 	findProc   bool
+	customSets map[string]RuleSetFile
+}
+
+// ensureCustomRuleSet converts a user rule set (domain / ipcidr) into a
+// cached .srs file and returns its tag.
+func (c *sbCompileCtx) ensureCustomRuleSet(id string) (string, error) {
+	rs, ok := c.customSets[id]
+	if !ok {
+		return "", fmt.Errorf("规则集「%s」不存在或未启用", id)
+	}
+	if c.opts.RuleSetDir == "" {
+		return "", errors.New("sing-box 需要规则集缓存目录才能使用 rule_set 条件")
+	}
+	tag := singbox.RuleSetTag("rs", id)
+	if _, exists := c.ruleSets[tag]; exists {
+		return tag, nil
+	}
+	loaded, err := singbox.EnsureRemoteRuleSet(c.opts.RuleSetDir, rs.Kind, id, rs.Entries())
+	if err != nil {
+		return "", err
+	}
+	c.ruleSets[tag] = loaded
+	c.ruleOrder = append(c.ruleOrder, tag)
+	return tag, nil
 }
 
 func (c *sbCompileCtx) ensureRuleSet(kind, code string) (string, error) {
@@ -85,6 +109,10 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 	}
 	if opts.LogLevel == "" {
 		opts.LogLevel = "warning"
+	}
+	ruleSetErr := validateRuleSetMatches(st.Rules, opts.RuleSets)
+	if ruleSetErr != nil {
+		return nil, &ValidationError{Errors: []strategy.FieldError{*ruleSetErr}}
 	}
 
 	val := strategy.Validate(st, nodes)
@@ -292,6 +320,7 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		opts:       opts,
 		groupNames: groupNames,
 		ruleSets:   map[string]singbox.RuleSet{},
+		customSets: opts.RuleSets,
 	}
 	routeRules := make([]any, 0, len(st.Rules)+2)
 	// Probe traffic always goes through the hidden selector so tests can
@@ -807,7 +836,14 @@ func (c *sbCompileCtx) simpleRules(m model.Match) ([]map[string]any, error) {
 		c.findProc = true
 		return []map[string]any{{"process_name": values}}, nil
 	case model.MatchRuleSet:
-		return nil, errors.New("自定义规则集暂未支持")
+		if value == "" {
+			return nil, errors.New("rule_set 条件缺少规则集 ID")
+		}
+		tag, err := c.ensureCustomRuleSet(value)
+		if err != nil {
+			return nil, err
+		}
+		return []map[string]any{{"rule_set": []string{tag}}}, nil
 	case "":
 		return nil, errors.New("条件缺少类型")
 	default:

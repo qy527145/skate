@@ -48,6 +48,64 @@ type Options struct {
 	// for sing-box. RuleSetDir is where generated .srs files are cached.
 	GeoDir     string
 	RuleSetDir string
+	// RuleSets maps rule_set condition IDs to the on-disk cache file that
+	// holds their rendered content (domain / ipcidr rule lists). The files
+	// are written by the app layer before compilation.
+	RuleSets map[string]RuleSetFile
+}
+
+// RuleSetFile describes one rule set resource referenced by rule_set rules.
+type RuleSetFile struct {
+	ID      string
+	Kind    string
+	Path    string
+	URL     string
+	Size    int64
+	Loaded  []byte
+	Version int
+}
+
+// Entries returns the rule set entries held in the loaded content, in the
+// abstract entry format ("+.example.com", "keyword:x", "10.0.0.0/8"). The
+// rendered file is a mihomo classical list; this converts it back.
+func (r RuleSetFile) Entries() []string {
+	var out []string
+	for _, line := range strings.Split(string(r.Loaded), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.Split(line, ",")
+		switch strings.ToLower(strings.TrimSpace(parts[0])) {
+		case "domain-suffix":
+			if len(parts) > 1 {
+				out = append(out, "+."+strings.TrimSpace(parts[1]))
+			}
+		case "domain":
+			if len(parts) > 1 {
+				out = append(out, strings.TrimSpace(parts[1]))
+			}
+		case "domain-keyword":
+			if len(parts) > 1 {
+				out = append(out, "keyword:"+strings.TrimSpace(parts[1]))
+			}
+		case "domain-regex":
+			if len(parts) > 1 {
+				out = append(out, "re:"+strings.TrimSpace(parts[1]))
+			}
+		case "domain-wildcard":
+			if len(parts) > 1 {
+				out = append(out, "domain-wildcard:"+strings.TrimSpace(parts[1]))
+			}
+		case "ip-cidr", "ip-cidr6":
+			if len(parts) > 1 {
+				out = append(out, strings.TrimSpace(parts[1]))
+			}
+		default:
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 // GroupInfo describes a compiled proxy group.
@@ -141,6 +199,7 @@ type yamlConfig struct {
 	Listeners          []map[string]any `yaml:"listeners"`
 	Tun                map[string]any   `yaml:"tun,omitempty"`
 	Sniffer            map[string]any   `yaml:"sniffer,omitempty"`
+	RuleProviders      map[string]any   `yaml:"rule-providers,omitempty"`
 }
 
 // CompileStrategy validates the strategy, resolves groups against the
@@ -173,7 +232,10 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 	if opts.LogLevel == "" {
 		opts.LogLevel = "warning"
 	}
-
+	ruleSetErr := validateRuleSetMatches(st.Rules, opts.RuleSets)
+	if ruleSetErr != nil {
+		return nil, &ValidationError{Errors: []strategy.FieldError{*ruleSetErr}}
+	}
 	val := strategy.Validate(st, nodes)
 	if !val.Valid {
 		return nil, &ValidationError{Errors: val.Errors}
@@ -399,7 +461,7 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 				Path: "rules", Section: "rule", ItemID: r.ID, Index: -1, Message: err.Error(),
 			}}}
 		}
-		lines, err := compileMatchLines(r.Match, t)
+		lines, err := compileMatchLinesWithRuleSets(r.Match, t, opts.RuleSets)
 		if err != nil {
 			return nil, &ValidationError{Errors: []strategy.FieldError{{
 				Path: "rules", Section: "rule", ItemID: r.ID, Index: -1, Message: err.Error(),
@@ -475,6 +537,7 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 			"port":   capture.ReentryPort,
 		})
 	}
+	ruleProviders := buildRuleProviders(opts.RuleSets)
 	cfg := yamlConfig{
 		MixedPort:          opts.MixedPort,
 		AllowLan:           opts.AllowLan,
@@ -491,6 +554,7 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 		Listeners:          listeners,
 		Tun:                tunBlock,
 		Sniffer:            snifferBlock,
+		RuleProviders:      ruleProviders,
 	}
 	out, err := yaml.Marshal(&cfg)
 	if err != nil {

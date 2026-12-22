@@ -1,6 +1,6 @@
 // Package sysproxy reads, sets and restores the operating system's HTTP and
-// SOCKS proxy settings. Only macOS is implemented today; other platforms
-// report Available() == false.
+// SOCKS proxy settings. macOS (networksetup) and Windows (WinINET registry)
+// are supported; other platforms report Available() == false.
 package sysproxy
 
 import (
@@ -32,6 +32,16 @@ type Backup struct {
 	Host     string         `json:"host"`
 	Port     int            `json:"port"`
 	SavedAt  int64          `json:"savedAt"`
+	// Platform holds platform-specific state that does not fit ServiceState
+	// (Windows registry values). Absent on macOS.
+	Platform *PlatformBackup `json:"platform,omitempty"`
+}
+
+// PlatformBackup stores raw platform settings saved before skate changed
+// the system proxy. Registry maps a value name to its string representation,
+// or nil when the value did not exist.
+type PlatformBackup struct {
+	Registry map[string]*string `json:"registry,omitempty"`
 }
 
 // Status is what the UI shows about the system proxy.

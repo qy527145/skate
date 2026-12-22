@@ -25,6 +25,7 @@ func (c *Core) startBackground() {
 				return
 			case <-ticker.C:
 				c.autoRefreshSubscriptions()
+				NewRuleSetService(c).autoRefreshDue()
 			}
 		}
 	}()

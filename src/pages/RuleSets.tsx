@@ -1,0 +1,481 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { RuleSetService, SettingsService, type RuleSet } from "../mygo";
+import { Card, PageHeader } from "../components/Card";
+import { Modal } from "../components/Modal";
+import { Toggle } from "../components/Toggle";
+import { Icon } from "../components/Icon";
+import { useConfirm } from "../components/Confirm";
+import {
+  Alert,
+  Badge,
+  Field,
+  Spinner,
+  cn,
+  dangerBtnCls,
+  inputCls,
+  primaryBtnCls,
+  smBtn,
+  smallBtnCls,
+} from "../components/ui";
+import { errorMessage } from "../lib/format";
+import { t, useT } from "../lib/i18n";
+
+interface RuleSetForm {
+  id: string;
+  name: string;
+  kind: "domain" | "ipcidr";
+  description: string;
+  url: string;
+  entries: string;
+  builtin: boolean;
+}
+
+const EMPTY_FORM: RuleSetForm = {
+  id: "",
+  name: "",
+  kind: "domain",
+  description: "",
+  url: "",
+  entries: "",
+  builtin: false,
+};
+
+function formatTime(unixSeconds?: number) {
+  if (!unixSeconds) return "";
+  return new Date(unixSeconds * 1000).toLocaleString();
+}
+
+export function RuleSets() {
+  useT();
+  const confirm = useConfirm();
+  const [list, setList] = useState<RuleSet[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [refreshingAll, setRefreshingAll] = useState(false);
+  const [form, setForm] = useState<RuleSetForm | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<RuleSet | null>(null);
+  const [autoRefreshMinutes, setAutoRefreshMinutes] = useState("0");
+  const [savingRefresh, setSavingRefresh] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [sets, all] = await Promise.all([RuleSetService.list(), SettingsService.all().catch(() => ({}) as Record<string, string>)]);
+      setList(sets);
+      setAutoRefreshMinutes(all.ruleSetRefreshMinutes || "0");
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const builtinCount = useMemo(() => (list ?? []).filter((r) => r.builtin).length, [list]);
+  const remoteCount = useMemo(() => (list ?? []).filter((r) => !!r.url).length, [list]);
+
+  const toggleEnabled = async (rs: RuleSet) => {
+    setError(null);
+    setNotice(null);
+    try {
+      await RuleSetService.toggled(rs.id, !rs.enabled);
+      setNotice(rs.enabled ? t("已停用规则集「{name}」", { name: rs.name }) : t("已启用规则集「{name}」", { name: rs.name }));
+      await load();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+
+  const refreshOne = async (rs: RuleSet) => {
+    setBusyId(rs.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await RuleSetService.refresh(rs.id);
+      setNotice(t("规则集「{name}」已更新：{n} 条", { name: updated.name, n: updated.entryCount ?? 0 }));
+      await load();
+    } catch (e) {
+      setError(errorMessage(e));
+      await load();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const refreshAll = async () => {
+    setRefreshingAll(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await RuleSetService.refreshRemote([]);
+      setNotice(t("已刷新 {n} 个远程规则集", { n: updated.length }));
+      await load();
+    } catch (e) {
+      setError(errorMessage(e));
+      await load();
+    } finally {
+      setRefreshingAll(false);
+    }
+  };
+
+  const remove = async (rs: RuleSet) => {
+    if (
+      !(await confirm({
+        title: t("删除规则集"),
+        message: t("删除规则集「{name}」后，引用它的规则会在保存或启动时报错。确定删除吗？", { name: rs.name }),
+        confirmLabel: t("删除"),
+        danger: true,
+      }))
+    )
+      return;
+    setError(null);
+    setNotice(null);
+    try {
+      await RuleSetService.delete(rs.id);
+      setNotice(t("已删除规则集「{name}」", { name: rs.name }));
+      await load();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+
+  const openNew = () => {
+    setForm({ ...EMPTY_FORM });
+    setFormError(null);
+  };
+
+  const openEdit = (rs: RuleSet) => {
+    setForm({
+      id: rs.id,
+      name: rs.name,
+      kind: rs.kind === "ipcidr" ? "ipcidr" : "domain",
+      description: rs.description ?? "",
+      url: rs.url ?? "",
+      entries: (rs.entries ?? []).join("\n"),
+      builtin: rs.builtin,
+    });
+    setFormError(null);
+  };
+
+  const saveForm = async () => {
+    if (!form) return;
+    if (!form.name.trim()) {
+      setFormError(t("请填写规则集名称。"));
+      return;
+    }
+    setSaving(true);
+    setFormError(null);
+    try {
+      const entries = form.entries
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const saved = await RuleSetService.save({
+        id: form.id,
+        name: form.name.trim(),
+        kind: form.kind,
+        description: form.description.trim(),
+        builtin: false,
+        url: form.url.trim(),
+        entries,
+        enabled: true,
+      });
+      setNotice(t("规则集「{name}」已保存：{n} 条", { name: saved.name, n: saved.entryCount ?? 0 }));
+      setForm(null);
+      await load();
+    } catch (e) {
+      setFormError(errorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveRefresh = async () => {
+    const minutes = Number(autoRefreshMinutes);
+    if (!Number.isInteger(minutes) || minutes < 0) {
+      setError(t("刷新间隔需为不小于 0 的整数。"));
+      return;
+    }
+    setSavingRefresh(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await SettingsService.set("ruleSetRefreshMinutes", String(minutes));
+      setNotice(minutes > 0 ? t("已开启远程规则集自动刷新（每 {n} 分钟检查一次）", { n: minutes }) : t("已关闭自动刷新"));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setSavingRefresh(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
+      <PageHeader
+        icon={<Icon name="layers" className="size-4" />}
+        title={t("规则集")}
+        subtitle={t("把一长串域名或 IP 段整理成可复用的规则集：在策略规则中选「自定义规则集」即可引用，可手动编辑，也可订阅 Clash 兼容的远程规则列表。")}
+        actions={
+          <>
+            <button type="button" disabled={refreshingAll} onClick={() => void refreshAll()} className={smallBtnCls}>
+              {refreshingAll ? <Spinner className="size-3.5" /> : <Icon name="refresh" className="size-3.5" />}
+              {t("刷新全部远程规则集")}
+            </button>
+            <button type="button" onClick={openNew} className={primaryBtnCls}>
+              <Icon name="plus" className="size-3.5" />
+              {t("新建规则集")}
+            </button>
+          </>
+        }
+      />
+
+      {error && (
+        <div className="mb-4">
+          <Alert tone="danger" onDismiss={() => setError(null)} dismissLabel={t("关闭")}>
+            {error}
+          </Alert>
+        </div>
+      )}
+      {notice && !error && (
+        <div className="mb-4">
+          <Alert tone="ok" onDismiss={() => setNotice(null)} dismissLabel={t("关闭")}>
+            {notice}
+          </Alert>
+        </div>
+      )}
+
+      <Card
+        icon={<Icon name="clock" className="size-4" />}
+        title={t("远程规则集自动刷新")}
+        subtitle={t("按间隔检查带 URL 的规则集是否到期，到期后重新下载并热加载内核。0 表示关闭。")}
+        actions={
+          <button type="button" disabled={savingRefresh} onClick={() => void saveRefresh()} className={smallBtnCls}>
+            {savingRefresh ? <Spinner className="size-3.5" /> : <Icon name="check" className="size-3.5" />}
+            {t("保存")}
+          </button>
+        }
+      >
+        <div className="flex flex-wrap items-center gap-3">
+          <input
+            value={autoRefreshMinutes}
+            inputMode="numeric"
+            onChange={(e) => setAutoRefreshMinutes(e.target.value)}
+            aria-label={t("自动刷新间隔（分钟）")}
+            className={cn(inputCls, "w-28 font-mono tabular-nums")}
+          />
+          <span className="text-[12px] text-muted">{t("分钟（0 表示关闭）")}</span>
+          <span className="ml-auto text-[12px] text-faint">
+            {t("{builtin} 个内置 · {remote} 个远程", { builtin: builtinCount, remote: remoteCount })}
+          </span>
+        </div>
+      </Card>
+
+      <div className="mt-4 space-y-2.5">
+        {list === null ? (
+          <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-muted">
+            <Spinner />
+            {t("加载中…")}
+          </div>
+        ) : list.length === 0 ? (
+          <Card>
+            <p className="py-6 text-center text-[13px] text-muted">{t("还没有规则集。点击右上角「新建规则集」开始。")}</p>
+          </Card>
+        ) : (
+          list.map((rs) => (
+            <Card key={rs.id} bodyClassName="p-4">
+              <div className="flex flex-wrap items-start gap-3">
+                <div className="min-w-0 flex-1 basis-64">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[13px] font-semibold text-fg">{rs.name}</span>
+                    <Badge tone={rs.kind === "ipcidr" ? "warn" : "cyan"}>
+                      {rs.kind === "ipcidr" ? t("IP 段") : t("域名")}
+                    </Badge>
+                    {rs.builtin && <Badge tone="neutral">{t("内置")}</Badge>}
+                    {rs.url && <Badge tone="accent">{t("远程")}</Badge>}
+                    {!rs.enabled && <Badge tone="neutral">{t("已停用")}</Badge>}
+                    <span className="font-mono text-[11px] text-faint">
+                      {t("{n} 条", { n: rs.entryCount ?? 0 })}
+                    </span>
+                  </div>
+                  {rs.description && (
+                    <p className="mt-1 text-[12px] leading-relaxed text-muted">{rs.description}</p>
+                  )}
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-faint">
+                    <span className="font-mono">{rs.id}</span>
+                    {rs.url && (
+                      <span className="min-w-0 max-w-full truncate font-mono" title={rs.url}>
+                        {rs.url}
+                      </span>
+                    )}
+                    {rs.updatedAt ? <span>{t("更新于 {time}", { time: formatTime(rs.updatedAt) })}</span> : null}
+                  </div>
+                  {rs.lastError && (
+                    <p className="mt-1.5 text-[12px] text-danger">{t("最近刷新失败：{error}", { error: rs.lastError })}</p>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 pr-1">
+                    <span className="text-[11px] text-muted">{t("启用")}</span>
+                    <Toggle
+                      checked={rs.enabled}
+                      onChange={() => void toggleEnabled(rs)}
+                      label={t("启用规则集 {name}", { name: rs.name })}
+                    />
+                  </div>
+                  <button type="button" onClick={() => setPreview(rs)} className={cn(smallBtnCls, smBtn)}>
+                    {t("查看")}
+                  </button>
+                  {rs.url && (
+                    <button
+                      type="button"
+                      disabled={busyId === rs.id}
+                      onClick={() => void refreshOne(rs)}
+                      className={cn(smallBtnCls, smBtn)}
+                    >
+                      {busyId === rs.id ? <Spinner className="size-3" /> : <Icon name="refresh" className="size-3" />}
+                      {t("刷新")}
+                    </button>
+                  )}
+                  {!rs.builtin && (
+                    <>
+                      <button type="button" onClick={() => openEdit(rs)} className={cn(smallBtnCls, smBtn)}>
+                        {t("编辑")}
+                      </button>
+                      <button type="button" onClick={() => void remove(rs)} className={cn(dangerBtnCls, smBtn)}>
+                        {t("删除")}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </Card>
+          ))
+        )}
+      </div>
+
+      {form && (
+        <Modal
+          title={form.id ? t("编辑规则集") : t("新建规则集")}
+          onClose={saving ? () => {} : () => setForm(null)}
+          footer={
+            <>
+              <button type="button" onClick={() => setForm(null)} disabled={saving} className={smallBtnCls}>
+                {t("取消")}
+              </button>
+              <button type="button" disabled={saving} onClick={() => void saveForm()} className={primaryBtnCls}>
+                {saving ? <Spinner className="border-white/40 border-t-white" /> : <Icon name="check" className="size-3.5" />}
+                {saving ? t("保存中…") : t("保存")}
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-4">
+            <Field label={t("名称")}>
+              <input
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                placeholder={t("例如 公司内网域名")}
+                className={inputCls}
+              />
+            </Field>
+            <Field label={t("类型")} hint={t("域名类用于匹配域名（后缀、精确、关键词、正则）；IP 段类用于匹配目标 IP。")}>
+              <div className="flex gap-1.5">
+                {(
+                  [
+                    ["domain", t("域名")],
+                    ["ipcidr", t("IP 段")],
+                  ] as const
+                ).map(([kind, label]) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    aria-pressed={form.kind === kind}
+                    onClick={() => setForm({ ...form, kind })}
+                    className={cn(
+                      "rounded-lg border px-3 py-1.5 text-[12px] font-medium transition-colors",
+                      form.kind === kind
+                        ? "border-accent/50 bg-accent/10 text-accent"
+                        : "border-line-strong bg-panel-2/50 text-muted hover:text-fg",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </Field>
+            <Field label={t("说明（可选）")}>
+              <input
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+                className={inputCls}
+              />
+            </Field>
+            <Field
+              label={t("远程 URL（可选）")}
+              hint={t("填写后可从该地址下载并刷新列表，支持 Clash 规则格式（DOMAIN-SUFFIX,example.com）或纯域名/IP 列表。")}
+            >
+              <input
+                value={form.url}
+                onChange={(e) => setForm({ ...form, url: e.target.value })}
+                placeholder="https://example.com/rules.yaml"
+                className={cn(inputCls, "font-mono text-[12px]")}
+              />
+            </Field>
+            <Field
+              label={
+                form.kind === "ipcidr"
+                  ? t("IP 段列表（每行一个 CIDR）")
+                  : t("域名规则列表（每行一条）")
+              }
+              hint={
+                form.kind === "ipcidr"
+                  ? t("例如 10.0.0.0/8、192.168.1.0/24；单个 IP 会自动补全为 /32。")
+                  : t("example.com 匹配该域名及子域名（后缀）；+.example.com 同样表示后缀；keyword:abc 匹配关键词；re:^ad\\. 匹配正则。留空且填写了 URL 时，保存后通过「刷新」拉取内容。")
+              }
+            >
+              <textarea
+                value={form.entries}
+                onChange={(e) => setForm({ ...form, entries: e.target.value })}
+                rows={8}
+                placeholder={form.kind === "ipcidr" ? "10.0.0.0/8\n192.168.0.0/16" : "example.com\n+.example.org\nkeyword:telemetry"}
+                className={cn(inputCls, "resize-y font-mono text-[12px]")}
+              />
+            </Field>
+            {formError && (
+              <p className="rounded-xl border border-danger/30 bg-danger/8 px-3 py-2 text-[12px] text-danger">{formError}</p>
+            )}
+          </div>
+        </Modal>
+      )}
+
+      {preview && (
+        <Modal
+          title={t("规则集「{name}」", { name: preview.name })}
+          onClose={() => setPreview(null)}
+          footer={
+            <button type="button" onClick={() => setPreview(null)} className={smallBtnCls}>
+              {t("关闭")}
+            </button>
+          }
+        >
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={preview.kind === "ipcidr" ? "warn" : "cyan"}>
+                {preview.kind === "ipcidr" ? t("IP 段") : t("域名")}
+              </Badge>
+              <span className="font-mono text-[11px] text-faint">{preview.id}</span>
+              <span className="font-mono text-[11px] text-faint">{t("{n} 条", { n: preview.entryCount ?? 0 })}</span>
+            </div>
+            {preview.description && <p className="text-[12px] leading-relaxed text-muted">{preview.description}</p>}
+            <pre className="max-h-[55vh] overflow-auto rounded-xl border border-line bg-bg/60 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all">
+              {(preview.entries ?? []).join("\n") || t("（空）")}
+            </pre>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}

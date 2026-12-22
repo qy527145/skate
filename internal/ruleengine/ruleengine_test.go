@@ -13,8 +13,8 @@ import (
 	core "skate/internal/core/mihomo"
 	"skate/internal/model"
 	"skate/internal/node"
-	"skate/internal/strategy"
 	"skate/internal/ruleengine"
+	"skate/internal/strategy"
 )
 
 func TestParseInput(t *testing.T) {
@@ -151,7 +151,7 @@ func TestEvaluateMatch(t *testing.T) {
 		{"network unknown", model.Match{Type: model.MatchNetwork, Values: []string{"tcp"}}, func() ruleengine.MatchInput { in := mustInput(t, "example.com"); in.Network = ""; return in }(), nil, ruleengine.StatusSkipped},
 		{"process skipped", model.Match{Type: model.MatchProcessName, Values: []string{"curl"}}, mustInput(t, "example.com"), nil, ruleengine.StatusSkipped},
 		{"process hit", model.Match{Type: model.MatchProcessName, Values: []string{"curl"}}, func() ruleengine.MatchInput { in := mustInput(t, "example.com"); in.Process = "CURL"; return in }(), nil, ruleengine.StatusMatch},
-		{"rule set unsupported", model.Match{Type: model.MatchRuleSet, Value: "x"}, mustInput(t, "example.com"), nil, ruleengine.StatusMiss},
+		{"rule set without matcher", model.Match{Type: model.MatchRuleSet, Value: "x"}, mustInput(t, "example.com"), nil, ruleengine.StatusMiss},
 		{
 			"and match", model.Match{Type: model.MatchLogical, Op: "and", Rules: []model.Match{
 				{Type: model.MatchNetwork, Values: []string{"tcp"}},
@@ -546,5 +546,62 @@ func TestConsistencyWithMihomo(t *testing.T) {
 				t.Errorf("%s: engine=%s mihomo=%v input=%+v lines=%v detail=%s", tc.name, got.Status, mihomoMatched, in, lines, got.Detail)
 			}
 		}
+	}
+}
+
+type fakeRuleSetMatcher struct {
+	sets map[string]map[string]bool
+}
+
+func (f fakeRuleSetMatcher) MatchRuleSet(id, host string, _ netip.Addr) (bool, error) {
+	in, ok := f.sets[id]
+	if !ok {
+		return false, errUnknownSet
+	}
+	return in[host], nil
+}
+
+var errUnknownSet = fakeErr("rule set not found")
+
+type fakeErr string
+
+func (e fakeErr) Error() string { return string(e) }
+
+func TestEvaluateRuleSet(t *testing.T) {
+	st := model.Strategy{
+		ID: "s", Name: "s",
+		Groups: []model.Group{{ID: "g", Name: "G", Mode: model.GroupModeSelect}},
+		Rules: []model.Rule{
+			{ID: "r1", Enabled: true, Match: model.Match{Type: model.MatchRuleSet, Value: "ads"}, Action: model.Action{Type: model.ActionReject}},
+			{ID: "r2", Enabled: true, Match: model.Match{Type: model.MatchLogical, Op: "and", Rules: []model.Match{
+				{Type: model.MatchRuleSet, Value: "ai"},
+				{Type: model.MatchNetwork, Values: []string{"tcp"}},
+			}}, Action: model.Action{Type: model.ActionProxy, GroupID: "g"}},
+		},
+		Final: model.Action{Type: model.ActionDirect},
+	}
+	matcher := fakeRuleSetMatcher{sets: map[string]map[string]bool{
+		"ads": {"ads.example.com": true},
+		"ai":  {"api.openai.com": true},
+	}}
+	in := mustInput(t, "ads.example.com")
+	ev := ruleengine.EvaluateWithRuleSets(st, in, nil, matcher)
+	if ev.HitRuleID != "r1" || ev.Action.Type != model.ActionReject {
+		t.Fatalf("ads: hit=%s action=%v", ev.HitRuleID, ev.Action)
+	}
+	in2 := ruleengine.MatchInput{Host: "api.openai.com", Network: "tcp"}
+	ev2 := ruleengine.EvaluateWithRuleSets(st, in2, nil, matcher)
+	if ev2.HitRuleID != "r2" || ev2.Steps[1].Detail != "" {
+		t.Fatalf("ai: %+v", ev2)
+	}
+	// Without a matcher rule_set conditions miss with a detail.
+	ev3 := ruleengine.EvaluateWithRuleSets(st, in, nil, nil)
+	if ev3.HitRuleID != "" || ev3.Steps[0].Detail == "" {
+		t.Fatalf("no matcher: %+v", ev3.Steps[0])
+	}
+	// Missing rule set reports detail.
+	ev4 := ruleengine.EvaluateWithRuleSets(st, ruleengine.MatchInput{Host: "x.example.com"}, nil, fakeRuleSetMatcher{sets: map[string]map[string]bool{}})
+	if ev4.HitRuleID != "" || !strings.Contains(ev4.Steps[0].Detail, "ads") {
+		t.Fatalf("missing set: %+v", ev4.Steps[0])
 	}
 }

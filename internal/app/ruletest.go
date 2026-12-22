@@ -120,7 +120,11 @@ func (s *RuleTestService) Test(ctx context.Context, req RuleTestRequest) (RuleTe
 		resolved.Source = "unresolved"
 	}
 
-	ev := ruleengine.Evaluate(st, in, s.core.geoMatcher())
+	var matcher ruleengine.RuleSetMatcher
+	if sets, err := NewRuleSetService(s.core).PrepareRuleSets(); err == nil {
+		matcher = ruleSetMatcher{sets: sets}
+	}
+	ev := ruleengine.EvaluateWithRuleSets(st, in, s.core.geoMatcher(), matcher)
 
 	nodes, err := NewNodesService(s.core).ListNodes()
 	if err != nil {

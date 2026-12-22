@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"skate/internal/model"
+	"skate/internal/strategy"
 )
 
 // MatchLines renders a model condition into kernel rule lines for the given
@@ -17,15 +18,19 @@ func MatchLines(m model.Match, target string) ([]string, error) {
 // lines, each ending with target. Value lists expand to one line per value
 // (OR semantics); logical matches stay a single line.
 func compileMatchLines(m model.Match, target string) ([]string, error) {
+	return compileMatchLinesWithRuleSets(m, target, nil)
+}
+
+func compileMatchLinesWithRuleSets(m model.Match, target string, sets map[string]RuleSetFile) ([]string, error) {
 	typ := strings.ToLower(strings.TrimSpace(m.Type))
 	if typ == model.MatchLogical {
-		inner, err := compileMatchInner(m)
+		inner, err := compileMatchInnerWithRuleSets(m, sets)
 		if err != nil {
 			return nil, err
 		}
 		return []string{inner + "," + target}, nil
 	}
-	parts, params, err := simpleRuleParts(m)
+	parts, params, err := simpleRuleParts(m, sets)
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +44,7 @@ func compileMatchLines(m model.Match, target string) ([]string, error) {
 // simpleRuleParts returns the kernel rule text without target for each
 // expanded value of a non-logical match, plus rule params ("no-resolve"
 // with a leading comma) that mihomo expects after the target.
-func simpleRuleParts(m model.Match) ([]string, string, error) {
+func simpleRuleParts(m model.Match, sets map[string]RuleSetFile) ([]string, string, error) {
 	typ := strings.ToLower(strings.TrimSpace(m.Type))
 	values := cleanValues(m.Values)
 	value := strings.TrimSpace(m.Value)
@@ -79,9 +84,15 @@ func simpleRuleParts(m model.Match) ([]string, string, error) {
 	case model.MatchProcessName:
 		return expansion("PROCESS-NAME", values), "", nil
 	case model.MatchRuleSet:
-		return nil, "", fmt.Errorf("自定义规则集暂未支持")
+		if value == "" {
+			return nil, "", fmt.Errorf("rule_set 条件缺少规则集 ID")
+		}
+		if _, ok := sets[value]; !ok {
+			return nil, "", fmt.Errorf("规则集「%s」不存在或未启用", value)
+		}
+		return []string{"RULE-SET," + value}, "", nil
 	case model.MatchLogical:
-		inner, err := compileMatchInner(m)
+		inner, err := compileMatchInnerWithRuleSets(m, sets)
 		if err != nil {
 			return nil, "", err
 		}
@@ -116,12 +127,16 @@ func cleanValues(values []string) []string {
 // without a target, suitable for nesting inside AND/OR/NOT. Multi-value
 // simple matches collapse into an OR group.
 func compileMatchInner(m model.Match) (string, error) {
+	return compileMatchInnerWithRuleSets(m, nil)
+}
+
+func compileMatchInnerWithRuleSets(m model.Match, sets map[string]RuleSetFile) (string, error) {
 	typ := strings.ToLower(strings.TrimSpace(m.Type))
 	if typ == model.MatchLogical {
 		op := strings.ToLower(strings.TrimSpace(m.Op))
 		subs := make([]string, 0, len(m.Rules))
 		for _, sub := range m.Rules {
-			s, err := compileMatchInner(sub)
+			s, err := compileMatchInnerWithRuleSets(sub, sets)
 			if err != nil {
 				return "", err
 			}
@@ -134,7 +149,7 @@ func compileMatchInner(m model.Match) (string, error) {
 		}
 		return strings.ToUpper(op) + "," + wrapGroup(subs, false), nil
 	}
-	parts, params, err := simpleRuleParts(m)
+	parts, params, err := simpleRuleParts(m, sets)
 	if err != nil {
 		return "", err
 	}
@@ -168,4 +183,93 @@ func wrapGroup(parts []string, alreadyInner bool) string {
 	}
 	b.WriteByte(')')
 	return b.String()
+}
+
+// ruleSetRefs returns the distinct rule_set IDs referenced by a match tree.
+func ruleSetRefs(m model.Match) []string {
+	seen := map[string]bool{}
+	var out []string
+	var walk func(model.Match)
+	walk = func(x model.Match) {
+		typ := strings.ToLower(strings.TrimSpace(x.Type))
+		if typ == model.MatchRuleSet {
+			id := strings.TrimSpace(x.Value)
+			if id != "" && !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+			return
+		}
+		for _, sub := range x.Rules {
+			walk(sub)
+		}
+	}
+	walk(m)
+	return out
+}
+
+// validateRuleSetMatches checks that every enabled rule_set reference points
+// at a rule set provided in opts.RuleSets.
+func validateRuleSetMatches(rules []model.Rule, sets map[string]RuleSetFile) *strategy.FieldError {
+	for i, r := range rules {
+		if !r.Enabled {
+			continue
+		}
+		for _, id := range ruleSetRefs(r.Match) {
+			if _, ok := sets[id]; !ok {
+				return &strategy.FieldError{
+					Path:    fmt.Sprintf("rules[%d].match.value", i),
+					Section: "rule",
+					ItemID:  r.ID,
+					Index:   i,
+					Field:   "match.value",
+					Message: fmt.Sprintf("规则集「%s」不存在或未启用，请先在「规则集」页创建并启用", id),
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// bool helper kept local to avoid importing strconv in callers.
+func buildRuleProviders(sets map[string]RuleSetFile) map[string]any {
+	if len(sets) == 0 {
+		return nil
+	}
+	out := map[string]any{}
+	for name, rs := range sets {
+		behavior := "domain"
+		if strings.ToLower(rs.Kind) == "ipcidr" {
+			behavior = "ipcidr"
+		}
+		entry := map[string]any{
+			"type":     "file",
+			"behavior": behavior,
+			"format":   "text",
+			"path":     rs.Path,
+			"interval": 0,
+		}
+		if rs.URL != "" {
+			entry["url"] = rs.URL
+		}
+		out[name] = entry
+	}
+	return out
+}
+
+// RuleSetFilesFor returns the rule set files referenced by s (enabled rules
+// only) in first-use order.
+func RuleSetFilesFor(s model.Strategy, all map[string]RuleSetFile) map[string]RuleSetFile {
+	out := map[string]RuleSetFile{}
+	for _, r := range s.Rules {
+		if !r.Enabled {
+			continue
+		}
+		for _, id := range ruleSetRefs(r.Match) {
+			if rs, ok := all[id]; ok {
+				out[id] = rs
+			}
+		}
+	}
+	return out
 }

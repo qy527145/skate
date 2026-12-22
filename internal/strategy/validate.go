@@ -525,7 +525,11 @@ func validateMatch(m model.Match, base string, depth int, report reportFunc) {
 			}
 		}
 	case model.MatchRuleSet:
-		report(base+".type", "type", "自定义规则集暂未支持，请改用域名、IP 或端口条件")
+		if value == "" {
+			report(base+".value", "value", "请选择规则集")
+		} else if !ruleSetIDRe.MatchString(value) {
+			report(base+".value", "value", "规则集 ID 只能包含字母、数字以及 . _ - :")
+		}
 	case model.MatchLogical:
 		if depth >= 4 {
 			report(base+".type", "type", "逻辑组合嵌套过深（最多 4 层）")
@@ -557,6 +561,7 @@ func validateMatch(m model.Match, base string, depth int, report reportFunc) {
 
 var (
 	geositeNameRe = regexp.MustCompile(`^[A-Za-z0-9._!@-]+$`)
+	ruleSetIDRe   = regexp.MustCompile(`^[A-Za-z0-9._:-]+$`)
 	geoipNameRe   = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 )
 

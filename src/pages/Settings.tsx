@@ -10,6 +10,7 @@ import {
   type LogLine,
   type RuntimeStatus,
 } from "../mygo";
+import { CapturePanel } from "../components/CapturePanel";
 import { Card, PageHeader } from "../components/Card";
 import { Modal } from "../components/Modal";
 import { useConfirm } from "../components/Confirm";
@@ -120,6 +121,7 @@ export function Settings() {
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [logLevel, setLogLevel] = useState("all");
   const [logExport, setLogExport] = useState<string | null>(null);
+  const [mitmwebPath, setMitmwebPath] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -135,6 +137,7 @@ export function Settings() {
       setOpenAtLogin(login);
       setInfo(inf);
       setStatus(st);
+      setMitmwebPath(all.captureMitmwebPath || "");
       if (all.language === "en" || all.language === "zh") setLang(all.language);
     } catch (e) {
       setError(errorMessage(e));
@@ -318,6 +321,14 @@ export function Settings() {
     );
   };
 
+  const captureEntries = (): Record<string, string> => ({
+    captureEnabled: form.captureEnabled ? "1" : "0",
+    capturePort: form.capturePort,
+    captureReentryPort: form.captureReentryPort,
+    captureProcesses: form.captureProcesses.trim(),
+    captureDomains: form.captureDomains.trim(),
+  });
+
   const saveCapture = async () => {
     const port = Number(form.capturePort);
     const reentry = Number(form.captureReentryPort);
@@ -336,13 +347,7 @@ export function Settings() {
     const running = !!status?.running;
     await persist(
       "capture",
-      {
-        captureEnabled: form.captureEnabled ? "1" : "0",
-        capturePort: String(port),
-        captureReentryPort: String(reentry),
-        captureProcesses: form.captureProcesses.trim(),
-        captureDomains: form.captureDomains.trim(),
-      },
+      { ...captureEntries(), capturePort: String(port), captureReentryPort: String(reentry) },
       true,
       running ? t("抓包设置已保存并生效") : t("抓包设置已保存，代理启动后生效"),
     );
@@ -468,7 +473,6 @@ export function Settings() {
 
   const cardIcon = (name: IconName) => <Icon name={name} className="size-4" />;
   const listenHost = form.allowLan ? status?.lanIp || "0.0.0.0" : "127.0.0.1";
-  const captureCommand = `mitmweb --listen-port ${form.capturePort || "8080"} --mode upstream:http://127.0.0.1:${form.captureReentryPort || "18081"}`;
 
   return (
     <div className="mx-auto w-full max-w-4xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
@@ -861,13 +865,37 @@ export function Settings() {
                 />
               </Field>
             </div>
-            <div className="mt-4 rounded-xl border border-line bg-bg/60 p-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-medium text-muted">{t("启动 mitmweb（上游指向回程端口）")}</span>
-                <CopyButton text={captureCommand} label={t("复制命令")} />
-              </div>
-              <code className="mt-1.5 block break-all font-mono text-[12px] text-fg">{captureCommand}</code>
+            <div className="mt-4">
+              <Field
+                label={t("mitmweb 可执行文件路径（可选）")}
+                hint={t("留空时自动在 PATH 与常见安装目录（/opt/homebrew/bin、/usr/local/bin、~/.local/bin 等）中查找，也可手动填写 mitmweb 的完整路径。")}
+              >
+                <div className="flex gap-2">
+                  <input
+                    value={mitmwebPath}
+                    onChange={(e) => setMitmwebPath(e.target.value)}
+                    placeholder="/opt/homebrew/bin/mitmweb"
+                    className={cn(inputCls, "flex-1 font-mono text-[12px]")}
+                  />
+                  <button
+                    type="button"
+                    disabled={busy === "capture"}
+                    onClick={() =>
+                      void persist(
+                        "capture",
+                        { ...captureEntries(), captureMitmwebPath: mitmwebPath.trim() },
+                        false,
+                        t("抓包设置已保存"),
+                      )
+                    }
+                    className={smallBtnCls}
+                  >
+                    {t("保存路径")}
+                  </button>
+                </div>
+              </Field>
             </div>
+            <CapturePanel port={form.capturePort} reentryPort={form.captureReentryPort} />
             <ul className="mt-3 space-y-1 text-[11px] leading-relaxed text-faint">
               <li>{t("• 解密 HTTPS 需要把 mitmproxy 的 CA 证书安装为系统受信任根证书（Windows 需管理员权限）。")}</li>
               <li>{t("• 使用了证书固定（pinning）的应用会因证书校验失败而无法访问；可缩小抓包范围。")}</li>

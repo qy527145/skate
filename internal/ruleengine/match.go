@@ -56,6 +56,13 @@ func compileDomainRegex(pattern string) (*regexp.Regexp, error) {
 //   - port/process rules are skipped when the input does not carry the value;
 //   - logical rules combine sub results with three-valued logic.
 func EvaluateMatch(m model.Match, in MatchInput, geo Geo) MatchResult {
+	return EvaluateMatchWithGeo(m, in, geo, nil)
+}
+
+// EvaluateMatchWithGeo is EvaluateMatch with a user rule set matcher. The
+// matcher is only consulted for rule_set conditions; a nil matcher makes
+// them miss with an explanatory detail.
+func EvaluateMatchWithGeo(m model.Match, in MatchInput, geo Geo, sets RuleSetMatcher) MatchResult {
 	typ := strings.ToLower(strings.TrimSpace(m.Type))
 	values := cleanValues(m.Values)
 	value := strings.ToLower(strings.TrimSpace(m.Value))
@@ -176,9 +183,23 @@ func EvaluateMatch(m model.Match, in MatchInput, geo Geo) MatchResult {
 		}
 		return MatchResult{Status: StatusMiss}
 	case model.MatchRuleSet:
-		return MatchResult{Status: StatusMiss, Detail: "自定义规则集暂未支持"}
+		if sets == nil {
+			return MatchResult{Status: StatusMiss, Detail: "自定义规则集未加载"}
+		}
+		id := strings.TrimSpace(m.Value)
+		if id == "" {
+			return MatchResult{Status: StatusMiss, Detail: "rule_set 条件缺少规则集 ID"}
+		}
+		ok, err := sets.MatchRuleSet(id, in.Host, in.IPAddr())
+		if err != nil {
+			return MatchResult{Status: StatusMiss, Detail: fmt.Sprintf("规则集「%s」不可用：%v", id, err)}
+		}
+		if ok {
+			return MatchResult{Status: StatusMatch}
+		}
+		return MatchResult{Status: StatusMiss}
 	case model.MatchLogical:
-		return evaluateLogical(m, in, geo)
+		return evaluateLogicalWithGeo(m, in, geo, sets)
 	case "":
 		return MatchResult{Status: StatusMiss, Detail: "条件缺少类型"}
 	default:
@@ -187,12 +208,16 @@ func EvaluateMatch(m model.Match, in MatchInput, geo Geo) MatchResult {
 }
 
 func evaluateLogical(m model.Match, in MatchInput, geo Geo) MatchResult {
+	return evaluateLogicalWithGeo(m, in, geo, nil)
+}
+
+func evaluateLogicalWithGeo(m model.Match, in MatchInput, geo Geo, sets RuleSetMatcher) MatchResult {
 	if len(m.Rules) == 0 {
 		return MatchResult{Status: StatusSkipped, Detail: "逻辑组合没有子条件"}
 	}
 	results := make([]MatchResult, len(m.Rules))
 	for i, sub := range m.Rules {
-		results[i] = EvaluateMatch(sub, in, geo)
+		results[i] = EvaluateMatchWithGeo(sub, in, geo, sets)
 	}
 	op := strings.ToLower(strings.TrimSpace(m.Op))
 	switch op {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"sort"
+	"strconv"
 	"strings"
 
 	_ "modernc.org/sqlite"
@@ -71,8 +72,12 @@ func (s *Store) migrate() error {
 		}
 	}
 	sort.Strings(names)
+	// Skip versions that are already recorded, but keep counting by file
+	// position so a new migration appended later is always applied. Insert
+	// with INSERT OR IGNORE so re-applying an already-recorded version is a
+	// no-op instead of a primary-key error.
 	for i, name := range names {
-		version := i + 1
+		version := migrationVersion(name, i+1)
 		if applied[version] {
 			continue
 		}
@@ -88,7 +93,7 @@ func (s *Store) migrate() error {
 			tx.Rollback()
 			return fmt.Errorf("store: migration %s: %w", name, err)
 		}
-		if _, err := tx.Exec(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, strftime('%s','now'))`, version); err != nil {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, strftime('%s','now'))`, version); err != nil {
 			tx.Rollback()
 			return err
 		}
@@ -97,4 +102,25 @@ func (s *Store) migrate() error {
 		}
 	}
 	return nil
+}
+
+// migrationVersion derives the numeric version from a migration file name
+// ("0005_rule_sets.sql" -> 5). Files without a numeric prefix fall back to
+// their sorted position.
+func migrationVersion(name string, fallback int) int {
+	digits := 0
+	for _, r := range name {
+		if r < '0' || r > '9' {
+			break
+		}
+		digits++
+	}
+	if digits == 0 {
+		return fallback
+	}
+	n, err := strconv.Atoi(name[:digits])
+	if err != nil || n <= 0 {
+		return fallback
+	}
+	return n
 }

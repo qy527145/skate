@@ -32,6 +32,11 @@ type Evaluation struct {
 // rule decides the action; when none matches the strategy's final action is
 // used. Disabled rules are not listed in Steps.
 func Evaluate(s model.Strategy, in MatchInput, geo Geo) Evaluation {
+	return EvaluateWithRuleSets(s, in, geo, nil)
+}
+
+// EvaluateWithRuleSets is Evaluate with user rule set matching enabled.
+func EvaluateWithRuleSets(s model.Strategy, in MatchInput, geo Geo, sets RuleSetMatcher) Evaluation {
 	ev := Evaluation{
 		Steps:      make([]Step, 0, len(s.Rules)),
 		HitIndex:   -1,
@@ -47,7 +52,7 @@ func Evaluate(s model.Strategy, in MatchInput, geo Geo) Evaluation {
 		if !r.Enabled {
 			continue
 		}
-		res := EvaluateMatch(r.Match, in, geo)
+		res := EvaluateMatchWithGeo(r.Match, in, geo, sets)
 		step := Step{
 			Index:      i,
 			RuleID:     r.ID,

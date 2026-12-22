@@ -4,13 +4,15 @@ import { t, useT } from "../lib/i18n";
 import { Icon, type IconName } from "./Icon";
 import { cn } from "./ui";
 
-export type PageId = "dashboard" | "nodes" | "groups" | "strategies" | "settings";
+export type PageId = "dashboard" | "nodes" | "groups" | "strategies" | "rulesets" | "diagnostics" | "settings";
 
 const items: { id: PageId; label: string; icon: IconName }[] = [
   { id: "dashboard", label: "总览", icon: "dashboard" },
   { id: "nodes", label: "节点", icon: "globe" },
   { id: "groups", label: "代理组", icon: "layers" },
   { id: "strategies", label: "策略", icon: "route" },
+  { id: "rulesets", label: "规则集", icon: "database" },
+  { id: "diagnostics", label: "网络诊断", icon: "activity" },
   { id: "settings", label: "设置", icon: "sliders" },
 ];
 

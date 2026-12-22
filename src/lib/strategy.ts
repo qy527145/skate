@@ -52,6 +52,7 @@ export const MATCH_TYPES: MatchTypeMeta[] = [
   { type: "port_range", label: "端口段", kind: "values", placeholder: "8000-9000", hint: "形如 8000-9000，每行一个" },
   { type: "network", label: "网络协议", kind: "network" },
   { type: "process_name", label: "进程名", kind: "values", placeholder: "curl", hint: "桌面端按发起连接的进程名匹配，每行一个" },
+  { type: "rule_set", label: "自定义规则集", kind: "value", placeholder: "规则集 ID", hint: "选择「规则集」页中创建或内置的规则集" },
   { type: "logical", label: "逻辑组合", kind: "logical" },
 ];
 
@@ -119,6 +120,8 @@ export function describeMatch(m: Match, depth = 0): string {
       return t("GeoSite 分类 `{value}`", { value: m.value || t("未填写") });
     case "geoip":
       return t("GeoIP 地区 `{value}`", { value: m.value || t("未填写") });
+    case "rule_set":
+      return t("规则集 `{value}`", { value: m.value || t("未选择") });
     case "port":
       return t("目标端口 {values}", { values: valuesText(m) });
     case "port_range":
@@ -154,6 +157,7 @@ export function emptyMatch(type = "domain_suffix"): Match {
   switch (type) {
     case "geosite":
     case "geoip":
+    case "rule_set":
       return { type, value: "" };
     case "network":
       return { type, values: ["tcp"] };
@@ -181,7 +185,7 @@ export function convertMatchType(m: Match, nextType: string): Match {
     nm.values = vals.length > 0 ? vals : ["tcp"];
     return nm;
   }
-  if (nextType !== "geosite" && nextType !== "geoip") {
+  if (nextType !== "geosite" && nextType !== "geoip" && nextType !== "rule_set") {
     nm.values = [...(m.values ?? [])];
   }
   return nm;
