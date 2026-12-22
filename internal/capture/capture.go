@@ -25,17 +25,6 @@ const DefaultWebPort = 8081
 // a freshly opened http://127.0.0.1:8081/ answer 403 Authentication Required.
 const DefaultWebPassword = "skate"
 
-// webURL returns the web UI URL including the auth token query parameter so
-// opening it in a browser authenticates the session.
-func (m *Manager) webURL() string {
-	return fmt.Sprintf("http://127.0.0.1:%d/?token=%s", m.webPort, DefaultWebPassword)
-}
-
-// OpenWebURL opens the mitmweb web interface in the default browser.
-func OpenWebURL(url string) error {
-	return openURL(url)
-}
-
 // Status describes the capture helper process and certificate state.
 type Status struct {
 	MitmwebFound bool     `json:"mitmwebFound"`
@@ -162,7 +151,11 @@ func (m *Manager) Start(bin string, port, reentryPort int) error {
 		"--listen-port", strconv.Itoa(port),
 		"--web-port", strconv.Itoa(m.webPort),
 		"--mode", fmt.Sprintf("upstream:http://127.0.0.1:%d", reentryPort),
+		// Let mitmweb open the browser itself: it knows its own token URL
+		// (http://127.0.0.1:<webPort>/?token=<web_password>), so only one
+		// tab is opened instead of mitmweb's tab plus ours.
 		"--set", "web_password="+DefaultWebPassword,
+		"--set", "web_open_browser=true",
 	)
 	setProcAttrs(cmd)
 	stdout, err := cmd.StdoutPipe()
@@ -183,23 +176,6 @@ func (m *Manager) Start(bin string, port, reentryPort int) error {
 	m.cmd = cmd
 	m.done = done
 	m.mu.Unlock()
-	// Wait for the web UI to come up, then open it with the token query so
-	// the browser gets an auth cookie. A bare http://127.0.0.1:8081/ would
-	// answer 403 Authentication Required.
-	go func() {
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
-			if PortListening(m.webPort) {
-				_ = OpenWebURL(m.webURL())
-				return
-			}
-			select {
-			case <-done:
-				return
-			case <-time.After(100 * time.Millisecond):
-			}
-		}
-	}()
 
 	scan := func(r *bufio.Scanner) {
 		for r.Scan() {
