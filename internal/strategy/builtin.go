@@ -81,7 +81,7 @@ func builtinRuleStrategy() model.Strategy {
 	return model.Strategy{
 		ID:          BuiltinRuleID,
 		Name:        "规则",
-		Description: "局域网与国内地址直连，其余流量使用自动选择。",
+		Description: "广告拦截、局域网与国内地址直连，AI 服务与流媒体走故障转移，其余流量使用自动选择。",
 		Builtin:     true,
 		// The strategy carries the full closure of the groups it references:
 		// the fallback chain has to resolve its sources (and their members)
@@ -117,6 +117,24 @@ func builtinRuleStrategy() model.Strategy {
 				Enabled: true,
 				Match:   model.Match{Type: model.MatchGeoIP, Value: "cn"},
 				Action:  model.Action{Type: model.ActionDirect},
+			},
+			{
+				ID:      "r_rs_ads",
+				Enabled: true,
+				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:ads"},
+				Action:  model.Action{Type: model.ActionReject},
+			},
+			{
+				ID:      "r_rs_ai",
+				Enabled: true,
+				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:ai"},
+				Action:  model.Action{Type: model.ActionProxy, GroupID: BuiltinFallbackGroupID},
+			},
+			{
+				ID:      "r_rs_streaming",
+				Enabled: true,
+				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:streaming"},
+				Action:  model.Action{Type: model.ActionProxy, GroupID: BuiltinFallbackGroupID},
 			},
 		},
 		Final: model.Action{Type: model.ActionProxy, GroupID: BuiltinFallbackGroupID},

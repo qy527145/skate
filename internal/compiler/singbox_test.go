@@ -111,7 +111,8 @@ func TestCompileSingBoxBuiltinRule(t *testing.T) {
 
 	route := root["route"].(map[string]any)
 	rules := route["rules"].([]any)
-	if len(rules) != 1+1+1+1 {
+	// probe + lan + geosite + geoip + ads + ai + streaming.
+	if len(rules) != 1+1+1+1+3 {
 		t.Fatalf("route rules = %d: %#v", len(rules), rules)
 	}
 	probeRule := rules[0].(map[string]any)
@@ -126,12 +127,24 @@ func TestCompileSingBoxBuiltinRule(t *testing.T) {
 	if _, ok := geoSiteRule["rule_set"]; !ok || geoSiteRule["outbound"] != "direct" {
 		t.Fatalf("geosite rule = %#v", geoSiteRule)
 	}
+	// Built-in rule sets: ads reject, AI and streaming through 故障转移.
+	adsRule := rules[4].(map[string]any)
+	if adsRule["action"] != "reject" || adsRule["rule_set"] == nil {
+		t.Fatalf("ads rule = %#v", adsRule)
+	}
+	for i, name := range []string{"ai", "streaming"} {
+		rsRule := rules[5+i].(map[string]any)
+		if rsRule["outbound"] != "故障转移" || rsRule["rule_set"] == nil {
+			t.Fatalf("%s rule = %#v", name, rsRule)
+		}
+	}
 	if route["final"] != res.Final || res.Final == "" {
 		t.Fatalf("final = %#v / %q", route["final"], res.Final)
 	}
 
 	ruleSets := route["rule_set"].([]any)
-	if len(ruleSets) != 2 {
+	// geosite-cn, geoip-cn and the three built-in rule sets.
+	if len(ruleSets) != 2+3 {
 		t.Fatalf("rule_set = %#v", ruleSets)
 	}
 	for _, raw := range ruleSets {

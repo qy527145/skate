@@ -30,11 +30,17 @@ func TestRuleTestBuiltinChainAndExitOffline(t *testing.T) {
 	if !ev.SkippedIP {
 		t.Fatal("expected SkippedIP for LAN CIDR and GeoIP rules")
 	}
-	if len(ev.Steps) != 3 {
+	if len(ev.Steps) != 6 {
 		t.Fatalf("steps = %+v", ev.Steps)
 	}
 	if ev.Steps[0].Status != "skipped" || ev.Steps[1].Status != "miss" || ev.Steps[2].Status != "skipped" {
 		t.Fatalf("statuses = %+v", ev.Steps)
+	}
+	// Built-in rule sets: ads reject, AI and streaming through the fallback.
+	if ev.Steps[3].Status != "miss" || ev.Steps[3].Action.Type != model.ActionReject ||
+		ev.Steps[4].Status != "miss" || ev.Steps[4].Action.GroupID != strategy.BuiltinFallbackGroupID ||
+		ev.Steps[5].Status != "miss" || ev.Steps[5].Action.GroupID != strategy.BuiltinFallbackGroupID {
+		t.Fatalf("rule set steps = %+v", ev.Steps[3:])
 	}
 	// The final exit is the fallback chain 全部节点 → 香港 → 日本 → 美国.
 	// Offline none of the region sources match the test nodes, so the chain

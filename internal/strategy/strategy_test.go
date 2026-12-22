@@ -141,8 +141,13 @@ func TestValidateLocatesErrors(t *testing.T) {
 		t.Fatalf("name validation = %+v", v.Errors)
 	}
 
-	// Rule value errors point at values[i].
+	// Rule value errors point at values[i]. Use a strategy without the
+	// built-in rule_set rules so the appended rule indexes stay predictable.
 	s = base()
+	// Keep only the geo rules that exist in the built-in strategy so the
+	// appended indexes are stable regardless of how many rule sets the
+	// built-in strategy ships with.
+	s.Rules = s.Rules[:3]
 	s.Rules = append(s.Rules,
 		model.Rule{ID: "bad-domain", Enabled: true, Match: model.Match{Type: model.MatchDomainSuffix, Values: []string{"ok.com", "bad domain"}}, Action: model.Action{Type: model.ActionDirect}},
 		model.Rule{ID: "bad-cidr", Enabled: true, Match: model.Match{Type: model.MatchIPCIDR, Values: []string{"10.0.0.1"}}, Action: model.Action{Type: model.ActionDirect}},
@@ -188,6 +193,7 @@ func TestValidateLocatesErrors(t *testing.T) {
 
 	// Disabled rules skip content checks but still need unique IDs.
 	s = base()
+	s.Rules = s.Rules[:3]
 	s.Rules = append(s.Rules,
 		model.Rule{ID: "off", Enabled: false, Match: model.Match{Type: "nonsense"}, Action: model.Action{Type: "nonsense"}},
 		model.Rule{ID: "off", Enabled: false, Match: model.Match{Type: model.MatchDomain, Values: []string{"a.com"}}, Action: model.Action{Type: model.ActionDirect}},
@@ -202,6 +208,7 @@ func TestValidateLocatesErrors(t *testing.T) {
 
 	// Logical rules.
 	s = base()
+	s.Rules = s.Rules[:3]
 	s.Rules = append(s.Rules,
 		model.Rule{ID: "l1", Enabled: true, Match: model.Match{Type: model.MatchLogical, Op: "not", Rules: []model.Match{
 			{Type: model.MatchDomain, Values: []string{"a.com"}},

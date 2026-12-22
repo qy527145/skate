@@ -187,3 +187,47 @@ func TestRuleTestWithRuleSet(t *testing.T) {
 	_ = ruleengine.StatusMatch
 	_ = compiler.KernelMihomo
 }
+
+
+// TestBuiltinRuleStrategyUsesRuleSets verifies the out-of-box routing: the
+// built-in "规则" strategy routes the built-in rule sets (ads → reject, AI
+// and streaming → fallback) while keeping the geo rules.
+func TestBuiltinRuleStrategyUsesRuleSets(t *testing.T) {
+	core, _ := newRuntimeTestCore(t)
+	svc := NewRuleTestService(core)
+	cases := []struct {
+		input      string
+		wantRule   string
+		wantAction string
+	}{
+		{"ad.doubleclick.net", "r_rs_ads", model.ActionReject},
+		{"api.openai.com", "r_rs_ai", model.ActionProxy},
+		{"www.netflix.com", "r_rs_streaming", model.ActionProxy},
+		{"www.example.com", "", model.ActionProxy},
+	}
+	for _, c := range cases {
+		res, err := svc.Test(t.Context(), RuleTestRequest{Input: c.input})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Evaluation.HitRuleID != c.wantRule || res.Evaluation.Action.Type != c.wantAction {
+			t.Errorf("%s: hit=%q action=%s, want %q/%s", c.input, res.Evaluation.HitRuleID, res.Evaluation.Action.Type, c.wantRule, c.wantAction)
+		}
+	}
+	// AI and streaming route to the fallback chain.
+	res, err := svc.Test(t.Context(), RuleTestRequest{Input: "api.openai.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Exit.GroupID != strategy.BuiltinFallbackGroupID {
+		t.Errorf("ai exit group = %q", res.Exit.GroupID)
+	}
+	// Geo rules stay in the chain.
+	res, err = svc.Test(t.Context(), RuleTestRequest{Input: "www.baidu.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Evaluation.HitRuleID != "r_geosite_cn" || res.Evaluation.Action.Type != model.ActionDirect {
+		t.Errorf("cn domain hit=%q action=%s", res.Evaluation.HitRuleID, res.Evaluation.Action.Type)
+	}
+}

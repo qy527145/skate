@@ -8,11 +8,14 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	mihomoconfig "github.com/metacubex/mihomo/config"
+	"github.com/metacubex/mihomo/constant"
 	"gopkg.in/yaml.v3"
 
 	"skate/internal/assets"
@@ -37,8 +40,31 @@ func baseOpts() Options {
 		Controller: "127.0.0.1:19090",
 		Secret:     "s3cret",
 		TestURL:    "http://test.local/204",
+		RuleSets:   builtinRuleSetFiles(),
 	}
 }
+
+// builtinRuleSetFiles returns in-memory rule set files for the built-in rule
+// sets the built-in "规则" strategy references, so tests can compile it
+// without an app data directory.
+func builtinRuleSetFiles() map[string]RuleSetFile {
+	out := map[string]RuleSetFile{}
+	for _, id := range []string{"builtin:ads", "builtin:ai", "builtin:streaming"} {
+		out[id] = RuleSetFile{ID: id, Kind: "domain", Path: filepath.Join(testRuleSetDir, "builtin-"+strings.ReplaceAll(id, ":", "-")+".txt"), Loaded: []byte("+.example.com\n"), URL: "http://127.0.0.1:0/" + id}
+	}
+	return out
+}
+
+// testRuleSetDir is the temporary mihomo home used by tests that compile the
+// built-in strategy; rule-provider paths must live under it.
+var testRuleSetDir = func() string {
+	dir, err := os.MkdirTemp("", "skate-ruleset-home-")
+	if err != nil {
+		panic(err)
+	}
+	constant.SetHomeDir(dir)
+	return dir
+}()
 
 type parsedConfig struct {
 	MixedPort   int              `yaml:"mixed-port"`
@@ -141,8 +167,9 @@ func TestCompileBuiltinRuleStrategy(t *testing.T) {
 		t.Fatalf("select group has health-check options: %+v", pc.Groups[0])
 	}
 
-	// Rules: 6 LAN CIDRs, geosite, geoip, then MATCH on 故障转移.
-	if len(pc.Rules) != len(strategy.BuiltinRuleCIDRs)+3 {
+	// Rules: 6 LAN CIDRs, geosite, geoip, three built-in rule sets, then
+	// MATCH on 故障转移.
+	if len(pc.Rules) != len(strategy.BuiltinRuleCIDRs)+6 {
 		t.Fatalf("rules = %d: %v", len(pc.Rules), pc.Rules)
 	}
 	for i, cidr := range strategy.BuiltinRuleCIDRs {
@@ -152,6 +179,14 @@ func TestCompileBuiltinRuleStrategy(t *testing.T) {
 	}
 	if pc.Rules[6] != "GEOSITE,cn,DIRECT" || pc.Rules[7] != "GEOIP,cn,DIRECT" {
 		t.Fatalf("geo rules = %v", pc.Rules[6:])
+	}
+	// The built-in rule strategy routes the built-in rule sets: ads reject,
+	// AI and streaming through the fallback chain.
+	if got := pc.Rules[8 : len(pc.Rules)-1]; len(got) != 3 ||
+		got[0] != "RULE-SET,builtin:ads,REJECT" ||
+		got[1] != "RULE-SET,builtin:ai,故障转移" ||
+		got[2] != "RULE-SET,builtin:streaming,故障转移" {
+		t.Fatalf("rule set rules = %v", got)
 	}
 	if pc.Rules[len(pc.Rules)-1] != "MATCH,故障转移" || res.Final != "故障转移" {
 		t.Fatalf("final rule = %q / %q", pc.Rules[len(pc.Rules)-1], res.Final)
@@ -632,13 +667,43 @@ func TestRuntimeCompiledGeoRulesLoadBundledData(t *testing.T) {
 	}
 	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
 	mixed, probe, ctrl := 17920, 17921, "127.0.0.1:19120"
-	res, err := CompileStrategy(st, nodes, Options{MixedPort: mixed, ProbePort: probe, Controller: ctrl, Secret: "sec", TestURL: "http://test.local/204"})
+	opts := baseOpts()
+	opts.MixedPort, opts.ProbePort, opts.Controller, opts.Secret = mixed, probe, ctrl, "sec"
+	opts.TestURL = "http://test.local/204"
+	// Start runtime first so its home dir is known; then rewrite provider
+	// paths under it.
+	home := t.TempDir()
+	if _, err := assets.Ensure(home); err != nil {
+		t.Fatal(err)
+	}
+	rsFiles := map[string]RuleSetFile{}
+	for id, rf := range opts.RuleSets {
+		rf.Path = filepath.Join(home, filepath.Base(rf.Path))
+		rsFiles[id] = rf
+	}
+	opts.RuleSets = rsFiles
+	res, err := CompileStrategy(st, nodes, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Starts without network access thanks to the bundled GeoSite.dat and
 	// geoip.metadb written into the kernel home directory.
-	rt := startRuntime(t, res, ctrl, "sec")
+	rt, err := mihomo.New(mihomo.Options{HomeDir: home, ControllerAddr: ctrl, Secret: "sec"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Start(res.Config); err != nil {
+		t.Fatalf("start runtime: %v", err)
+	}
+	t.Cleanup(func() { _ = rt.Stop() })
+	{
+		wctx, wcancel := context.WithTimeout(context.Background(), 8*time.Second)
+		if err := rt.WaitReady(wctx); err != nil {
+			wcancel()
+			t.Fatalf("wait ready: %v", err)
+		}
+		wcancel()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	proxies, err := rt.Proxies(ctx)
@@ -730,6 +795,7 @@ func TestCompileTunInbound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile without DNS: %v", err)
 	}
+	constant.SetHomeDir(testRuleSetDir)
 	if _, err := mihomoconfig.Parse(plainRes.Config); err != nil {
 		t.Fatalf("mihomo rejected TUN config: %v", err)
 	}
