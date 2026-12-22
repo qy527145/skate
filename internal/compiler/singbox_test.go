@@ -573,3 +573,39 @@ func TestCompileSingBoxTunUsesFakeIPDNS(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileSingBoxTunFakeIPPersistsCache(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
+	opts := singBoxOpts(t)
+	opts.TUN = true
+	res, err := CompileStrategy(st, testNodes(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := parseSingBoxJSON(t, res.Config)
+	exp, ok := root["experimental"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing experimental section")
+	}
+	cache, ok := exp["cache_file"].(map[string]any)
+	if !ok {
+		t.Fatalf("TUN fake-ip config missing experimental.cache_file: %#v", exp)
+	}
+	if cache["enabled"] != true || cache["store_fakeip"] != true {
+		t.Fatalf("cache_file = %#v, want enabled+store_fakeip", cache)
+	}
+	if cache["path"] != "cache.db" {
+		t.Fatalf("cache_file path = %v, want cache.db", cache["path"])
+	}
+
+	// Without an active fake-ip server the cache file is unnecessary.
+	plainOpts := singBoxOpts(t)
+	plainRes, err := CompileStrategy(st, testNodes(), plainOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainRoot := parseSingBoxJSON(t, plainRes.Config)
+	if plainExp := plainRoot["experimental"].(map[string]any); plainExp["cache_file"] != nil {
+		t.Fatalf("non-fakeip config should not enable cache_file: %#v", plainExp)
+	}
+}

@@ -513,7 +513,7 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		"inbounds":     inbounds,
 		"outbounds":    outbounds,
 		"route":        route,
-		"experimental": singBoxExperimental(opts),
+		"experimental": singBoxExperimental(opts, dnsBlock != nil && hasFakeIPServer(dnsBlock)),
 	}
 	if dnsBlock != nil {
 		cfg["dns"] = dnsBlock
@@ -578,7 +578,7 @@ func compileSingBoxProbeOnly(nodes []node.Node, opts Options) (*Result, error) {
 			}},
 			"final": "direct",
 		},
-		"experimental": singBoxExperimental(opts),
+		"experimental": singBoxExperimental(opts, false),
 	}
 	out, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -607,14 +607,36 @@ func sbReservedNames() map[string]bool {
 	return used
 }
 
-func singBoxExperimental(opts Options) map[string]any {
+// hasFakeIPServer reports whether the compiled DNS block hands out fake IPs.
+func hasFakeIPServer(dnsBlock map[string]any) bool {
+	servers, _ := dnsBlock["servers"].([]map[string]any)
+	for _, srv := range servers {
+		if srv["type"] == "fakeip" {
+			return true
+		}
+	}
+	return false
+}
+
+// singBoxExperimental builds the experimental section. When fake-ip is
+// active, enable the cache file with store_fakeip so the fake IP pool and its
+// IP→domain mapping survive kernel reloads and restarts.
+func singBoxExperimental(opts Options, storeFakeIP bool) map[string]any {
 	api := map[string]any{
 		"external_controller": opts.Controller,
 	}
 	if opts.Secret != "" {
 		api["secret"] = opts.Secret
 	}
-	return map[string]any{"clash_api": api}
+	exp := map[string]any{"clash_api": api}
+	if storeFakeIP {
+		exp["cache_file"] = map[string]any{
+			"enabled":      true,
+			"path":         "cache.db",
+			"store_fakeip": true,
+		}
+	}
+	return exp
 }
 
 func singBoxLogLevel(level string) string {
