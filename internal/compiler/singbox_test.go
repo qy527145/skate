@@ -651,9 +651,51 @@ func TestCompileSingBoxTunUsesFakeIPDNS(t *testing.T) {
 		if sets, _ := first["rule_set"].([]any); len(sets) == 0 {
 			t.Fatalf("%s: first dns rule should send cn domains to %s: %#v", tc.preset, tc.real, first)
 		}
+		// The fake-ip rule handles A/AAAA; a trailing rule sends every other
+		// query type for non-direct domains to the proxied DoH server so they
+		// never fall through to the local CN resolver.
+		var fakeIPRule map[string]any
+		for _, raw := range rules {
+			r := raw.(map[string]any)
+			if r["server"] == "fakeip" {
+				fakeIPRule = r
+				break
+			}
+		}
+		if fakeIPRule == nil {
+			t.Fatalf("%s: missing fakeip dns rule: %#v", tc.preset, rules)
+		}
 		last := rules[len(rules)-1].(map[string]any)
-		if last["action"] != "route" || last["server"] != "fakeip" {
+		if last["action"] != "route" || last["server"] != "remote" {
 			t.Fatalf("%s: last dns rule = %#v", tc.preset, last)
+		}
+		var remote map[string]any
+		for _, raw := range dns["servers"].([]any) {
+			srv := raw.(map[string]any)
+			if srv["tag"] == "remote" {
+				remote = srv
+			}
+		}
+		if remote == nil || remote["type"] != "https" || remote["detour"] == "" {
+			t.Fatalf("%s: remote DoH server registry = %#v", tc.preset, remote)
+		}
+	}
+
+	// A strategy whose final action is direct has no proxy outbound to detour
+	// the remote DoH through, so no remote server must be emitted.
+	direct, _ := strategy.Builtin(strategy.BuiltinDirectID)
+	opts := singBoxOpts(t)
+	opts.TUN = true
+	opts.DNS = &DNSConfig{Preset: "anti-poison"}
+	res, err := CompileStrategy(direct, testNodes(), opts)
+	if err != nil {
+		t.Fatalf("direct: %v", err)
+	}
+	root := parseSingBoxJSON(t, res.Config)
+	dns := root["dns"].(map[string]any)
+	for _, raw := range dns["servers"].([]any) {
+		if srv := raw.(map[string]any); srv["tag"] == "remote" {
+			t.Fatalf("direct strategy should not emit remote DoH server: %#v", srv)
 		}
 	}
 }

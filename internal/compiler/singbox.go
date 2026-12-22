@@ -504,7 +504,14 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 	if opts.TUN && dnsCfg == nil {
 		dnsCfg = &DNSConfig{Preset: "system"}
 	}
-	dnsBlock, dnsWarn, err := singBoxDNS(dnsCfg, tunDNS, opts.SystemDNS)
+	// Only a proxy-group outbound can carry the remote DoH used for non-A/AAAA
+	// queries; detouring to "direct" would defeat the purpose (and sing-box
+	// rejects detouring to an empty direct outbound).
+	dnsProxyOutbound := ""
+	if strings.EqualFold(st.Final.Type, model.ActionProxy) && finalTarget != "" {
+		dnsProxyOutbound = finalTarget
+	}
+	dnsBlock, dnsWarn, err := singBoxDNS(dnsCfg, tunDNS, opts.SystemDNS, dnsProxyOutbound)
 	if err != nil {
 		return nil, err
 	}
@@ -1333,6 +1340,41 @@ func (t *singBoxTunDNS) rules(realServer string) []map[string]any {
 	return out
 }
 
+// tunFakeIPDNSBlock assembles the DNS block for a TUN fake-ip preset.
+//
+// A/AAAA queries for non-direct domains are answered from the fake-ip pool,
+// but other query types (HTTPS/SVCB/TXT/...) cannot be answered by fakeip and
+// would otherwise fall through to the block's final server (a local CN UDP
+// resolver), leaking every foreign lookup to the domestic DNS/ISP. Route them
+// to a DoH server dialed through the proxy outbound instead; if no proxy
+// outbound is available fall back to the local resolver.
+func tunFakeIPDNSBlock(realServers []map[string]any, tunDNS *singBoxTunDNS, realTag, proxyOutbound string) map[string]any {
+	if proxyOutbound == "" {
+		return map[string]any{
+			"servers": tunFakeIPDNSServers(realServers),
+			"rules":   tunDNS.rules(realTag),
+			"final":   realTag,
+		}
+	}
+	remote := map[string]any{
+		"type":   "https",
+		"tag":    "remote",
+		"server": "1.1.1.1",
+		"tls":    map[string]any{"enabled": true, "server_name": "cloudflare-dns.com"},
+		"detour": proxyOutbound,
+	}
+	rules := tunDNS.rules(realTag)
+	rules = append(rules, map[string]any{
+		"action": "route",
+		"server": "remote",
+	})
+	return map[string]any{
+		"servers": tunFakeIPDNSServers(append(realServers, remote)),
+		"rules":   rules,
+		"final":   realTag,
+	}
+}
+
 func tunFakeIPDNSServers(realServers []map[string]any) []map[string]any {
 	servers := make([]map[string]any, 0, len(realServers)+1)
 	servers = append(servers, map[string]any{
@@ -1346,7 +1388,7 @@ func tunFakeIPDNSServers(realServers []map[string]any) []map[string]any {
 // singBoxDNS converts the shared DNS preset into the sing-box 1.12+ DNS
 // server format. When tunDNS is non-nil (TUN mode with system/anti-poison
 // preset), non-direct domains are answered from a fake-ip pool.
-func singBoxDNS(cfg *DNSConfig, tunDNS *singBoxTunDNS, systemDNS []string) (map[string]any, string, error) {
+func singBoxDNS(cfg *DNSConfig, tunDNS *singBoxTunDNS, systemDNS []string, proxyOutbound string) (map[string]any, string, error) {
 	if cfg == nil {
 		return nil, "", nil
 	}
@@ -1370,11 +1412,7 @@ func singBoxDNS(cfg *DNSConfig, tunDNS *singBoxTunDNS, systemDNS []string) (map[
 				}
 				realServers = append(realServers, map[string]any{"type": "udp", "tag": tag, "server": server})
 			}
-			return map[string]any{
-				"servers": tunFakeIPDNSServers(realServers),
-				"rules":   tunDNS.rules(realTag),
-				"final":   realTag,
-			}, "", nil
+			return tunFakeIPDNSBlock(realServers, tunDNS, realTag, proxyOutbound), "", nil
 		}
 		return map[string]any{
 			"servers": []map[string]any{{"type": "local", "tag": "local"}},
@@ -1386,11 +1424,7 @@ func singBoxDNS(cfg *DNSConfig, tunDNS *singBoxTunDNS, systemDNS []string) (map[
 				{"type": "udp", "tag": "ali", "server": "223.5.5.5"},
 				{"type": "udp", "tag": "tencent", "server": "119.29.29.29"},
 			}
-			return map[string]any{
-				"servers": tunFakeIPDNSServers(real),
-				"rules":   tunDNS.rules("ali"),
-				"final":   "ali",
-			}, "sing-box 的防污染 DNS 在 TUN 模式下使用 fake-ip 地址池，国内域名由 223.5.5.5/119.29.29.29 解析", nil
+			return tunFakeIPDNSBlock(real, tunDNS, "ali", proxyOutbound), "sing-box 的防污染 DNS 在 TUN 模式下使用 fake-ip 地址池，国内域名由 223.5.5.5/119.29.29.29 解析", nil
 		}
 		servers := []map[string]any{
 			{"type": "udp", "tag": "ali", "server": "223.5.5.5"},

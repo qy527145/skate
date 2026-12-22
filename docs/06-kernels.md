@@ -76,6 +76,8 @@ sing-box 的可选能力通过 Go 构建标记开启，标记列表维护在 `sc
 
 sing-box 下所有带域名的节点出站都会固定 `domain_resolver` 指向 DNS 块中的本地/明文上游（优先 `local`，其次 UDP/TCP 上游，不指向 fake-ip）。否则节点服务器域名会走 DNS 块的 `final`；防污染预设下 `final` 是 DoH，在拦截或阻断 DoH 的网络里会直接解析失败，导致所有节点不可用。
 
+TUN + 「系统 DNS / 防污染」的 fake-ip 模式下，非直连域名的 A/AAAA 查询由 fake-ip 池应答；其它查询类型（HTTPS/SVCB/TXT 等，fake-ip 无法应答）会追加一条规则，路由到经策略默认出口代理的 DoH 服务器 `remote`（`type: https`、`detour` 为默认代理组），避免这些查询落到 `final` 的国内 UDP 解析器而泄漏给本地 DNS/ISP。若策略默认出口是直连，则不生成 `remote`。
+
 ## 验证与测试
 
 - `internal/compiler/singbox_test.go`：内置规则策略编译、组与命名、逻辑/端口条件、负载均衡拒绝、协议字段、探针专用配置、DNS 预设；所有配置通过 sing-box 原生 `ParseOptions` 校验。
