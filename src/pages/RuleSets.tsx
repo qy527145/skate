@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RuleSetService, SettingsService, type RuleSet } from "../mygo";
 import { Card, PageHeader } from "../components/Card";
+import { ContextMenu, type MenuAction } from "../components/ContextMenu";
 import { Modal } from "../components/Modal";
 import { Toggle } from "../components/Toggle";
 import { Icon } from "../components/Icon";
@@ -59,6 +60,7 @@ export function RuleSets() {
   const [preview, setPreview] = useState<RuleSet | null>(null);
   const [autoRefreshMinutes, setAutoRefreshMinutes] = useState("0");
   const [savingRefresh, setSavingRefresh] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number; rs: RuleSet } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -212,6 +214,52 @@ export function RuleSets() {
     }
   };
 
+  const menuActions = (rs: RuleSet): MenuAction[] => {
+    const items: MenuAction[] = [
+      {
+        id: "view",
+        label: t("查看"),
+        icon: <Icon name="database" className="size-3.5 text-muted" />,
+        onSelect: () => setPreview(rs),
+      },
+    ];
+    if (rs.url) {
+      items.push({
+        id: "refresh",
+        label: t("刷新"),
+        icon: <Icon name="refresh" className="size-3.5 text-muted" />,
+        disabled: busyId === rs.id,
+        onSelect: () => void refreshOne(rs),
+      });
+    }
+    items.push({
+      id: "toggle",
+      label: rs.enabled ? t("停用") : t("启用"),
+      icon: <Icon name={rs.enabled ? "x" : "check"} className="size-3.5 text-muted" />,
+      dividerBefore: true,
+      onSelect: () => void toggleEnabled(rs),
+    });
+    if (!rs.builtin) {
+      items.push(
+        {
+          id: "edit",
+          label: t("编辑"),
+          icon: <Icon name="edit" className="size-3.5 text-muted" />,
+          onSelect: () => openEdit(rs),
+        },
+        {
+          id: "delete",
+          label: t("删除"),
+          icon: <Icon name="trash" className="size-3.5" />,
+          danger: true,
+          dividerBefore: true,
+          onSelect: () => void remove(rs),
+        },
+      );
+    }
+    return items;
+  };
+
   return (
     <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
       <PageHeader
@@ -285,8 +333,15 @@ export function RuleSets() {
           </Card>
         ) : (
           list.map((rs) => (
-            <Card key={rs.id} bodyClassName="p-4">
-              <div className="flex flex-wrap items-start gap-3">
+            <Card key={rs.id} bodyClassName="p-4" className="transition-colors hover:border-line-strong">
+              <div
+                className="flex flex-wrap items-start gap-3"
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setMenu({ x: e.clientX, y: e.clientY, rs });
+                }}
+              >
                 <div className="min-w-0 flex-1 basis-64">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[13px] font-semibold text-fg">{rs.name}</span>
@@ -355,6 +410,20 @@ export function RuleSets() {
           ))
         )}
       </div>
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          actions={menuActions(menu.rs)}
+          header={{
+            title: menu.rs.name,
+            subtitle: t("{n} 条", { n: menu.rs.entryCount ?? 0 }),
+          }}
+          onClose={() => setMenu(null)}
+          ariaLabel={t("规则集操作")}
+        />
+      )}
 
       {form && (
         <Modal

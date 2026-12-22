@@ -62,7 +62,10 @@ function RuleCard({
   onDuplicate,
   onMove,
   onDragStart,
+  onDragEnd,
   onDrop,
+  dragging,
+  dragActive,
   errors,
 }: {
   rule: Rule;
@@ -76,11 +79,24 @@ function RuleCard({
   onDuplicate: () => void;
   onMove: (dir: -1 | 1) => void;
   onDragStart: () => void;
-  onDrop: () => void;
+  onDragEnd: () => void;
+  onDrop: (position: "before" | "after") => void;
+  dragging: boolean;
+  dragActive: boolean;
   errors: ReturnType<typeof errorPathsFor>;
 }) {
-  const [dragOver, setDragOver] = useState(false);
+  const [dropPos, setDropPos] = useState<"before" | "after" | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+
+  // Clear any stale insertion indicator once a drag ends anywhere.
+  useEffect(() => {
+    if (!dragActive) setDropPos(null);
+  }, [dragActive]);
+
+  const dropSide = (e: React.DragEvent<HTMLDivElement>): "before" | "after" => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+  };
 
   const actions: MenuAction[] = [
     {
@@ -118,30 +134,64 @@ function RuleCard({
     <div
       id={`rule-card-${index}`}
       onDragOver={(e) => {
+        if (dragging) return;
         e.preventDefault();
-        setDragOver(true);
+        e.dataTransfer.dropEffect = "move";
+        setDropPos(dropSide(e));
       }}
-      onDragLeave={() => setDragOver(false)}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as globalThis.Node | null)) setDropPos(null);
+      }}
       onDrop={(e) => {
+        if (dragging) return;
         e.preventDefault();
-        setDragOver(false);
-        onDrop();
+        const pos = dropPos ?? dropSide(e);
+        setDropPos(null);
+        onDrop(pos);
       }}
       className={cn(
-        "scroll-mt-28 rounded-xl border bg-panel shadow-card transition-colors",
-        errors.size > 0 ? "border-danger/50" : dragOver ? "border-accent" : "border-line",
+        "relative scroll-mt-28 rounded-xl border bg-panel shadow-card transition-[border-color,opacity,box-shadow]",
+        errors.size > 0 ? "border-danger/50" : "border-line",
         expanded && "border-accent/40",
+        dragging && "opacity-45",
+        dropPos && "border-accent/60",
       )}
     >
-      <div className="flex items-center gap-1 px-2.5 py-2">
+      {dropPos && (
+        <div
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute right-1 left-1 z-10 h-[3px] rounded-full bg-accent shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_22%,transparent)]",
+            dropPos === "before" ? "-top-[6px]" : "-bottom-[6px]",
+          )}
+        >
+          <span
+            className={cn(
+              "absolute top-1/2 left-0 size-2.5 -translate-y-1/2 rounded-full border-2 border-bg bg-accent",
+              dropPos === "before" ? "-left-1" : "-right-1",
+            )}
+          />
+        </div>
+      )}
+      <div
+        className="flex items-center gap-1 px-2.5 py-2"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setMenu({ x: e.clientX, y: e.clientY });
+        }}
+      >
         <span
           draggable
           onDragStart={(e) => {
             e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", String(index));
             onDragStart();
           }}
-          title={t("拖动调整顺序")}
-          className="cursor-grab px-1 py-1.5 text-faint transition-colors select-none hover:text-fg active:cursor-grabbing"
+          onDragEnd={onDragEnd}
+          title={t("拖动调整顺序：放到目标规则的上沿或下沿")}
+          aria-label={t("拖动调整顺序")}
+          className="inline-flex shrink-0 cursor-grab touch-none items-center rounded-md px-1.5 py-1.5 text-muted transition-colors select-none hover:bg-panel-2 hover:text-fg active:cursor-grabbing"
         >
           <Icon name="grip" className="size-4" />
         </span>
@@ -222,6 +272,7 @@ function RuleCard({
           x={menu.x}
           y={menu.y}
           actions={actions}
+          header={{ title: `${index + 1}. ${describeRule(rule, groups)}` }}
           onClose={() => setMenu(null)}
           ariaLabel={t("规则操作")}
         />
@@ -563,13 +614,17 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
       rules.splice(target, 0, item);
       return { ...s, rules };
     });
-  const dropRule = (targetIndex: number) =>
+  const dropRule = (targetIndex: number, position: "before" | "after") =>
     updateDraft((s) => {
       if (dragRuleIndex === null || dragRuleIndex === targetIndex) return s;
+      const from = dragRuleIndex;
+      let insertAt = position === "before" ? targetIndex : targetIndex + 1;
       const rules = [...s.rules];
-      const [item] = rules.splice(dragRuleIndex, 1);
+      const [item] = rules.splice(from, 1);
       if (!item) return s;
-      rules.splice(targetIndex, 0, item);
+      if (insertAt > from) insertAt -= 1;
+      if (insertAt === from) return s;
+      rules.splice(insertAt, 0, item);
       return { ...s, rules };
     });
   const addRule = () =>
@@ -733,7 +788,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
                   onChange={(e) => updateDraft((s) => ({ ...s, name: e.target.value }))}
                   placeholder={t("策略名称")}
                   aria-label={t("策略名称")}
-                  className={cn(inputCls, "h-9 min-w-0 flex-1 basis-48 text-[15px] font-semibold sm:max-w-72")}
+                  className={cn(inputCls, "h-8 min-w-0 flex-1 basis-48 py-0 text-[14px] font-semibold sm:max-w-72")}
                 />
                 {detail?.active && (
                   <Badge tone="ok" dot>
@@ -885,7 +940,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
 
             <p className="flex items-start gap-1.5 rounded-xl border border-line bg-panel-2/30 px-3 py-2 text-[12px] leading-relaxed text-muted">
               <Icon name="info" className="mt-0.5 size-3.5 shrink-0 text-faint" />
-              {t("规则从上到下依次匹配，命中第一条后按它的动作转发；可拖动左侧 ⋮⋮ 调整顺序。出口可选择任意代理组。")}
+              {t("规则从上到下依次匹配，命中第一条后按它的动作转发；拖动左侧 ⋮⋮ 到目标规则上沿或下沿，可插到它前面或后面。出口可选择任意代理组。")}
             </p>
 
             {draft.rules.length > 0 && (
@@ -939,10 +994,13 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
                   onDuplicate={() => duplicateRule(i)}
                   onMove={(dir) => moveRule(i, dir)}
                   onDragStart={() => setDragRuleIndex(i)}
-                  onDrop={() => {
-                    dropRule(i);
+                  onDragEnd={() => setDragRuleIndex(null)}
+                  onDrop={(position) => {
+                    dropRule(i, position);
                     setDragRuleIndex(null);
                   }}
+                  dragging={dragRuleIndex === i}
+                  dragActive={dragRuleIndex !== null}
                   errors={groupedErrors.get(i) ?? new Set<string>()}
                 />
               ))}

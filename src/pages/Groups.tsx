@@ -242,6 +242,9 @@ function RegexListEditor({
   );
 }
 
+/** Sentinel stored in GroupSource.SubscriptionIDs for manually imported nodes. */
+const MANUAL_SUB = "__manual__";
+
 export function Groups() {
   useT();
   const confirm = useConfirm();
@@ -337,6 +340,15 @@ export function Groups() {
 
   const preview = validation?.preview ?? [];
   const enabledNodes = useMemo(() => nodes.filter((n) => n.enabled), [nodes]);
+  const manualNodeCount = useMemo(() => enabledNodes.filter((n) => !n.subscriptionId).length, [enabledNodes]);
+  const subNodeCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const n of enabledNodes) {
+      if (!n.subscriptionId) continue;
+      m.set(n.subscriptionId, (m.get(n.subscriptionId) ?? 0) + 1);
+    }
+    return m;
+  }, [enabledNodes]);
   const manualIDs = draft?.source?.nodeIds ?? [];
   const kind = draft ? kindOf(draft.mode) : "select";
   const subName = useMemo(() => new Map(subs.map((s) => [s.id, s.name])), [subs]);
@@ -727,7 +739,7 @@ export function Groups() {
                   onChange={(e) => patch({ name: e.target.value })}
                   placeholder={t("代理组名称")}
                   aria-label={t("代理组名称")}
-                  className={cn(inputCls, "h-9 min-w-0 flex-1 basis-48 text-[15px] font-semibold")}
+                  className={cn(inputCls, "h-8 min-w-0 flex-1 basis-48 py-0 text-[14px] font-semibold")}
                 />
                 {detail?.builtin ? (
                   <Badge>
@@ -1120,34 +1132,43 @@ export function Groups() {
                       />
                     </div>
 
-                    {subs.length > 0 && (
-                      <div className="border-t border-line pt-3.5">
-                        <FormLabel>{t("限定订阅（不选表示全部）")}</FormLabel>
-                        <div className="flex flex-wrap gap-1.5">
-                          {subs.map((s) => {
-                            const on = (draft.source?.subscriptionIds ?? []).includes(s.id);
-                            return (
-                              <button
-                                key={s.id}
-                                type="button"
-                                aria-pressed={on}
-                                onClick={() =>
-                                  patchSource({ subscriptionIds: toggleIn(draft.source?.subscriptionIds ?? [], s.id) })
-                                }
-                                className={cn(
-                                  "rounded-full border px-2.5 py-1 text-[12px] transition-colors",
-                                  on
-                                    ? "border-accent/50 bg-accent/10 text-accent"
-                                    : "border-line-strong bg-panel-2/50 text-muted hover:text-fg",
-                                )}
-                              >
-                                {s.name}
-                              </button>
-                            );
-                          })}
+                    {(() => {
+                      const selectedSubs = draft.source?.subscriptionIds ?? [];
+                      const items = [
+                        ...subs.map((s) => ({ id: s.id, name: s.name, count: subNodeCounts.get(s.id) ?? 0 })),
+                        ...(manualNodeCount > 0 || selectedSubs.includes(MANUAL_SUB)
+                          ? [{ id: MANUAL_SUB, name: t("手动导入"), count: manualNodeCount }]
+                          : []),
+                      ];
+                      if (items.length === 0) return null;
+                      return (
+                        <div className="border-t border-line pt-3.5">
+                          <FormLabel>{t("限定订阅（不选表示全部）")}</FormLabel>
+                          <div className="flex flex-wrap gap-1.5">
+                            {items.map((item) => {
+                              const on = selectedSubs.includes(item.id);
+                              return (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  aria-pressed={on}
+                                  onClick={() => patchSource({ subscriptionIds: toggleIn(selectedSubs, item.id) })}
+                                  className={cn(
+                                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] transition-colors",
+                                    on
+                                      ? "border-accent/50 bg-accent/10 text-accent"
+                                      : "border-line-strong bg-panel-2/50 text-muted hover:text-fg",
+                                  )}
+                                >
+                                  {item.name}
+                                  <span className="font-mono text-[11px] tabular-nums opacity-65">{item.count}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     <div className="border-t border-line pt-3.5">
                       <FormLabel>{t("限定协议（不选表示全部）")}</FormLabel>
@@ -1291,7 +1312,7 @@ export function Groups() {
                         />
                       </div>
                       <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
-                        {t("手动补充的节点不受正则、订阅和协议筛选影响。")}
+                        {t("选择「手动导入」可限定为未归入任何订阅的节点；手动补充的节点始终包含，不受筛选影响。")}
                       </p>
                     </div>
                   </div>

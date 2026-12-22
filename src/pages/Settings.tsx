@@ -170,6 +170,16 @@ function dnsPresetInfo(preset: string, kernel: string, tun: boolean): { badge: s
   return { badge: "", desc: "" };
 }
 
+const SETTINGS_SECTIONS = [
+  ["settings-general", "基础"],
+  ["settings-dns", "DNS"],
+  ["settings-capture", "抓包"],
+  ["settings-sub", "订阅"],
+  ["settings-data", "数据"],
+  ["settings-logs", "内核日志"],
+  ["settings-about", "关于"],
+] as const;
+
 export function Settings() {
   const { t, setLang } = useT();
   const confirm = useConfirm();
@@ -709,6 +719,22 @@ export function Settings() {
     [logs, logLevel],
   );
 
+  const [activeSection, setActiveSection] = useState<string>(SETTINGS_SECTIONS[0][0]);
+  useEffect(() => {
+    const onScroll = () => {
+      const offset = 120;
+      let cur: string = SETTINGS_SECTIONS[0][0];
+      for (const [id] of SETTINGS_SECTIONS) {
+        const el = document.getElementById(id);
+        if (el && el.getBoundingClientRect().top <= offset) cur = id;
+      }
+      setActiveSection(cur);
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, true);
+    return () => window.removeEventListener("scroll", onScroll, true);
+  }, [loading]);
+
   const cardIcon = (name: IconName) => <Icon name={name} className="size-4" />;
   const listenHost = form.allowLan ? status?.lanIp || "0.0.0.0" : "127.0.0.1";
 
@@ -720,29 +746,33 @@ export function Settings() {
         subtitle={t("端口、系统代理、DNS 与外观等全局设置。")}
       />
 
-      <nav aria-label={t("设置分区")} className="mb-4 flex flex-wrap gap-1.5">
-        {(
-          [
-            ["settings-general", t("基础")],
-            ["settings-dns", t("DNS")],
-            ["settings-capture", t("抓包")],
-            ["settings-sub", t("订阅")],
-            ["settings-data", t("数据")],
-            ["settings-logs", t("内核日志")],
-            ["settings-about", t("关于")],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() =>
-              document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })
-            }
-            className="rounded-full border border-line bg-panel px-3 py-1 text-[12px] text-muted transition-colors hover:border-accent/40 hover:text-fg"
-          >
-            {label}
-          </button>
-        ))}
+      <nav
+        aria-label={t("设置分区")}
+        className="sticky top-0 z-20 -mx-4 mb-4 border-b border-line bg-bg/95 px-4 py-2.5 backdrop-blur sm:-mx-8 sm:px-8"
+      >
+        <div className="flex flex-wrap gap-1.5">
+          {SETTINGS_SECTIONS.map(([id, label]) => {
+            const active = activeSection === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-current={active ? "true" : undefined}
+                onClick={() =>
+                  document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })
+                }
+                className={cn(
+                  "rounded-full border px-3 py-1 text-[12px] font-medium transition-colors",
+                  active
+                    ? "border-accent/50 bg-accent/10 text-accent"
+                    : "border-line bg-panel text-muted hover:border-accent/40 hover:text-fg",
+                )}
+              >
+                {t(label)}
+              </button>
+            );
+          })}
+        </div>
       </nav>
 
       {error && (
@@ -769,6 +799,7 @@ export function Settings() {
         <div className="space-y-4">
           <Card
             id="settings-general"
+            className="scroll-mt-24"
             icon={cardIcon("sliders")}
             title={t("基础")}
             subtitle={t("端口、局域网共享、启动行为与界面语言。修改后立即生效。")}
@@ -916,6 +947,7 @@ export function Settings() {
 
           <Card
             id="settings-dns"
+            className="scroll-mt-24"
             icon={cardIcon("wifi")}
             title={t("DNS")}
             subtitle={t("规则模式下解析域名的方式。修改后立即热加载到运行中的内核。")}
@@ -1023,6 +1055,7 @@ export function Settings() {
 
           <Card
             id="settings-capture"
+            className="scroll-mt-24"
             icon={cardIcon("search")}
             title={t("抓包（mitmproxy）")}
             subtitle={t("在 TUN 模式下把命中范围的 TCP 流量交给本机 mitmproxy 解密，再经回程端口回到 skate 按策略路由。")}
@@ -1112,6 +1145,7 @@ export function Settings() {
 
           <Card
             id="settings-sub"
+            className="scroll-mt-24"
             icon={cardIcon("refresh")}
             title={t("订阅")}
             subtitle={t("订阅拉取使用的默认 User-Agent 与定时刷新。")}
@@ -1162,6 +1196,7 @@ export function Settings() {
 
           <Card
             id="settings-data"
+            className="scroll-mt-24"
             icon={cardIcon("database")}
             title={t("数据")}
             subtitle={t("备份与恢复配置。备份文件默认以仅当前用户可读的权限写入。")}
@@ -1211,6 +1246,7 @@ export function Settings() {
 
           <Card
             id="settings-logs"
+            className="scroll-mt-24"
             icon={cardIcon("terminal")}
             title={t("内核日志")}
             subtitle={t("日志已脱敏（隐藏订阅令牌、URL 凭据与密码等）。")}
@@ -1266,6 +1302,7 @@ export function Settings() {
 
           <Card
             id="settings-about"
+            className="scroll-mt-24"
             icon={cardIcon("info")}
             title={t("关于")}
             subtitle={t("应用版本与数据位置。")}

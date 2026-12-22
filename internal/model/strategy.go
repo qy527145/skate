@@ -74,6 +74,10 @@ type GroupSource struct {
 	GroupIDs        []string `json:"groupIds,omitempty"`
 }
 
+// ManualSubscriptionID is a sentinel allowed in GroupSource.SubscriptionIDs to
+// match nodes imported without any subscription (manual links / manual import).
+const ManualSubscriptionID = "__manual__"
+
 // GroupOptions are the tuning parameters executed by a composition group:
 // the member picked by "fallback" (always an auto group) is the first
 // available group in Sources order, and auto groups measure their own

@@ -157,6 +157,16 @@ func resolveOwn(g model.Group, nodes []node.Node) ([]node.Node, error) {
 	}
 	manual := stringSet(g.Source.NodeIDs)
 	subs := stringSet(g.Source.SubscriptionIDs)
+	manualSub := false
+	if subs != nil {
+		if subs[model.ManualSubscriptionID] {
+			manualSub = true
+			delete(subs, model.ManualSubscriptionID)
+		}
+		if len(subs) == 0 {
+			subs = nil
+		}
+	}
 	protos := stringSet(g.Source.Protocols)
 
 	out := make([]node.Node, 0, len(nodes))
@@ -174,8 +184,14 @@ func resolveOwn(g model.Group, nodes []node.Node) ([]node.Node, error) {
 		if len(exclude) > 0 && matchAny(exclude, n.Name) {
 			continue
 		}
-		if len(subs) > 0 && !subs[n.SubscriptionID] {
-			continue
+		if subs != nil || manualSub {
+			if n.SubscriptionID == "" {
+				if !manualSub {
+					continue
+				}
+			} else if subs == nil || !subs[n.SubscriptionID] {
+				continue
+			}
 		}
 		if len(protos) > 0 && !protos[n.Protocol] {
 			continue

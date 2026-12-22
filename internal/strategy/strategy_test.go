@@ -491,3 +491,32 @@ func TestBuiltinRuleOrder(t *testing.T) {
 		t.Fatalf("private at %d after ads at %d", pos["builtin:private"], pos["builtin:ads"])
 	}
 }
+
+func TestResolveGroupManualSubscription(t *testing.T) {
+	nodes := append(testNodes(), node.Node{
+		ID: "n5", Name: "手动节点", Protocol: node.ProtoSocks, Enabled: true,
+	})
+	// The manual sentinel selects nodes with no subscription.
+	g := model.Group{Source: model.GroupSource{SubscriptionIDs: []string{model.ManualSubscriptionID}}}
+	got, err := ResolveGroup(g, nodes, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "n5" {
+		t.Fatalf("manual sub resolved = %+v", got)
+	}
+	// Mixing a real subscription with the manual sentinel is OR-ed.
+	g = model.Group{Source: model.GroupSource{
+		SubscriptionIDs: []string{"s2", model.ManualSubscriptionID},
+	}}
+	got, _ = ResolveGroup(g, nodes, nil)
+	if len(got) != 2 || got[0].ID != "n3" || got[1].ID != "n5" {
+		t.Fatalf("mixed sub resolved = %+v", got)
+	}
+	// A real subscription alone still excludes manual nodes.
+	g = model.Group{Source: model.GroupSource{SubscriptionIDs: []string{"s2"}}}
+	got, _ = ResolveGroup(g, nodes, nil)
+	if len(got) != 1 || got[0].ID != "n3" {
+		t.Fatalf("sub-only resolved = %+v", got)
+	}
+}
