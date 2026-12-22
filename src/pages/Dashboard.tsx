@@ -28,7 +28,6 @@ import {
   Spinner,
   cn,
   primaryBtnCls,
-  smBtn,
   smallBtnCls,
 } from "../components/ui";
 import type { PageId } from "../components/Sidebar";
@@ -87,19 +86,20 @@ function GroupRow({
   const members = group.members ?? [];
   const kind = kindOfGroup(group);
   const isSelect = kind === "select" || kind === "fallback";
+  const rowCls =
+    "grid grid-cols-1 gap-x-4 gap-y-1.5 py-2.5 first:pt-0 last:pb-0 md:grid-cols-[minmax(0,240px)_minmax(0,1fr)] md:items-center";
+  const metaCls = "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1";
   if (!isSelect) {
     return (
-      <li className="flex flex-wrap items-center gap-x-4 gap-y-1.5 py-3 first:pt-0 last:pb-0">
-        <div className="min-w-0 flex-1 basis-40">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="truncate text-[13px] font-medium text-fg">{group.name}</span>
-            <Badge tone="cyan">{t(GROUP_TYPE_LABEL[group.type] ?? group.type)}</Badge>
-            <span className="text-[11px] text-faint">{t("{n} 个节点", { n: members.length })}</span>
-          </div>
+      <li className={rowCls}>
+        <div className={metaCls}>
+          <span className="truncate text-[13px] font-medium text-fg">{group.name}</span>
+          <Badge tone="cyan">{t(GROUP_TYPE_LABEL[group.type] ?? group.type)}</Badge>
+          <span className="text-[11px] text-faint">{t("{n} 个节点", { n: members.length })}</span>
         </div>
-        <span className="inline-flex min-w-0 items-center gap-2 text-[12px] text-muted">
-          <span className="text-[11px] text-faint">{t("当前")}</span>
-          <span className="max-w-64 truncate font-medium text-fg">{group.now || "—"}</span>
+        <span className="inline-flex min-w-0 items-center gap-2 px-3 text-[12px] text-muted">
+          <span className="shrink-0 text-[11px] text-faint">{t("当前")}</span>
+          <span className="min-w-0 truncate font-medium text-fg">{group.now || "—"}</span>
           <DelayBadge test={tests[group.nowNodeId ?? ""]} />
         </span>
       </li>
@@ -114,12 +114,11 @@ function GroupRow({
     }));
   const currentName = group.now || members.find((m) => m.nodeId === group.nowNodeId)?.name || "";
   return (
-    <li className="py-3 first:pt-0 last:pb-0">
-      <div className="flex flex-wrap items-center gap-2">
+    <li className={rowCls}>
+      <div className={metaCls}>
         <span className="truncate text-[13px] font-medium text-fg">{group.name}</span>
         <Badge tone={kind === "fallback" ? "ok" : "accent"}>{t(GROUP_TYPE_LABEL[group.type] ?? group.type)}</Badge>
         <span className="text-[11px] text-faint">{t("{n} 个节点", { n: members.length })}</span>
-        <span className="ml-auto text-[11px] text-muted">{t("点击当前节点切换")}</span>
       </div>
       {members.length > 0 ? (
         <SearchPicker
@@ -133,7 +132,7 @@ function GroupRow({
           searchPlaceholder={t("搜索节点…")}
           emptyText={t("没有匹配的节点")}
           width={380}
-          triggerClassName="mt-2 flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-line-strong bg-bg/60 px-3 text-left text-[13px] text-fg outline-none transition-[border-color,box-shadow] hover:border-accent/40 focus-visible:border-accent focus-visible:shadow-[0_0_0_3px_var(--focus-ring)] disabled:opacity-50"
+          triggerClassName="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-line-strong bg-bg/60 px-3 text-left text-[13px] text-fg outline-none transition-[border-color,box-shadow] hover:border-accent/40 focus-visible:border-accent focus-visible:shadow-[0_0_0_3px_var(--focus-ring)] disabled:opacity-50"
           trigger={
             <>
               <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -146,7 +145,7 @@ function GroupRow({
           }
         />
       ) : (
-        <div className="mt-2">
+        <div className="px-3">
           <Badge tone="warn">{t("组内没有可用节点")}</Badge>
         </div>
       )}
@@ -247,7 +246,7 @@ function ConnectionsCard({
       subtitle={running ? t("每 2 秒刷新，显示命中的规则与出站链路。") : t("开启代理后显示活动连接。")}
       actions={
         running && list.length > 0 ? (
-          <button type="button" disabled={closing} onClick={onCloseAll} className={cn(smallBtnCls, smBtn)}>
+          <button type="button" disabled={closing} onClick={onCloseAll} className={smallBtnCls}>
             {t("关闭全部")}
           </button>
         ) : undefined
@@ -648,7 +647,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
   const groupsView = running ? (status?.groups ?? []) : offlineGroups;
 
   return (
-    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
+    <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
       <PageHeader
         icon={<Icon name="dashboard" className="size-4" />}
         title={t("总览")}
@@ -674,13 +673,13 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
       )}
 
       {!status ? (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid items-start gap-4 md:grid-cols-2">
           <Skeleton className="h-56 md:col-span-2" />
           <Skeleton className="h-64" />
           <Skeleton className="h-64" />
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid items-start gap-4 md:grid-cols-2">
           {/* Control deck */}
           <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel shadow-card md:col-span-2">
             <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -711,9 +710,11 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                       <h2 className="text-[19px] leading-tight font-semibold tracking-tight text-fg">
                         {running ? t("代理运行中") : phaseLabel}
                       </h2>
-                      <Badge tone={phaseTone} dot>
-                        {phaseLabel}
-                      </Badge>
+                      {status.phase === "probing" && (
+                        <Badge tone={phaseTone} dot>
+                          {phaseLabel}
+                        </Badge>
+                      )}
                       {running && status.tun && <Badge tone="cyan">TUN</Badge>}
                     </div>
                     <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
@@ -775,7 +776,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                     type="button"
                     disabled={subBusy}
                     onClick={() => void refreshSubscriptions()}
-                    className={cn(smallBtnCls, smBtn)}
+                    className={smallBtnCls}
                   >
                     {subBusy ? <Spinner className="size-3" /> : <Icon name="refresh" className="size-3" />}
                     {subBusy ? t("更新中…") : t("更新订阅")}
@@ -786,11 +787,11 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                   <div className="ml-auto flex flex-wrap items-center gap-1.5">
                     {onNavigate && (
                       <>
-                        <button type="button" onClick={() => onNavigate("groups")} className={cn(smallBtnCls, smBtn)}>
+                        <button type="button" onClick={() => onNavigate("groups")} className={smallBtnCls}>
                           <Icon name="layers" className="size-3" />
                           {t("代理组")}
                         </button>
-                        <button type="button" onClick={() => onNavigate("strategies")} className={cn(smallBtnCls, smBtn)}>
+                        <button type="button" onClick={() => onNavigate("strategies")} className={smallBtnCls}>
                           <Icon name="route" className="size-3" />
                           {t("策略")}
                         </button>
@@ -932,7 +933,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
             title={t("出口与代理组")}
             subtitle={
               running
-                ? t("手动选择组可直接切换节点；自动组由内核按延迟选择。")
+                ? t("手动选择组点击节点栏即可切换；自动组由内核按延迟选择。")
                 : t("代理未运行：选择会保存并在下次开启后生效。")
             }
             actions={
@@ -940,7 +941,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                 <button
                   type="button"
                   onClick={() => onNavigate("groups")}
-                  className={cn(smallBtnCls, smBtn)}
+                  className={smallBtnCls}
                 >
                   <Icon name="layers" className="size-3" />
                   {t("管理代理组")}
@@ -975,14 +976,14 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                       <button
                         type="button"
                         onClick={() => onNavigate("strategies")}
-                        className={cn(smallBtnCls, smBtn)}
+                        className={smallBtnCls}
                       >
                         {t("前往策略页")}
                       </button>
                       <button
                         type="button"
                         onClick={() => onNavigate("groups")}
-                        className={cn(smallBtnCls, smBtn)}
+                        className={smallBtnCls}
                       >
                         {t("管理代理组")}
                       </button>

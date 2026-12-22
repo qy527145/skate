@@ -71,6 +71,8 @@ const EN: Record<string, string> = {
   "出口与代理组": "Exit and proxy groups",
   "手动选择组可直接切换节点；自动组由内核按延迟选择。":
     "Select groups let you pick a node directly; automatic groups are chosen by latency.",
+  "手动选择组点击节点栏即可切换；自动组由内核按延迟选择。":
+    "Click the node field of a select group to switch; automatic groups are chosen by latency.",
   "当前策略没有代理组，流量按规则直连或拒绝。": "This strategy has no proxy groups; traffic is routed directly or rejected by rules.",
   "开启代理后在这里显示各组与当前出口。": "Groups and current exits appear here while the proxy is running.",
   "等待流量数据…": "Waiting for traffic…",
