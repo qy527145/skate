@@ -34,6 +34,9 @@ const KIND_LABEL: Record<TestKind, string> = {
   speed: "测速",
 };
 
+/** Sentinel tab key for the combined "all nodes" view. */
+const ALL_TAB = "\u0000all";
+
 type SortKey = "default" | "delay" | "speed";
 type StatusFilter = "all" | "enabled" | "disabled";
 
@@ -186,6 +189,7 @@ export function Nodes() {
   const [importTab, setImportTab] = useState<"subscription" | "links" | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<StatusFilter>("all");
+  const [activeTab, setActiveTab] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>("default");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -228,28 +232,45 @@ export function Nodes() {
     });
   }, [nodes, query, filter]);
 
-  // Group by subscription; inside each group apply the chosen sort.
-  const grouped = useMemo(() => {
-    const bySub = new Map<string, NodeModel[]>();
+  // Tabs: "all" first, then one per subscription (in subscription order),
+  // manual nodes last as their own group. Built from the full pool so tabs
+  // stay stable while filtering; counts reflect the current filter.
+  const tabs = useMemo(() => {
+    const pool = new Map<string, number>();
+    for (const n of nodes) {
+      const key = n.subscriptionId || "";
+      pool.set(key, (pool.get(key) ?? 0) + 1);
+    }
+    const keys: string[] = [ALL_TAB];
+    for (const s of subscriptions) {
+      if (pool.has(s.id) && !keys.includes(s.id)) keys.push(s.id);
+    }
+    for (const key of pool.keys()) {
+      if (key !== "" && !keys.includes(key)) keys.push(key);
+    }
+    if (pool.has("")) keys.push("");
+    const counts = new Map<string, number>([[ALL_TAB, filtered.length]]);
     for (const n of filtered) {
       const key = n.subscriptionId || "";
-      const list = bySub.get(key) ?? [];
-      list.push(n);
-      bySub.set(key, list);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
     }
-    const entries = [...bySub.entries()].map(([key, list]) => {
-      if (sortKey === "default") return [key, list] as const;
-      const sorted = [...list].sort((a, b) => {
-        const ra = sortRank(sortKey, tests[a.id]);
-        const rb = sortRank(sortKey, tests[b.id]);
-        if (ra.group !== rb.group) return ra.group - rb.group;
-        if (ra.value !== rb.value) return ra.value - rb.value;
-        return a.name.localeCompare(b.name);
-      });
-      return [key, sorted] as const;
+    return { keys, counts };
+  }, [nodes, filtered, subscriptions]);
+
+  const activeKey = activeTab !== null && tabs.keys.includes(activeTab) ? activeTab : ALL_TAB;
+
+  // Nodes of the active tab, then apply the chosen sort.
+  const activeNodes = useMemo(() => {
+    const list = activeKey === ALL_TAB ? filtered : filtered.filter((n) => (n.subscriptionId || "") === activeKey);
+    if (sortKey === "default") return list;
+    return [...list].sort((a, b) => {
+      const ra = sortRank(sortKey, tests[a.id]);
+      const rb = sortRank(sortKey, tests[b.id]);
+      if (ra.group !== rb.group) return ra.group - rb.group;
+      if (ra.value !== rb.value) return ra.value - rb.value;
+      return a.name.localeCompare(b.name);
     });
-    return entries.sort((a, b) => subName(a[0] || undefined).localeCompare(subName(b[0] || undefined)));
-  }, [filtered, sortKey, tests, subName]);
+  }, [filtered, activeKey, sortKey, tests]);
 
   const hasSortableResults = useMemo(
     () => nodes.some((n) => !!tests[n.id]?.delay || !!tests[n.id]?.tcping || !!tests[n.id]?.speed),
@@ -685,20 +706,49 @@ export function Nodes() {
             </div>
           )}
 
-          {filtered.length === 0 ? (
+          {tabs.keys.length > 0 && (
+            <div
+              role="tablist"
+              aria-label={t("按订阅分组")}
+              className="mb-4 flex flex-wrap items-center gap-1.5"
+            >
+              {tabs.keys.map((key) => {
+                const active = key === activeKey;
+                const count = tabs.counts.get(key) ?? 0;
+                const isAll = key === ALL_TAB;
+                const isManual = key === "";
+                return (
+                  <button
+                    key={key || "__manual"}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setActiveTab(key)}
+                    className={cn(
+                      "inline-flex h-8 max-w-60 items-center gap-1.5 rounded-lg border px-3 text-[12px] font-medium transition-colors",
+                      active
+                        ? "border-accent/45 bg-accent/10 text-accent"
+                        : "border-line bg-panel text-muted hover:border-accent/30 hover:text-fg",
+                    )}
+                  >
+                    <Icon name={isAll ? "globe" : isManual ? "link" : "wifi"} className="size-3.5 shrink-0" />
+                    <span className="truncate">{isAll ? t("全部节点") : subName(key || undefined)}</span>
+                    <span className="shrink-0 font-mono text-[11px] tabular-nums opacity-70">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {activeNodes.length === 0 ? (
             <div className="rounded-[var(--radius-card)] border border-dashed border-line px-4 py-10 text-center text-[13px] text-muted">
               {t("没有符合筛选条件的节点。")}
             </div>
           ) : (
             <div className="space-y-5">
-              {grouped.map(([subId, list]) => (
-                <section key={subId || "manual"}>
-                  <div className="mb-2 flex items-center gap-2 px-1">
-                    <h3 className="text-[12px] font-semibold text-muted">{subName(subId || undefined)}</h3>
-                    <span className="text-[11px] text-faint">{list.length}</span>
-                  </div>
-                  <ul className="divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
-                    {list.map((n) => {
+              <section>
+                <ul className="divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
+                    {activeNodes.map((n) => {
                       const tr = tests[n.id] ?? {};
                       return (
                         <li
@@ -747,9 +797,8 @@ export function Nodes() {
                         </li>
                       );
                     })}
-                  </ul>
-                </section>
-              ))}
+                </ul>
+              </section>
             </div>
           )}
           <p className="mt-3 px-1 text-[11px] leading-relaxed text-faint">

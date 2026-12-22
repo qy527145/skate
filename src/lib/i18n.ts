@@ -344,6 +344,8 @@ const EN: Record<string, string> = {
   "恢复默认": "Restore defaults",
   "想创建自定义策略？在右侧点「复制」以当前策略为模板。": "Want a custom strategy? Click Copy on the right to use the current one as a template.",
   "手动导入": "Manual import",
+  "按订阅分组": "Group by subscription",
+  "全部节点": "All nodes",
   "手动补充节点": "Add nodes manually",
   "手动选择": "Manual select",
   "拒绝": "Reject",
