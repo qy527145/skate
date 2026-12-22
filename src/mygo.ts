@@ -768,6 +768,11 @@ export const RuntimeService = {
    * the proxy is running.
    */
   setCapture: bind<[boolean], RuntimeStatus>("RuntimeService.SetCapture", (enabled: boolean) => [enabled]),
+  /**
+   * SetCaptureAndMitmweb is used by the overview page toggle: enabling capture
+   * also starts the managed mitmweb process, and disabling capture stops it.
+   */
+  setCaptureAndMitmweb: bind<[boolean], RuntimeStatus>("RuntimeService.SetCaptureAndMitmweb", (enabled: boolean) => [enabled]),
   /** SetMixedPort stores the mixed port and restarts a running kernel on it. */
   setMixedPort: bind<[number], RuntimeStatus>("RuntimeService.SetMixedPort", (port: number) => [port]),
   /** SetStrategy activates a strategy by ID, hot reloading when running. */

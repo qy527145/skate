@@ -57,6 +57,11 @@ func NewManager() *Manager {
 	return &Manager{webPort: DefaultWebPort}
 }
 
+// OpenWebURL opens the mitmweb web interface in the default browser.
+func OpenWebURL(url string) error {
+	return openURL(url)
+}
+
 // FindMitmweb locates the mitmweb binary, honoring an explicit path first.
 func FindMitmweb(explicit string) string {
 	explicit = strings.TrimSpace(explicit)
@@ -144,18 +149,16 @@ func (m *Manager) Start(bin string, port, reentryPort int) error {
 	m.logs = nil
 	m.lastErr = ""
 	// mitmproxy 12+ protects the web UI with a random per-launch token
-	// unless web_password is set. Use a fixed local-only password so the
-	// browser can load http://127.0.0.1:<webPort>/ without the one-time
-	// ?token= URL from the console.
+	// unless web_password is set. With web_password set, mitmweb's own
+	// auto-open drops the token query, so the browser lands on a bare URL
+	// and gets 403. Disable mitmweb's auto-open and open the token URL
+	// ourselves once the web port is listening.
 	cmd := exec.Command(bin,
 		"--listen-port", strconv.Itoa(port),
 		"--web-port", strconv.Itoa(m.webPort),
 		"--mode", fmt.Sprintf("upstream:http://127.0.0.1:%d", reentryPort),
-		// Let mitmweb open the browser itself: it knows its own token URL
-		// (http://127.0.0.1:<webPort>/?token=<web_password>), so only one
-		// tab is opened instead of mitmweb's tab plus ours.
 		"--set", "web_password="+DefaultWebPassword,
-		"--set", "web_open_browser=true",
+		"--set", "web_open_browser=false",
 	)
 	setProcAttrs(cmd)
 	stdout, err := cmd.StdoutPipe()
@@ -176,6 +179,21 @@ func (m *Manager) Start(bin string, port, reentryPort int) error {
 	m.cmd = cmd
 	m.done = done
 	m.mu.Unlock()
+
+	go func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if PortListening(m.webPort) {
+				_ = OpenWebURL(fmt.Sprintf("http://127.0.0.1:%d/?token=%s", m.webPort, DefaultWebPassword))
+				return
+			}
+			select {
+			case <-done:
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}()
 
 	scan := func(r *bufio.Scanner) {
 		for r.Scan() {

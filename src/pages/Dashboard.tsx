@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
+  CaptureService,
   NodesService,
   RuntimeService,
   SettingsService,
@@ -505,12 +506,19 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
 
   const toggleCapture = async () => {
     if (running) {
-      const res = await runtime.setCapture(!status?.captureEnabled);
+      const res = await runtime.setCaptureAndMitmweb(!status?.captureEnabled);
       if (res) setPrefCapture(!!res.captureEnabled);
     } else {
       const next = !prefCapture;
       setPrefCapture(next);
       void SettingsService.set("captureEnabled", next ? "1" : "0").catch(() => {});
+      // Starting/stopping capture while the proxy is stopped still manages
+      // the local mitmweb process so it is ready when the proxy starts.
+      if (next) {
+        await CaptureService.start().catch((e) => setActionNotice({ tone: "warn", text: errorMessage(e) }));
+      } else {
+        await CaptureService.stop().catch(() => {});
+      }
     }
   };
 

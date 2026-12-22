@@ -1391,6 +1391,26 @@ func (r *runtimeManager) setCapture(enabled bool) (RuntimeStatus, error) {
 	return r.status(), nil
 }
 
+// SetCaptureAndMitmweb is used by the overview page toggle: enabling capture
+// also starts the managed mitmweb process, and disabling capture stops it.
+func (s *RuntimeService) SetCaptureAndMitmweb(enabled bool) (RuntimeStatus, error) {
+	st, err := s.core.rtm.setCapture(enabled)
+	if err != nil {
+		return st, err
+	}
+	cs := NewCaptureService(s.core)
+	if enabled {
+		if _, serr := cs.Start(); serr != nil && s.core.logs != nil {
+			s.core.logs.app("warn", "抓包已开启，但 mitmweb 启动失败：%v", serr)
+		}
+	} else {
+		if _, serr := cs.Stop(); serr != nil && s.core.logs != nil {
+			s.core.logs.app("warn", "停止 mitmweb 失败：%v", serr)
+		}
+	}
+	return s.core.rtm.status(), nil
+}
+
 // setAllowLan persists the LAN visibility setting and hot reloads the running
 // kernel so the mixed listener rebinds to all interfaces (or loopback).
 func (r *runtimeManager) setAllowLan(enabled bool) (RuntimeStatus, error) {
