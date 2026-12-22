@@ -116,6 +116,18 @@ func Run(specPath string) error {
 	}
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 
+	// sing-box resolves relative paths such as cache_file.path against the
+	// process working directory. The elevated helper inherits whatever cwd
+	// the launcher happened to have (for the dev app that is the repository
+	// root), so move into the kernel home directory before starting any
+	// kernel that may write cache files.
+	if spec.HomeDir != "" {
+		_ = os.MkdirAll(spec.HomeDir, 0o700)
+		if err := os.Chdir(spec.HomeDir); err != nil {
+			log.Printf("切换内核工作目录失败：%v", err)
+		}
+	}
+
 	restoreSystemDNSBackup(spec)
 	idle := os.Getenv(helperIdleEnv) == "1"
 	persist := hasArg(os.Args, PersistentFlag)
