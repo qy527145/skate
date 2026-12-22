@@ -39,8 +39,8 @@ func TestLegacyGroupLibraryMigrates(t *testing.T) {
 	}
 	// The built-in rule strategy pointed at the old 自动选择 group.
 	oldStrategy := model.Strategy{
-		ID:   strategy.BuiltinRuleID,
-		Name: "规则",
+		ID:    strategy.BuiltinRuleID,
+		Name:  "规则",
 		Final: model.Action{Type: model.ActionProxy, GroupID: "g_auto"},
 		Rules: []model.Rule{{ID: "r1", Enabled: true, Match: model.Match{Type: model.MatchDomain, Values: []string{"a.test"}}, Action: model.Action{Type: model.ActionProxy, GroupID: "g_proxy"}}},
 	}
@@ -78,7 +78,20 @@ func TestLegacyGroupLibraryMigrates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.Data.Final.GroupID != strategy.BuiltinFallbackGroupID || row.Data.Rules[0].Action.GroupID != strategy.BuiltinFallbackGroupID {
+	if row.Data.Final.GroupID != strategy.BuiltinFallbackGroupID {
 		t.Fatalf("strategy after migration = %+v", row.Data)
+	}
+	// The legacy row was stored with edited=0, so the untouched built-in is
+	// refreshed to the current default (which includes the built-in rule set
+	// routes); the legacy rule reference is replaced by the fresh default
+	// rather than kept.
+	foundRS := false
+	for _, r := range row.Data.Rules {
+		if r.Match.Type == model.MatchRuleSet && r.Match.Value == "builtin:ads" {
+			foundRS = true
+		}
+	}
+	if !foundRS {
+		t.Fatalf("builtin rule strategy not refreshed: %+v", row.Data.Rules)
 	}
 }

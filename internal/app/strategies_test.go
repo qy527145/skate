@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -325,6 +326,73 @@ func TestStrategyActivateHotReloadsAndSelectsNode(t *testing.T) {
 	}
 	if got, _ := svc.Get(customID); got.Strategy.Name != "分流" {
 		t.Fatalf("name after rejected save = %q", got.Strategy.Name)
+	}
+}
+
+// TestUntouchedBuiltinStrategyUpgraded: a built-in strategy row seeded by an
+// older version (no rule_set rules) is refreshed on open when it was never
+// edited, while a user-edited built-in keeps its changes.
+func TestUntouchedBuiltinStrategyUpgraded(t *testing.T) {
+	dir := t.TempDir()
+	core := NewCore(dir)
+	if err := core.Open(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := core.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate the old built-in rule strategy stored by a previous release.
+	old, _ := strategy.Builtin(strategy.BuiltinRuleID)
+	old.Rules = old.Rules[:3]
+	raw, _ := json.Marshal(storedStrategy(old))
+	if _, err := st.DB().Exec(`UPDATE strategies SET data=?, edited=0 WHERE id=?`, string(raw), strategy.BuiltinRuleID); err != nil {
+		t.Fatal(err)
+	}
+	core.Close()
+
+	upgraded := NewCore(dir)
+	if err := upgraded.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.Close()
+	row, err := upgraded.loadStrategyRow(strategy.BuiltinRuleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range row.Data.Rules {
+		if r.Match.Type == model.MatchRuleSet && r.Match.Value == "builtin:ads" && r.Action.Type == model.ActionReject {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("built-in rule strategy was not upgraded: %+v", row.Data.Rules)
+	}
+
+	// An edited built-in must keep the user's rules.
+	edited, _ := strategy.Builtin(strategy.BuiltinRuleID)
+	edited.Rules = edited.Rules[:1]
+	raw, _ = json.Marshal(storedStrategy(edited))
+	st2, err := upgraded.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st2.DB().Exec(`UPDATE strategies SET data=?, edited=1 WHERE id=?`, string(raw), strategy.BuiltinRuleID); err != nil {
+		t.Fatal(err)
+	}
+	upgraded.Close()
+	again := NewCore(dir)
+	if err := again.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	row, err = again.loadStrategyRow(strategy.BuiltinRuleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(row.Data.Rules) != 1 {
+		t.Fatalf("edited built-in was overwritten: %d rules", len(row.Data.Rules))
 	}
 }
 

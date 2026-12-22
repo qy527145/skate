@@ -89,6 +89,22 @@ func (c *Core) ensureStrategies() error {
 			VALUES(?,?,?,0,'',?,?,?,?)`, s.ID, s.Name, boolInt(s.Builtin), i, string(data), now, now); err != nil {
 			return err
 		}
+		// Built-in strategies are upgraded in place when they have never
+		// been edited by the user, so a new version's built-in rules (for
+		// example the built-in rule set routes) reach existing installs.
+		// Edited built-ins keep whatever the user changed.
+		var edited int
+		var existingRaw string
+		err = tx.QueryRow(`SELECT edited, data FROM strategies WHERE id=?`, s.ID).Scan(&edited, &existingRaw)
+		if err != nil {
+			return err
+		}
+		if edited != 0 || existingRaw == string(data) {
+			continue
+		}
+		if _, err := tx.Exec(`UPDATE strategies SET name=?, data=?, updated_at=? WHERE id=?`, s.Name, string(data), now, s.ID); err != nil {
+			return err
+		}
 	}
 	// Pick the initial active strategy: migrate the M2 setting
 	// ("rule" | "global" | "direct") on first run, otherwise keep it.
