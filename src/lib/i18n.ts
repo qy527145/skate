@@ -680,6 +680,7 @@ const EN: Record<string, string> = {
   "延迟测试此节点": "Test latency for this node",
   "测速此节点": "Speed test this node",
   "节点操作": "Node actions",
+  "批量测试": "Batch tests",
   "订阅操作": "Subscription actions",
   "复制地址": "Copy address",
   "已复制节点地址": "Node address copied to clipboard",

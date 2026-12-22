@@ -693,9 +693,10 @@ export function Nodes() {
         />
       ) : (
         <>
-          <div className="sticky top-0 z-20 -mx-4 mb-4 border-b border-line bg-bg px-4 py-3 sm:-mx-8 sm:px-8">
+          <div className="sticky top-0 z-20 -mx-4 mb-4 space-y-2.5 border-b border-line bg-bg px-4 py-3 sm:-mx-8 sm:px-8">
+            {/* Row 1: filter and sort */}
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative min-w-48 flex-1 sm:max-w-xs">
+              <div className="relative min-w-44 flex-1 sm:max-w-xs">
                 <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-faint" />
                 <input
                   value={query}
@@ -706,6 +707,7 @@ export function Nodes() {
                 />
               </div>
               <Segmented
+                size="sm"
                 value={filter}
                 onChange={setFilter}
                 ariaLabel={t("状态筛选")}
@@ -715,13 +717,63 @@ export function Nodes() {
                   { id: "disabled", label: t("已停用") },
                 ]}
               />
-              <span className="text-[12px] text-muted">
+              <span className="text-[12px] text-muted tabular-nums">
                 {t("共 {n} 个节点", { n: nodes.length })}
                 {enabledCount !== nodes.length ? ` · ${t("已启用 {n}", { n: enabledCount })}` : ""}
               </span>
-              <div className="ml-auto flex flex-wrap items-center gap-1.5">
+              <div className="ml-auto flex items-center gap-1.5">
                 <SegmentSort value={sortKey} onChange={setSortKey} disabled={!hasSortableResults} />
-                <span className="mx-0.5 hidden h-5 w-px bg-line sm:inline-block" aria-hidden="true" />
+              </div>
+            </div>
+
+            {/* Row 2: subscription tabs and batch test actions */}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+              {tabs.keys.length > 0 && (
+                <div
+                  role="tablist"
+                  aria-label={t("按订阅分组")}
+                  className="flex min-w-[180px] flex-1 items-center gap-1.5 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
+                  {tabs.keys.map((key) => {
+                    const active = key === activeKey;
+                    const count = tabs.counts.get(key) ?? 0;
+                    const isAll = key === ALL_TAB;
+                    const isManual = key === "";
+                    return (
+                      <button
+                        key={key || "__manual"}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setActiveTab(key)}
+                        onContextMenu={(e) => {
+                          if (isAll || isManual) return;
+                          const sub = subscriptions.find((s) => s.id === key);
+                          if (!sub) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          openSubMenu(sub, e.clientX, e.clientY);
+                        }}
+                        className={cn(
+                          "inline-flex h-8 max-w-60 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-[12px] font-medium transition-colors",
+                          active
+                            ? "border-accent/45 bg-accent/10 text-accent"
+                            : "border-line bg-panel text-muted hover:border-accent/30 hover:text-fg",
+                        )}
+                      >
+                        <Icon name={isAll ? "globe" : isManual ? "link" : "wifi"} className="size-3.5 shrink-0" />
+                        <span className="truncate">{isAll ? t("全部节点") : subName(key || undefined)}</span>
+                        <span className="shrink-0 font-mono text-[11px] tabular-nums opacity-70">{count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <div
+                role="group"
+                aria-label={t("批量测试")}
+                className="ml-auto flex shrink-0 items-center gap-0.5 rounded-xl border border-line bg-panel p-0.5"
+              >
                 {testActions.map((a) => (
                   <button
                     key={a.kind}
@@ -729,7 +781,7 @@ export function Nodes() {
                     disabled={!!task}
                     onClick={() => startTest(a.kind)}
                     title={a.title}
-                    className={cn(smallBtnCls, smBtn)}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium text-muted transition-colors hover:bg-panel-2 hover:text-fg disabled:pointer-events-none disabled:opacity-45"
                   >
                     <Icon name={a.icon} className="size-3.5 text-accent" />
                     {t(a.label)}
@@ -766,48 +818,6 @@ export function Nodes() {
                   <div className="h-full w-1/3 animate-pulse rounded-full bg-accent" />
                 )}
               </div>
-            </div>
-          )}
-
-          {tabs.keys.length > 0 && (
-            <div
-              role="tablist"
-              aria-label={t("按订阅分组")}
-              className="mb-4 flex flex-wrap items-center gap-1.5"
-            >
-              {tabs.keys.map((key) => {
-                const active = key === activeKey;
-                const count = tabs.counts.get(key) ?? 0;
-                const isAll = key === ALL_TAB;
-                const isManual = key === "";
-                return (
-                  <button
-                    key={key || "__manual"}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setActiveTab(key)}
-                    onContextMenu={(e) => {
-                      if (isAll || isManual) return;
-                      const sub = subscriptions.find((s) => s.id === key);
-                      if (!sub) return;
-                      e.preventDefault();
-                      e.stopPropagation();
-                      openSubMenu(sub, e.clientX, e.clientY);
-                    }}
-                    className={cn(
-                      "inline-flex h-8 max-w-60 items-center gap-1.5 rounded-lg border px-3 text-[12px] font-medium transition-colors",
-                      active
-                        ? "border-accent/45 bg-accent/10 text-accent"
-                        : "border-line bg-panel text-muted hover:border-accent/30 hover:text-fg",
-                    )}
-                  >
-                    <Icon name={isAll ? "globe" : isManual ? "link" : "wifi"} className="size-3.5 shrink-0" />
-                    <span className="truncate">{isAll ? t("全部节点") : subName(key || undefined)}</span>
-                    <span className="shrink-0 font-mono text-[11px] tabular-nums opacity-70">{count}</span>
-                  </button>
-                );
-              })}
             </div>
           )}
 
@@ -1257,6 +1267,7 @@ function SegmentSort({
   ];
   return (
     <Segmented
+      size="sm"
       value={value}
       options={opts.map((o) => ({ ...o, disabled }))}
       onChange={onChange}

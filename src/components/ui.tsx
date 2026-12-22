@@ -246,6 +246,7 @@ export function Segmented<T extends string>({
   className,
   ariaLabel,
   fill,
+  size = "default",
 }: {
   value: T;
   options: { id: T; label: ReactNode; disabled?: boolean }[];
@@ -253,13 +254,15 @@ export function Segmented<T extends string>({
   className?: string;
   ariaLabel?: string;
   fill?: boolean;
+  size?: "default" | "sm";
 }) {
   return (
     <div
       role="group"
       aria-label={ariaLabel}
       className={cn(
-        "inline-flex flex-wrap items-center gap-0.5 rounded-xl border border-line bg-panel-2/60 p-1",
+        "inline-flex flex-wrap items-center gap-0.5 rounded-xl border border-line bg-panel-2/60",
+        size === "sm" ? "p-0.5" : "p-1",
         className,
       )}
     >
@@ -273,7 +276,8 @@ export function Segmented<T extends string>({
             disabled={o.disabled}
             onClick={() => onChange(o.id)}
             className={cn(
-              "inline-flex h-7 items-center gap-1.5 rounded-lg px-3 text-[12px] font-medium transition-[background-color,color,box-shadow] duration-150 disabled:cursor-not-allowed disabled:opacity-40",
+              "inline-flex h-7 items-center gap-1.5 rounded-lg font-medium transition-[background-color,color,box-shadow] duration-150 disabled:cursor-not-allowed disabled:opacity-40",
+              size === "sm" ? "px-2.5 text-[12px]" : "px-3 text-[12px]",
               fill && "flex-1 justify-center",
               active
                 ? "bg-panel text-fg shadow-[0_1px_2px_rgba(0,0,0,0.14)] ring-1 ring-line-strong"
