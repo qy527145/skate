@@ -167,7 +167,9 @@ const EN: Record<string, string> = {
   "本地解析": "local resolver",
   "系统解析": "system resolver",
   "真实解析": "real resolution",
-  "DoH 分流": "DoH split",
+  "DoH 优先": "DoH first",
+  "国内域名走阿里/腾讯 UDP 直连，其余优先走 Cloudflare/Google DoH；DoH 不可达时回落阿里/腾讯 UDP。不启用 fake-ip。":
+    "Domestic domains use Ali/Tencent UDP directly, the rest prefer Cloudflare/Google DoH and fall back to Ali/Tencent UDP when DoH is unreachable. No fake-ip.",
   "TUN 接管 DNS：直连/国内域名用系统上游真实解析，其余域名返回 fake-ip。":
     "TUN hijacks DNS: direct/domestic domains resolve for real via system upstreams; everything else gets a fake-ip.",
   "TUN 下与「防污染」几乎等效，区别只在真实解析所用上游。":
@@ -178,8 +180,6 @@ const EN: Record<string, string> = {
     "TUN hijacks DNS: forwards to custom upstreams and returns real IPs; domain rules rely on TLS/HTTP sniffing, so some protocols may not route by domain.",
   "由内核本机解析（type: local），不启用 fake-ip。":
     "Resolved locally by the kernel (type: local), no fake-ip.",
-  "国内域名走阿里/腾讯 UDP 直连，其余走 Cloudflare/Google DoH；不启用 fake-ip。":
-    "Domestic domains use Ali/Tencent UDP directly, the rest use Cloudflare/Google DoH; no fake-ip.",
   "手动指定上游 DNS 服务器；不启用 fake-ip，备用列表不生效。":
     "Custom upstream DNS servers; no fake-ip, and the fallback list is ignored.",
   "TUN 接管 DNS：用系统上游真实解析，并记录 IP→域名映射供域名规则匹配。":

@@ -511,6 +511,36 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 	if dnsWarn != "" {
 		res.Warnings = append(res.Warnings, dnsWarn)
 	}
+	if dnsBlock != nil {
+		// Proxy node server domains must resolve with real DNS. Without an
+		// explicit domain_resolver sing-box sends the lookup through the DNS
+		// router's final server, which under the anti-poison preset is DoH;
+		// networks that intercept or block DoH (for example a corporate
+		// firewall returning its own certificate for 1.1.1.1:443) then fail
+		// to resolve the node domain at all. Pin every node outbound to a
+		// local upstream server from the block.
+		if tag, ok := nodeDomainResolverTag(dnsBlock); ok {
+			for _, ob := range outbounds {
+				if isOutboundNode(ob) {
+					ob["domain_resolver"] = tag
+				}
+			}
+		}
+		// The DoH-first preset keeps domestic UDP servers as a fallback rule:
+		// when DoH is unreachable (intercepted, blocked, or timing out) the
+		// query falls through to the UDP servers instead of failing.
+		if opts.DNS != nil && strings.EqualFold(strings.TrimSpace(opts.DNS.Preset), "anti-poison") && tunDNS == nil && dnsBlock["final"] == "cf" {
+			if servers, ok := dnsBlock["servers"].([]map[string]any); ok {
+				if hasServerTag(servers, "ali") {
+					rules, _ := dnsBlock["rules"].([]map[string]any)
+					dnsBlock["rules"] = append(rules, map[string]any{
+						"action": "route",
+						"server": "ali",
+					})
+				}
+			}
+		}
+	}
 
 	cfg := map[string]any{
 		"log":          map[string]any{"level": singBoxLogLevel(opts.LogLevel), "timestamp": true},
@@ -620,6 +650,90 @@ func hasFakeIPServer(dnsBlock map[string]any) bool {
 		}
 	}
 	return false
+}
+
+// dnsServerTypes maps the compiled DNS server tags to their types.
+func dnsServerTypes(dnsBlock map[string]any) map[string]string {
+	out := map[string]string{}
+	servers, _ := dnsBlock["servers"].([]map[string]any)
+	for _, srv := range servers {
+		tag, _ := srv["tag"].(string)
+		typ, _ := srv["type"].(string)
+		if tag != "" && typ != "" {
+			out[tag] = typ
+		}
+	}
+	return out
+}
+
+func hasServerTag(servers []map[string]any, tag string) bool {
+	for _, srv := range servers {
+		if srv["tag"] == tag {
+			return true
+		}
+	}
+	return false
+}
+
+// nodeDomainResolverTag picks the DNS server tag that proxy node outbounds
+// should use to resolve their own server domains. Preference order: a local
+// upstream server (works even when outbound connections that carry DNS are
+// intercepted), then the block's final server. Fake-ip and dhcp servers are
+// never used for outbound dialing.
+func nodeDomainResolverTag(dnsBlock map[string]any) (string, bool) {
+	types := dnsServerTypes(dnsBlock)
+	prefer := func(tag string) bool {
+		typ := types[tag]
+		return tag != "" && typ != "" && typ != "fakeip" && typ != "dhcp"
+	}
+	if final, _ := dnsBlock["final"].(string); prefer(final) && types[final] == "local" {
+		return final, true
+	}
+	servers, _ := dnsBlock["servers"].([]map[string]any)
+	for _, srv := range servers {
+		tag, _ := srv["tag"].(string)
+		if prefer(tag) && types[tag] == "local" {
+			return tag, true
+		}
+	}
+	// Plain local upstreams (UDP/TCP) avoid depending on an outbound
+	// transport (DoH/DoT) that the local network may intercept or block.
+	for _, srv := range servers {
+		tag, _ := srv["tag"].(string)
+		if prefer(tag) && (types[tag] == "udp" || types[tag] == "tcp") {
+			return tag, true
+		}
+	}
+	if final, _ := dnsBlock["final"].(string); prefer(final) {
+		return final, true
+	}
+	for _, srv := range servers {
+		tag, _ := srv["tag"].(string)
+		if prefer(tag) {
+			return tag, true
+		}
+	}
+	// A DNS block without explicit servers (for example the system preset
+	// without fake-ip) resolves through the local system resolver.
+	return "local", true
+}
+
+// isOutboundNode reports whether the outbound is a proxy node (as opposed to
+// a group, direct/block, or the internal capture/probe outbounds). Only node
+// outbounds dial a remote server and need a domain_resolver.
+func isOutboundNode(ob map[string]any) bool {
+	typ, _ := ob["type"].(string)
+	switch typ {
+	case "selector", "urltest", "direct", "block", "dns", "tor", "ssh", "wireguard":
+		return false
+	}
+	if _, ok := ob["outbounds"]; ok {
+		return false
+	}
+	if tag, _ := ob["tag"].(string); tag == CaptureOutboundName || tag == singbox.ProbeGroupName {
+		return false
+	}
+	return true
 }
 
 // singBoxExperimental builds the experimental section. When fake-ip is

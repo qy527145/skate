@@ -465,6 +465,90 @@ func TestCompileSingBoxDNS(t *testing.T) {
 	}
 }
 
+func TestCompileSingBoxNodeDomainResolverAndAntiPoisonFallback(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinGlobalID)
+
+	// Non-TUN anti-poison: DoH first, local UDP fallback rule so a blocked or
+	// intercepted DoH endpoint does not break resolution.
+	opts := singBoxOpts(t)
+	opts.DNS = &DNSConfig{Preset: "anti-poison"}
+	res, err := CompileStrategy(st, testNodes(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := parseSingBoxJSON(t, res.Config)
+	dns := root["dns"].(map[string]any)
+	if dns["final"] != "cf" {
+		t.Fatalf("anti-poison final = %v, want cf", dns["final"])
+	}
+	rules, _ := dns["rules"].([]any)
+	if len(rules) == 0 {
+		t.Fatalf("anti-poison dns rules missing: %#v", dns)
+	}
+	last := rules[len(rules)-1].(map[string]any)
+	if last["action"] != "route" || last["server"] != "ali" {
+		t.Fatalf("anti-poison fallback rule = %#v, want route to ali", last)
+	}
+	var seenResolver int
+	for _, raw := range root["outbounds"].([]any) {
+		ob := raw.(map[string]any)
+		if ob["type"] == "http" && ob["server"] == "proxy.test" {
+			types := dnsServerTypesJSON(dns)
+			tag, _ := ob["domain_resolver"].(string)
+			if tag != "ali" || types[tag] != "udp" {
+				t.Fatalf("node outbound domain_resolver = %v, want ali (udp)", ob["domain_resolver"])
+			}
+			seenResolver++
+		}
+	}
+	if seenResolver != 2 {
+		t.Fatalf("node outbounds with domain_resolver = %d, want 2", seenResolver)
+	}
+
+	// TUN fake-ip presets pin nodes to a local UDP resolver instead of the
+	// fake-ip pool.
+	for _, preset := range []string{"system", "anti-poison"} {
+		opts := singBoxOpts(t)
+		opts.TUN = true
+		opts.DNS = &DNSConfig{Preset: preset}
+		res, err := CompileStrategy(st, testNodes(), opts)
+		if err != nil {
+			t.Fatalf("%s: %v", preset, err)
+		}
+		root := parseSingBoxJSON(t, res.Config)
+		types := dnsServerTypesJSON(root["dns"].(map[string]any))
+		for _, raw := range root["outbounds"].([]any) {
+			ob := raw.(map[string]any)
+			if ob["type"] != "http" || ob["server"] != "proxy.test" {
+				continue
+			}
+			tag, _ := ob["domain_resolver"].(string)
+			if tag == "" || types[tag] == "" || types[tag] == "fakeip" {
+				t.Fatalf("%s: node outbound domain_resolver = %v (types %v)", preset, ob["domain_resolver"], types)
+			}
+		}
+	}
+}
+
+// dnsServerTypesJSON reads server types from a DNS block decoded as generic
+// JSON (map[string]any) rather than the compiler's typed map slices.
+func dnsServerTypesJSON(dnsBlock map[string]any) map[string]string {
+	out := map[string]string{}
+	servers, _ := dnsBlock["servers"].([]any)
+	for _, raw := range servers {
+		srv, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		tag, _ := srv["tag"].(string)
+		typ, _ := srv["type"].(string)
+		if tag != "" && typ != "" {
+			out[tag] = typ
+		}
+	}
+	return out
+}
+
 func TestCompileSingBoxTunInbound(t *testing.T) {
 	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
 	opts := singBoxOpts(t)

@@ -71,8 +71,10 @@ sing-box 的可选能力通过 Go 构建标记开启，标记列表维护在 `sc
 | 预设 | mihomo | sing-box |
 | --- | --- | --- |
 | 系统 DNS | `system` | 本地 DNS 服务（`type: local`） |
-| 防污染 | fake-ip + 国内/国外 fallback 分流 | TUN 模式：fake-ip + 国内域名走 ali/tencent UDP；非 TUN：DoH 解析（ali/tencent 直连 UDP，Cloudflare/Google DoH 作为默认出口） |
+| 防污染 | fake-ip + 国内/国外 fallback 分流 | TUN 模式：fake-ip + 国内域名走 ali/tencent UDP；非 TUN：DoH 解析（ali/tencent 直连 UDP，Cloudflare/Google DoH 作为默认出口），DoH 不可达时回落 ali/tencent UDP |
 | 自定义 | 主服务器 + fallback 过滤 | 支持 `udp/tcp/tls/quic/https/http/dhcp` 与裸 IP/host 写法；域名上游自动引用本地解析器；**fallback 列表不生效**并在启动日志给出提示 |
+
+sing-box 下所有带域名的节点出站都会固定 `domain_resolver` 指向 DNS 块中的本地/明文上游（优先 `local`，其次 UDP/TCP 上游，不指向 fake-ip）。否则节点服务器域名会走 DNS 块的 `final`；防污染预设下 `final` 是 DoH，在拦截或阻断 DoH 的网络里会直接解析失败，导致所有节点不可用。
 
 ## 验证与测试
 

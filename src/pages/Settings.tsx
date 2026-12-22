@@ -132,8 +132,8 @@ function dnsPresetInfo(preset: string, kernel: string, tun: boolean): { badge: s
         return { badge: "本地解析", desc: "由内核本机解析（type: local），不启用 fake-ip。" };
       case "anti-poison":
         return {
-          badge: "DoH 分流",
-          desc: "国内域名走阿里/腾讯 UDP 直连，其余走 Cloudflare/Google DoH；不启用 fake-ip。",
+          badge: "DoH 优先",
+          desc: "国内域名走阿里/腾讯 UDP 直连，其余优先走 Cloudflare/Google DoH；DoH 不可达时回落阿里/腾讯 UDP。不启用 fake-ip。",
         };
       case "custom":
         return { badge: "真实解析", desc: "手动指定上游 DNS 服务器；不启用 fake-ip，备用列表不生效。" };
