@@ -186,6 +186,8 @@ export function Settings() {
   const [logLevel, setLogLevel] = useState("all");
   const [logExport, setLogExport] = useState<string | null>(null);
   const [mitmwebPath, setMitmwebPath] = useState("");
+  const [savedDNS, setSavedDNS] = useState({ preset: "system", nameservers: "", fallback: "" });
+  const [savedCapture, setSavedCapture] = useState({ processes: "", domains: "", mitmwebPath: "" });
 
   const load = useCallback(async () => {
     try {
@@ -202,6 +204,16 @@ export function Settings() {
       setInfo(inf);
       setStatus(st);
       setMitmwebPath(all.captureMitmwebPath || "");
+      setSavedDNS({
+        preset: nextForm.dnsPreset,
+        nameservers: nextForm.dnsNameservers.trim(),
+        fallback: nextForm.dnsFallback.trim(),
+      });
+      setSavedCapture({
+        processes: nextForm.captureProcesses.trim(),
+        domains: nextForm.captureDomains.trim(),
+        mitmwebPath: (all.captureMitmwebPath || "").trim(),
+      });
       if (all.language === "en" || all.language === "zh") setLang(all.language);
     } catch (e) {
       setError(errorMessage(e));
@@ -442,38 +454,124 @@ export function Settings() {
     }
   };
 
-  const saveDNS = async () => {
-    if (form.dnsPreset === "custom" && !form.dnsNameservers.trim()) {
+  // DNS and capture settings also save automatically: changes are persisted
+  // immediately (dropdowns/radios/toggles) or on blur (text fields), and a
+  // running kernel is reloaded so they take effect right away.
+
+  const applyDNSSettings = async (preset: string, nameservers: string, fallback: string) => {
+    const next = {
+      preset,
+      nameservers: nameservers.trim(),
+      fallback: fallback.trim(),
+    };
+    if (next.preset === "custom" && !next.nameservers) {
       setError(t("自定义 DNS 至少填写一个服务器。"));
       return;
     }
+    if (
+      next.preset === savedDNS.preset &&
+      next.nameservers === savedDNS.nameservers &&
+      next.fallback === savedDNS.fallback
+    ) {
+      return;
+    }
     const running = !!status?.running;
-    await persist(
-      "dns",
-      {
-        dnsPreset: form.dnsPreset,
-        dnsNameservers: form.dnsNameservers.trim(),
-        dnsFallback: form.dnsFallback.trim(),
-      },
-      true,
-      running ? t("DNS 设置已保存并生效") : t("DNS 设置已保存，代理启动后生效"),
-    );
+    setBusy("dns");
+    setError(null);
+    setNotice(null);
+    try {
+      await SettingsService.set("dnsPreset", next.preset);
+      await SettingsService.set("dnsNameservers", next.nameservers);
+      await SettingsService.set("dnsFallback", next.fallback);
+      if (running) {
+        const st = await RuntimeService.reload();
+        setStatus(st);
+      }
+      setSavedDNS(next);
+      setNotice(running ? t("DNS 设置已保存并生效") : t("DNS 设置已保存，代理启动后生效"));
+    } catch (e) {
+      await SettingsService.set("dnsPreset", savedDNS.preset).catch(() => {});
+      await SettingsService.set("dnsNameservers", savedDNS.nameservers).catch(() => {});
+      await SettingsService.set("dnsFallback", savedDNS.fallback).catch(() => {});
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
   };
 
-  const captureEntries = (): Record<string, string> => ({
-    captureEnabled: form.captureEnabled ? "1" : "0",
-    captureProcesses: form.captureProcesses.trim(),
-    captureDomains: form.captureDomains.trim(),
-  });
+  const changeDNSPreset = (preset: string) => {
+    if (preset === form.dnsPreset) return;
+    setForm((f) => ({ ...f, dnsPreset: preset }));
+    // Custom DNS needs at least one server; wait for the user to enter one
+    // instead of persisting an invalid preset right away.
+    if (preset === "custom" && !form.dnsNameservers.trim()) return;
+    void applyDNSSettings(preset, form.dnsNameservers, form.dnsFallback);
+  };
 
-  const saveCapture = async () => {
+  const toggleCapture = async () => {
+    const prev = form.captureEnabled;
+    const next = !prev;
+    setForm((f) => ({ ...f, captureEnabled: next }));
+    setBusy("capture");
+    setError(null);
+    setNotice(null);
+    try {
+      const st = await RuntimeService.setCapture(next);
+      setStatus(st);
+      setNotice(
+        st.running ? t("抓包设置已保存并生效") : t("抓包设置已保存，代理启动后生效"),
+      );
+    } catch (e) {
+      setForm((f) => ({ ...f, captureEnabled: prev }));
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const applyCaptureFilters = async (processes: string, domains: string) => {
+    const next = { ...savedCapture, processes: processes.trim(), domains: domains.trim() };
+    if (next.processes === savedCapture.processes && next.domains === savedCapture.domains) return;
     const running = !!status?.running;
-    await persist(
-      "capture",
-      captureEntries(),
-      true,
-      running ? t("抓包设置已保存并生效") : t("抓包设置已保存，代理启动后生效"),
-    );
+    setBusy("capture");
+    setError(null);
+    setNotice(null);
+    try {
+      await SettingsService.set("captureProcesses", next.processes);
+      await SettingsService.set("captureDomains", next.domains);
+      if (running) {
+        const st = await RuntimeService.reload();
+        setStatus(st);
+      }
+      setSavedCapture(next);
+      setNotice(
+        running ? t("抓包设置已保存并生效") : t("抓包设置已保存，代理启动后生效"),
+      );
+    } catch (e) {
+      await SettingsService.set("captureProcesses", savedCapture.processes).catch(() => {});
+      await SettingsService.set("captureDomains", savedCapture.domains).catch(() => {});
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const applyMitmwebPath = async () => {
+    const next = mitmwebPath.trim();
+    if (next === savedCapture.mitmwebPath) return;
+    setBusy("mitmwebPath");
+    setError(null);
+    setNotice(null);
+    try {
+      await SettingsService.set("captureMitmwebPath", next);
+      setSavedCapture((c) => ({ ...c, mitmwebPath: next }));
+      setNotice(t("已保存"));
+    } catch (e) {
+      setMitmwebPath(savedCapture.mitmwebPath);
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
   };
 
   const saveSubscription = async () => {
@@ -804,12 +902,6 @@ export function Settings() {
             icon={cardIcon("wifi")}
             title={t("DNS")}
             subtitle={t("规则模式下解析域名的方式。修改后立即热加载到运行中的内核。")}
-            actions={
-              <button type="button" disabled={busy === "dns"} onClick={() => void saveDNS()} className={primaryBtnCls}>
-                {busy === "dns" ? <Spinner className="border-white/40 border-t-white" /> : <Icon name="zap" className="size-3.5" />}
-                {busy === "dns" ? t("保存中…") : t("保存并应用 DNS")}
-              </button>
-            }
           >
             <p className="mb-3 text-[11px] leading-relaxed text-muted">
               {status?.running
@@ -840,7 +932,8 @@ export function Settings() {
                       type="radio"
                       name="dnsPreset"
                       checked={active}
-                      onChange={() => setForm((f) => ({ ...f, dnsPreset: preset.id }))}
+                      disabled={busy === "dns"}
+                      onChange={() => changeDNSPreset(preset.id)}
                       className="sr-only"
                     />
                     <div className="flex items-center gap-2">
@@ -884,7 +977,11 @@ export function Settings() {
                 >
                   <textarea
                     value={form.dnsNameservers}
+                    disabled={busy === "dns"}
                     onChange={(e) => setForm((f) => ({ ...f, dnsNameservers: e.target.value }))}
+                    onBlur={() =>
+                      void applyDNSSettings("custom", form.dnsNameservers, form.dnsFallback)
+                    }
                     rows={3}
                     placeholder={"223.5.5.5\nhttps://dns.alidns.com/dns-query"}
                     className={cn(inputCls, "resize-y font-mono text-[12px]")}
@@ -893,7 +990,11 @@ export function Settings() {
                 <Field label={t("备用 DNS 服务器（可选）")}>
                   <textarea
                     value={form.dnsFallback}
+                    disabled={busy === "dns"}
                     onChange={(e) => setForm((f) => ({ ...f, dnsFallback: e.target.value }))}
+                    onBlur={() =>
+                      void applyDNSSettings("custom", form.dnsNameservers, form.dnsFallback)
+                    }
                     rows={3}
                     placeholder="https://1.1.1.1/dns-query"
                     className={cn(inputCls, "resize-y font-mono text-[12px]")}
@@ -908,12 +1009,6 @@ export function Settings() {
             icon={cardIcon("search")}
             title={t("抓包（mitmproxy）")}
             subtitle={t("在 TUN 模式下把命中范围的 TCP 流量交给本机 mitmproxy 解密，再经回程端口回到 skate 按策略路由。")}
-            actions={
-              <button type="button" disabled={busy === "capture"} onClick={() => void saveCapture()} className={primaryBtnCls}>
-                {busy === "capture" ? <Spinner className="border-white/40 border-t-white" /> : <Icon name="check" className="size-3.5" />}
-                {busy === "capture" ? t("保存中…") : t("保存抓包设置")}
-              </button>
-            }
           >
             <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel-2/30">
               <ToggleRow
@@ -923,7 +1018,8 @@ export function Settings() {
               >
                 <Toggle
                   checked={form.captureEnabled}
-                  onChange={() => setForm((f) => ({ ...f, captureEnabled: !f.captureEnabled }))}
+                  disabled={busy === "capture"}
+                  onChange={() => void toggleCapture()}
                   label={t("启用抓包")}
                 />
               </ToggleRow>
@@ -950,7 +1046,9 @@ export function Settings() {
               >
                 <textarea
                   value={form.captureProcesses}
+                  disabled={busy === "capture"}
                   onChange={(e) => setForm((f) => ({ ...f, captureProcesses: e.target.value }))}
+                  onBlur={() => void applyCaptureFilters(form.captureProcesses, form.captureDomains)}
                   rows={3}
                   placeholder={"WeChat.exe\nchrome.exe"}
                   className={cn(inputCls, "resize-y font-mono text-[12px]")}
@@ -962,7 +1060,9 @@ export function Settings() {
               >
                 <textarea
                   value={form.captureDomains}
+                  disabled={busy === "capture"}
                   onChange={(e) => setForm((f) => ({ ...f, captureDomains: e.target.value }))}
+                  onBlur={() => void applyCaptureFilters(form.captureProcesses, form.captureDomains)}
                   rows={3}
                   placeholder={"example.com\napi.example.com"}
                   className={cn(inputCls, "resize-y font-mono text-[12px]")}
@@ -974,29 +1074,14 @@ export function Settings() {
                 label={t("mitmweb 可执行文件路径（可选）")}
                 hint={t("留空时自动在 PATH 与常见安装目录（/opt/homebrew/bin、/usr/local/bin、~/.local/bin 等）中查找，也可手动填写 mitmweb 的完整路径。")}
               >
-                <div className="flex gap-2">
-                  <input
-                    value={mitmwebPath}
-                    onChange={(e) => setMitmwebPath(e.target.value)}
-                    placeholder="/opt/homebrew/bin/mitmweb"
-                    className={cn(inputCls, "flex-1 font-mono text-[12px]")}
-                  />
-                  <button
-                    type="button"
-                    disabled={busy === "capture"}
-                    onClick={() =>
-                      void persist(
-                        "capture",
-                        { ...captureEntries(), captureMitmwebPath: mitmwebPath.trim() },
-                        false,
-                        t("抓包设置已保存"),
-                      )
-                    }
-                    className={smallBtnCls}
-                  >
-                    {t("保存路径")}
-                  </button>
-                </div>
+                <input
+                  value={mitmwebPath}
+                  disabled={busy === "mitmwebPath"}
+                  onChange={(e) => setMitmwebPath(e.target.value)}
+                  onBlur={() => void applyMitmwebPath()}
+                  placeholder="/opt/homebrew/bin/mitmweb"
+                  className={cn(inputCls, "flex-1 font-mono text-[12px]")}
+                />
               </Field>
             </div>
             <CapturePanel capturePort={status?.capturePort} captureReentryPort={status?.captureReentryPort} />
