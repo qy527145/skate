@@ -111,8 +111,8 @@ func TestCompileSingBoxBuiltinRule(t *testing.T) {
 
 	route := root["route"].(map[string]any)
 	rules := route["rules"].([]any)
-	// probe + lan + geosite + geoip + ads + ai + streaming.
-	if len(rules) != 1+1+1+1+3 {
+	// probe + 7 built-in rule sets + lan + geosite + geoip.
+	if len(rules) != 1+7+1+1+1 {
 		t.Fatalf("route rules = %d: %#v", len(rules), rules)
 	}
 	probeRule := rules[0].(map[string]any)
@@ -120,7 +120,8 @@ func TestCompileSingBoxBuiltinRule(t *testing.T) {
 		t.Fatalf("first route rule = %#v", probeRule)
 	}
 	// Built-in rule sets come before the CN direct rules so they are not
-	// shadowed: ads reject, AI and streaming through 故障转移.
+	// shadowed: ads reject, AI and streaming through 故障转移, the rest
+	// (private/dev/cn domains/cn ip) direct.
 	adsRule := rules[1].(map[string]any)
 	if adsRule["action"] != "reject" || adsRule["rule_set"] == nil {
 		t.Fatalf("ads rule = %#v", adsRule)
@@ -131,11 +132,25 @@ func TestCompileSingBoxBuiltinRule(t *testing.T) {
 			t.Fatalf("%s rule = %#v", name, rsRule)
 		}
 	}
-	lanRule := rules[4].(map[string]any)
+	// private is direct, dev goes through the proxy (GitHub/Docker/npm are
+	// not directly reachable from CN networks), cn domains and cn ip direct.
+	if rules[4].(map[string]any)["outbound"] != "direct" {
+		t.Fatalf("private rule = %#v", rules[4])
+	}
+	if rules[5].(map[string]any)["outbound"] != "故障转移" {
+		t.Fatalf("dev rule = %#v", rules[5])
+	}
+	for i := 6; i < 8; i++ {
+		rsRule := rules[i].(map[string]any)
+		if rsRule["outbound"] != "direct" || rsRule["rule_set"] == nil {
+			t.Fatalf("direct rule set rule %d = %#v", i, rsRule)
+		}
+	}
+	lanRule := rules[8].(map[string]any)
 	if _, ok := lanRule["ip_cidr"]; !ok || lanRule["outbound"] != "direct" {
 		t.Fatalf("lan rule = %#v", lanRule)
 	}
-	geoSiteRule := rules[5].(map[string]any)
+	geoSiteRule := rules[9].(map[string]any)
 	if _, ok := geoSiteRule["rule_set"]; !ok || geoSiteRule["outbound"] != "direct" {
 		t.Fatalf("geosite rule = %#v", geoSiteRule)
 	}
@@ -144,8 +159,8 @@ func TestCompileSingBoxBuiltinRule(t *testing.T) {
 	}
 
 	ruleSets := route["rule_set"].([]any)
-	// geosite-cn, geoip-cn and the three built-in rule sets.
-	if len(ruleSets) != 2+3 {
+	// geosite-cn, geoip-cn and the seven built-in rule sets.
+	if len(ruleSets) != 2+7 {
 		t.Fatalf("rule_set = %#v", ruleSets)
 	}
 	for _, raw := range ruleSets {

@@ -188,7 +188,6 @@ func TestRuleTestWithRuleSet(t *testing.T) {
 	_ = compiler.KernelMihomo
 }
 
-
 // TestBuiltinRuleStrategyUsesRuleSets verifies the out-of-box routing: the
 // built-in "规则" strategy routes the built-in rule sets (ads → reject, AI
 // and streaming → fallback) while keeping the geo rules.
@@ -222,12 +221,30 @@ func TestBuiltinRuleStrategyUsesRuleSets(t *testing.T) {
 	if res.Exit.GroupID != strategy.BuiltinFallbackGroupID {
 		t.Errorf("ai exit group = %q", res.Exit.GroupID)
 	}
-	// Geo rules stay in the chain.
+	// CN domains hit the built-in CN domain rule set; the other built-in
+	// rule sets (private, dev, cn_ip) stay in the chain and route directly.
 	res, err = svc.Test(t.Context(), RuleTestRequest{Input: "www.baidu.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Evaluation.HitRuleID != "r_geosite_cn" || res.Evaluation.Action.Type != model.ActionDirect {
+	if res.Evaluation.HitRuleID != "r_rs_cn_domains" || res.Evaluation.Action.Type != model.ActionDirect {
 		t.Errorf("cn domain hit=%q action=%s", res.Evaluation.HitRuleID, res.Evaluation.Action.Type)
+	}
+	for _, c := range []struct {
+		input      string
+		want       string
+		wantAction string
+	}{
+		{"github.com", "r_rs_dev", model.ActionProxy},
+		{"printer.local", "r_rs_private", model.ActionDirect},
+		{"114.64.0.1", "r_rs_cn_ip", model.ActionDirect},
+	} {
+		res, err := svc.Test(t.Context(), RuleTestRequest{Input: c.input})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Evaluation.HitRuleID != c.want || res.Evaluation.Action.Type != c.wantAction {
+			t.Errorf("%s: hit=%q action=%s, want %s/%s", c.input, res.Evaluation.HitRuleID, res.Evaluation.Action.Type, c.want, c.wantAction)
+		}
 	}
 }

@@ -49,7 +49,10 @@ func baseOpts() Options {
 // without an app data directory.
 func builtinRuleSetFiles() map[string]RuleSetFile {
 	out := map[string]RuleSetFile{}
-	for _, id := range []string{"builtin:ads", "builtin:ai", "builtin:streaming"} {
+	for _, id := range []string{
+		"builtin:ads", "builtin:ai", "builtin:streaming",
+		"builtin:private", "builtin:dev", "builtin:cn_domains", "builtin:cn_ip",
+	} {
 		out[id] = RuleSetFile{ID: id, Kind: "domain", Path: filepath.Join(testRuleSetDir, "builtin-"+strings.ReplaceAll(id, ":", "-")+".txt"), Loaded: []byte("+.example.com\n"), URL: "http://127.0.0.1:0/" + id}
 	}
 	return out
@@ -167,19 +170,29 @@ func TestCompileBuiltinRuleStrategy(t *testing.T) {
 		t.Fatalf("select group has health-check options: %+v", pc.Groups[0])
 	}
 
-	// Rules: three built-in rule sets first (ads reject, AI and streaming
-	// through the fallback chain), then 6 LAN CIDRs, geosite, geoip, then
-	// MATCH on 故障转移. The rule sets must precede the CN direct rules so a
-	// matching domain is not shadowed by a broad direct match.
-	if len(pc.Rules) != len(strategy.BuiltinRuleCIDRs)+6 {
+	// Rules: all seven built-in rule sets first (ads reject, AI and
+	// streaming through the fallback chain, private/dev/CN domains/CN IP
+	// direct), then 6 LAN CIDRs, geosite, geoip, then MATCH on 故障转移.
+	// The proxy rules must precede the CN direct rules so a matching domain
+	// is not shadowed by a broad direct match.
+	if len(pc.Rules) != len(strategy.BuiltinRuleCIDRs)+10 {
 		t.Fatalf("rules = %d: %v", len(pc.Rules), pc.Rules)
 	}
-	if got := pc.Rules[:3]; got[0] != "RULE-SET,builtin:ads,REJECT" ||
-		got[1] != "RULE-SET,builtin:ai,故障转移" ||
-		got[2] != "RULE-SET,builtin:streaming,故障转移" {
-		t.Fatalf("rule set rules = %v", got)
+	wantFirst := []string{
+		"RULE-SET,builtin:ads,REJECT",
+		"RULE-SET,builtin:ai,故障转移",
+		"RULE-SET,builtin:streaming,故障转移",
+		"RULE-SET,builtin:private,DIRECT",
+		"RULE-SET,builtin:dev,故障转移",
+		"RULE-SET,builtin:cn_domains,DIRECT",
+		"RULE-SET,builtin:cn_ip,DIRECT",
 	}
-	base := 3
+	for i, want := range wantFirst {
+		if pc.Rules[i] != want {
+			t.Fatalf("rule[%d] = %q, want %q", i, pc.Rules[i], want)
+		}
+	}
+	base := len(wantFirst)
 	for i, cidr := range strategy.BuiltinRuleCIDRs {
 		if pc.Rules[base+i] != "IP-CIDR,"+cidr+",DIRECT" {
 			t.Fatalf("rule[%d] = %q", base+i, pc.Rules[base+i])
@@ -200,8 +213,8 @@ func TestCompileBuiltinRuleStrategy(t *testing.T) {
 	}
 
 	// Compiled rule mapping keeps one entry per line pointing at the rule.
-	if res.Rules[0].RuleID != "r_rs_ads" || res.Rules[3].RuleID != "r_lan" ||
-		res.Rules[9].RuleID != "r_geosite_cn" || res.Rules[10].RuleID != "r_geoip_cn" {
+	if res.Rules[0].RuleID != "r_rs_ads" || res.Rules[7].RuleID != "r_lan" ||
+		res.Rules[13].RuleID != "r_geosite_cn" || res.Rules[14].RuleID != "r_geoip_cn" {
 		t.Fatalf("rule mapping = %+v", res.Rules)
 	}
 

@@ -89,8 +89,16 @@ func TestRuntimeWithSingBoxKernel(t *testing.T) {
 	if !hasFallback {
 		t.Fatalf("rule groups = %+v", st.Groups)
 	}
-	if body, err := requestThroughProxy(mixedPort, "http://target.invalid/"); err != nil || !strings.HasPrefix(body, "via ") {
-		t.Fatalf("through rule strategy = %q, %v", body, err)
+	// After switching to the built-in rule strategy, a domain that matches a
+	// built-in rule set (dev → fallback chain) reaches a node through the
+	// proxy; a domain handled by a direct rule set (private) is direct.
+	if body, err := requestThroughProxy(mixedPort, "http://github.com/"); err != nil || !strings.HasPrefix(body, "via ") {
+		t.Fatalf("through rule strategy = %q, %v\nlogs:\n%s", body, err, func() string {
+			if l, e := NewRuntimeService(core).ExportLogs(); e == nil {
+				return l
+			}
+			return ""
+		}())
 	}
 
 	// Probe tests reuse the running sing-box kernel.

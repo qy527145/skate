@@ -81,7 +81,7 @@ func builtinRuleStrategy() model.Strategy {
 	return model.Strategy{
 		ID:          BuiltinRuleID,
 		Name:        "规则",
-		Description: "广告拦截、AI 服务与流媒体走故障转移，局域网与国内地址直连，其余流量使用自动选择。",
+		Description: "广告拦截、AI 服务、流媒体与开发服务走故障转移，私有域名与国内地址直连，其余流量使用自动选择。",
 		Builtin:     true,
 		// The strategy carries the full closure of the groups it references:
 		// the fallback chain has to resolve its sources (and their members)
@@ -122,6 +122,33 @@ func builtinRuleStrategy() model.Strategy {
 				Enabled: true,
 				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:streaming"},
 				Action:  model.Action{Type: model.ActionProxy, GroupID: BuiltinFallbackGroupID},
+			},
+			// Private and dev rule sets go direct, but GitHub/Docker/npm etc.
+			// are often unreachable directly from CN networks, so route the
+			// dev set through the proxy instead of the CN direct rules below.
+			{
+				ID:      "r_rs_private",
+				Enabled: true,
+				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:private"},
+				Action:  model.Action{Type: model.ActionDirect},
+			},
+			{
+				ID:      "r_rs_dev",
+				Enabled: true,
+				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:dev"},
+				Action:  model.Action{Type: model.ActionProxy, GroupID: BuiltinFallbackGroupID},
+			},
+			{
+				ID:      "r_rs_cn_domains",
+				Enabled: true,
+				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:cn_domains"},
+				Action:  model.Action{Type: model.ActionDirect},
+			},
+			{
+				ID:      "r_rs_cn_ip",
+				Enabled: true,
+				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:cn_ip"},
+				Action:  model.Action{Type: model.ActionDirect},
 			},
 			{
 				ID:      "r_lan",

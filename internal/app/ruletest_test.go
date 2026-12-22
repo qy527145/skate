@@ -30,18 +30,31 @@ func TestRuleTestBuiltinChainAndExitOffline(t *testing.T) {
 	if !ev.SkippedIP {
 		t.Fatal("expected SkippedIP for LAN CIDR and GeoIP rules")
 	}
-	if len(ev.Steps) != 6 {
+	if len(ev.Steps) != 10 {
 		t.Fatalf("steps = %+v", ev.Steps)
 	}
 	// Built-in rule sets first: ads reject, AI and streaming through the
-	// fallback. They miss here and fall through to the direct rules.
+	// fallback, the remaining sets direct. They miss here and fall through
+	// to the LAN/geo direct rules.
 	if ev.Steps[0].Status != "miss" || ev.Steps[0].Action.Type != model.ActionReject ||
 		ev.Steps[1].Status != "miss" || ev.Steps[1].Action.GroupID != strategy.BuiltinFallbackGroupID ||
 		ev.Steps[2].Status != "miss" || ev.Steps[2].Action.GroupID != strategy.BuiltinFallbackGroupID {
 		t.Fatalf("rule set steps = %+v", ev.Steps[:3])
 	}
-	if ev.Steps[3].Status != "skipped" || ev.Steps[4].Status != "miss" || ev.Steps[5].Status != "skipped" {
-		t.Fatalf("statuses = %+v", ev.Steps[3:])
+	// private → direct, dev → proxy, cn domains/cn ip → direct.
+	if ev.Steps[3].Status != "miss" || ev.Steps[3].Action.Type != model.ActionDirect {
+		t.Fatalf("private rule set step = %+v", ev.Steps[3])
+	}
+	if ev.Steps[4].Status != "miss" || ev.Steps[4].Action.GroupID != strategy.BuiltinFallbackGroupID {
+		t.Fatalf("dev rule set step = %+v", ev.Steps[4])
+	}
+	for _, i := range []int{5, 6} {
+		if ev.Steps[i].Status != "miss" || ev.Steps[i].Action.Type != model.ActionDirect {
+			t.Fatalf("direct rule set step %d = %+v", i, ev.Steps[i])
+		}
+	}
+	if ev.Steps[7].Status != "skipped" || ev.Steps[8].Status != "miss" || ev.Steps[9].Status != "skipped" {
+		t.Fatalf("statuses = %+v", ev.Steps[7:])
 	}
 	// The final exit is the fallback chain 全部节点 → 香港 → 日本 → 美国.
 	// Offline none of the region sources match the test nodes, so the chain
