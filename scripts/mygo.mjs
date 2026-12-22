@@ -18,7 +18,12 @@ if (cgo === undefined || cgo === "") {
   cgo = darwin ? "1" : "0";
 }
 const tags = [...SINGBOX_BASE_TAGS, ...(darwin && cgo !== "0" ? SINGBOX_CGO_TAGS : [])];
-const flags = mergeTags(process.env.GOFLAGS ?? "", tags);
+let flags = mergeTags(process.env.GOFLAGS ?? "", tags);
+// 每次 `mygo dev` 重启都要重新链接内嵌了 sing-box/mihomo 的大二进制，
+// 去掉 DWARF/符号表后链接快一截、产物更小；需要调试时用自定义 GOFLAGS 覆盖。
+if (!/(^|\s)-ldflags=/.test(flags)) {
+  flags = `${flags} -ldflags=-s -w`;
+}
 
 const child = spawn(binaryPath(), args, {
   stdio: "inherit",
