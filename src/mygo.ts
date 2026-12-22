@@ -711,6 +711,13 @@ export const NodesService = {
    * its nodes after a successful parse.
    */
   addSubscription: bind<[string, string, string, boolean], Subscription>("NodesService.AddSubscription", (name: string, rawURL: string, userAgent: string, useProxy: boolean) => [name, rawURL, userAgent, useProxy]),
+  /**
+   * CloneNode duplicates a stored node as a standalone manual node so it can be
+   * edited, enabled or routed independently of the original. The clone gets a
+   * unique display name and a distinct fingerprint (the original fingerprint
+   * would make manual import de-duplication treat it as the same node).
+   */
+  cloneNode: bind<[string], Node>("NodesService.CloneNode", (id: string) => [id]),
   /** DeleteNode removes one node. */
   deleteNode: bind<[string], void>("NodesService.DeleteNode", (id: string) => [id]),
   /** DeleteSubscription removes a subscription and its nodes. */

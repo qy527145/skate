@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -841,6 +842,52 @@ func (s *NodesService) ShareLink(id string) (string, error) {
 		return "", err
 	}
 	return node.FormatLink(n)
+}
+
+// CloneNode duplicates a stored node as a standalone manual node so it can be
+// edited, enabled or routed independently of the original. The clone gets a
+// unique display name and a distinct fingerprint (the original fingerprint
+// would make manual import de-duplication treat it as the same node).
+func (s *NodesService) CloneNode(id string) (node.Node, error) {
+	st, err := s.core.db()
+	if err != nil {
+		return node.Node{}, err
+	}
+	var data string
+	if err := st.DB().QueryRow(`SELECT data FROM nodes WHERE id=?`, id).Scan(&data); err != nil {
+		return node.Node{}, fmt.Errorf("node %q not found: %w", id, err)
+	}
+	var src node.Node
+	if err := json.Unmarshal([]byte(data), &src); err != nil {
+		return node.Node{}, err
+	}
+	n := src.Clone()
+	baseName := src.Name + " 副本"
+	name := baseName
+	for i := 2; ; i++ {
+		var count int
+		if err := st.DB().QueryRow(`SELECT count(*) FROM nodes WHERE name=?`, name).Scan(&count); err != nil {
+			return node.Node{}, err
+		}
+		if count == 0 {
+			break
+		}
+		name = fmt.Sprintf("%s %d", baseName, i)
+	}
+	n.ID = newID("n")
+	n.Name = name
+	n.SubscriptionID = ""
+	n.Enabled = true
+	n.Renamed = false
+	sum := sha256.Sum256([]byte(src.ComputeFingerprint() + "|clone|" + n.ID))
+	n.Fingerprint = hex.EncodeToString(sum[:])[:32]
+	now := time.Now().Unix()
+	if _, err := st.DB().Exec(`INSERT INTO nodes(id,subscription_id,fingerprint,name,protocol,server,port,enabled,data,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		n.ID, "", n.Fingerprint, n.Name, n.Protocol, n.Server, n.Port, 1, mustJSON(n), now, now); err != nil {
+		return node.Node{}, err
+	}
+	s.reloadAfterNodeChange()
+	return n, nil
 }
 
 // DeleteNode removes one node.

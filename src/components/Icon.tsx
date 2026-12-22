@@ -160,6 +160,14 @@ const ICONS = {
     </>
   ),
   folder: <path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" />,
+  qr: (
+    <>
+      <rect x="3" y="3" width="7" height="7" rx="1" />
+      <rect x="14" y="3" width="7" height="7" rx="1" />
+      <rect x="3" y="14" width="7" height="7" rx="1" />
+      <path d="M14 14h3v3h-3M20 14v.01M14 20h.01M17 17v3h3v-3" />
+    </>
+  ),
   more: (
     <>
       <circle cx="5" cy="12" r="1.2" />

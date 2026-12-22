@@ -408,6 +408,53 @@ func TestSubscriptionImportReusesPreview(t *testing.T) {
 	}
 }
 
+func TestCloneNode(t *testing.T) {
+	svc, _ := newTestNodesService(t)
+	if _, err := svc.ImportLinks(twoLinks); err != nil {
+		t.Fatal(err)
+	}
+	nodes, _ := svc.ListNodes()
+	src := nodes[0]
+	clone, err := svc.CloneNode(src.ID)
+	if err != nil {
+		t.Fatalf("clone: %v", err)
+	}
+	if clone.ID == src.ID || clone.SubscriptionID != "" || !clone.Enabled {
+		t.Fatalf("clone identity = %+v", clone)
+	}
+	if clone.Name != src.Name+" 副本" {
+		t.Fatalf("clone name = %q", clone.Name)
+	}
+	if clone.Fingerprint == src.Fingerprint || clone.Fingerprint == "" {
+		t.Fatalf("clone fingerprint = %q, original = %q", clone.Fingerprint, src.Fingerprint)
+	}
+	if clone.Protocol != src.Protocol || clone.Server != src.Server || clone.Port != src.Port {
+		t.Fatalf("clone params = %+v, src = %+v", clone, src)
+	}
+	clone2, err := svc.CloneNode(src.ID)
+	if err != nil {
+		t.Fatalf("clone2: %v", err)
+	}
+	if clone2.Name != src.Name+" 副本 2" || clone2.Fingerprint == clone.Fingerprint {
+		t.Fatalf("clone2 = %+v", clone2)
+	}
+	if err := svc.SetNodeEnabled(clone.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := svc.ListNodes()
+	if len(after) != 4 {
+		t.Fatalf("nodes = %d, want 4", len(after))
+	}
+	for _, n := range after {
+		if n.ID == src.ID && !n.Enabled {
+			t.Fatal("disabling clone changed the original")
+		}
+	}
+	if _, err := svc.CloneNode("missing"); err == nil {
+		t.Fatal("expected error for missing node")
+	}
+}
+
 func TestNodeShareLink(t *testing.T) {
 	svc, _ := newTestNodesService(t)
 	if _, err := svc.ImportLinks(twoLinks); err != nil {

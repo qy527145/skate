@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "mygo-runtime": "^1.0.0-beta.14",
+    "qrcode-generator": "^2.0.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zustand": "^5.1.0"

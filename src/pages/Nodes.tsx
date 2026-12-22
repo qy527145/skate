@@ -6,6 +6,7 @@ import { ImportDialog } from "../components/ImportDialog";
 import { ContextMenu, type MenuAction } from "../components/ContextMenu";
 import { Modal } from "../components/Modal";
 import { Toggle } from "../components/Toggle";
+import { QrCodeModal } from "../components/QrCode";
 import { Icon, type IconName } from "../components/Icon";
 import { useConfirm } from "../components/Confirm";
 import {
@@ -197,6 +198,7 @@ export function Nodes() {
   const [subMenu, setSubMenu] = useState<{ x: number; y: number; sub: Subscription } | null>(null);
   const [detailNode, setDetailNode] = useState<NodeModel | null>(null);
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
+  const [qrCode, setQrCode] = useState<{ title: string; subtitle?: string; value: string } | null>(null);
   const [editNode, setEditNode] = useState<NodeModel | null>(null);
   const [editForm, setEditForm] = useState<EditForm | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
@@ -335,6 +337,29 @@ export function Nodes() {
     } catch (e) {
       setNotice(errorMessage(e));
     }
+  };
+
+  const cloneNode = async (n: NodeModel) => {
+    try {
+      const clone = await NodesService.cloneNode(n.id);
+      await reload();
+      setNotice(t("已克隆节点「{name}」", { name: clone.name }));
+    } catch (e) {
+      setNotice(errorMessage(e));
+    }
+  };
+
+  const showNodeQr = async (n: NodeModel) => {
+    try {
+      const link = await NodesService.shareLink(n.id);
+      setQrCode({ title: n.name, subtitle: `${n.server}:${n.port}`, value: link });
+    } catch (e) {
+      setNotice(errorMessage(e));
+    }
+  };
+
+  const showSubQr = (sub: Subscription) => {
+    setQrCode({ title: sub.name, subtitle: t("订阅链接"), value: sub.url });
   };
 
   // Ctrl+V / Cmd+V anywhere on the node page (outside inputs and modals)
@@ -535,8 +560,21 @@ export function Nodes() {
         icon: <Icon name="copy" className="size-3.5 text-muted" />,
         onSelect: () => void copyText(`${n.server}:${n.port}`, t("已复制节点地址")),
       },
+      {
+        id: "qrcode",
+        label: t("二维码"),
+        icon: <Icon name="qr" className="size-3.5 text-muted" />,
+        onSelect: () => void showNodeQr(n),
+      },
+      {
+        id: "clone",
+        label: t("克隆节点"),
+        icon: <Icon name="layers" className="size-3.5 text-muted" />,
+        onSelect: () => void cloneNode(n),
+      },
       { id: "edit", label: t("编辑节点"), icon: <Icon name="edit" className="size-3.5 text-muted" />, onSelect: () => openEdit(n) },
-      { id: "test", label: t("延迟测试此节点"), icon: <Icon name="zap" className="size-3.5 text-accent" />, dividerBefore: true, onSelect: () => void runTest("delay", [n.id]) },
+      { id: "tcping", label: t("TCP 测活此节点"), icon: <Icon name="activity" className="size-3.5 text-accent" />, dividerBefore: true, onSelect: () => void runTest("tcping", [n.id]) },
+      { id: "test", label: t("延迟测试此节点"), icon: <Icon name="zap" className="size-3.5 text-accent" />, onSelect: () => void runTest("delay", [n.id]) },
       { id: "speed", label: t("测速此节点"), icon: <Icon name="gauge" className="size-3.5 text-accent" />, onSelect: () => void runTest("speed", [n.id]) },
       {
         id: "toggle",
@@ -565,6 +603,12 @@ export function Nodes() {
         label: t("复制订阅链接"),
         icon: <Icon name="copy" className="size-3.5 text-muted" />,
         onSelect: () => void copyText(sub.url, t("已复制订阅链接")),
+      },
+      {
+        id: "qrcode",
+        label: t("二维码"),
+        icon: <Icon name="qr" className="size-3.5 text-muted" />,
+        onSelect: () => showSubQr(sub),
       },
       {
         id: "edit",
@@ -1289,6 +1333,15 @@ export function Nodes() {
             </div>
           </div>
         </Modal>
+      )}
+
+      {qrCode && (
+        <QrCodeModal
+          title={qrCode.title}
+          subtitle={qrCode.subtitle}
+          value={qrCode.value}
+          onClose={() => setQrCode(null)}
+        />
       )}
 
       {importTab && (
