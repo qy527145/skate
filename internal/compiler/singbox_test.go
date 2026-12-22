@@ -103,9 +103,9 @@ func TestCompileSingBoxBuiltinRule(t *testing.T) {
 	if probeOutbound == nil || probeOutbound["type"] != "selector" {
 		t.Fatalf("probe outbound = %#v", probeOutbound)
 	}
-	// Built-in rule compiles to 全部节点 and 故障转移 selectors; region
-	// sources with no matching nodes are skipped.
-	if groupTypes["全部节点"] != "selector" || groupTypes["故障转移"] != "selector" || len(groupTypes) != 3 {
+	// Built-in rule compiles to a single 全部节点 selector plus the probe
+	// selector; there is no built-in failover group.
+	if groupTypes["全部节点"] != "selector" || groupTypes["故障转移"] != "" || len(groupTypes) != 2 {
 		t.Fatalf("group types = %#v", groupTypes)
 	}
 
@@ -120,7 +120,7 @@ func TestCompileSingBoxBuiltinRule(t *testing.T) {
 		t.Fatalf("first route rule = %#v", probeRule)
 	}
 	// Order: LAN ip_cidr direct → private direct → ads reject → AI/streaming/
-	// dev through 故障转移 → cn domains/CN ip direct → geosite/geosite direct.
+	// dev through 全部节点 → cn domains/CN ip direct → geosite/geosite direct.
 	// Find each rule by its shape/tag instead of fixed indexes so reordering
 	// the built-in defaults does not silently break this test.
 	findRule := func(match func(r map[string]any) bool) map[string]any {
@@ -162,7 +162,7 @@ func TestCompileSingBoxBuiltinRule(t *testing.T) {
 		t.Fatalf("ads rule = %#v", ads)
 	}
 	for name, r := range map[string]map[string]any{"ai": ai, "streaming": streaming, "dev": dev} {
-		if r["outbound"] != "故障转移" {
+		if r["outbound"] != "全部节点" {
 			t.Fatalf("%s rule = %#v", name, r)
 		}
 	}

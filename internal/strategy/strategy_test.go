@@ -117,12 +117,13 @@ func TestValidateLocatesErrors(t *testing.T) {
 	s.Final = model.Action{Type: model.ActionProxy, GroupID: "g_empty"}
 	s.Groups = append(s.Groups, model.Group{ID: "g_empty", Name: "空组", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^不存在"}}})
 	v := Validate(s, nodes)
-	if v.Valid || !hasErr(v, "group", "groups[5].source") {
+	if v.Valid || !hasErr(v, "group", "groups[1].source") {
 		t.Fatalf("empty group validation = %+v", v.Errors)
 	}
-	// A region source pulled into the fallback chain may be empty: it is
+	// A source-only group (not referenced by any rule) may be empty: it is
 	// skipped at runtime, so it only warns.
 	s = base()
+	s.Groups = append(s.Groups, model.Group{ID: "g_src", Name: "空来源", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^不存在"}}})
 	v = Validate(s, nodes)
 	if !v.Valid || len(v.Warnings) == 0 {
 		t.Fatalf("empty source group should warn only: valid=%v errors=%+v warnings=%+v", v.Valid, v.Errors, v.Warnings)
@@ -132,7 +133,7 @@ func TestValidateLocatesErrors(t *testing.T) {
 	s = base()
 	s.Groups = append(s.Groups, model.Group{ID: "g_rx", Name: "正则坏组", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"["}}})
 	v = Validate(s, nodes)
-	if v.Valid || !hasErr(v, "group", "groups[5].source.includeRegex[0]") {
+	if v.Valid || !hasErr(v, "group", "groups[1].source.includeRegex[0]") {
 		t.Fatalf("regex validation = %+v", v.Errors)
 	}
 
@@ -143,7 +144,7 @@ func TestValidateLocatesErrors(t *testing.T) {
 		model.Group{ID: "g_dup", Name: "全部节点", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
 	)
 	v = Validate(s, nodes)
-	if !hasErr(v, "group", "groups[5].name") || !hasErr(v, "group", "groups[6].name") {
+	if !hasErr(v, "group", "groups[1].name") || !hasErr(v, "group", "groups[2].name") {
 		t.Fatalf("name validation = %+v", v.Errors)
 	}
 
@@ -345,7 +346,7 @@ func containsString(list []string, target string) bool {
 
 func TestBuiltinGroups(t *testing.T) {
 	gs := BuiltinGroups()
-	if len(gs) != 10 {
+	if len(gs) != 9 {
 		t.Fatalf("builtin groups = %d", len(gs))
 	}
 	seen := map[string]bool{}
@@ -354,6 +355,12 @@ func TestBuiltinGroups(t *testing.T) {
 			t.Fatalf("bad builtin group: %+v", g)
 		}
 		seen[g.ID] = true
+		if g.Mode != model.GroupModeSelect {
+			t.Fatalf("builtin group %s mode = %q, want select", g.ID, g.Mode)
+		}
+		if g.ID == BuiltinFallbackGroupID || g.Name == "故障转移" {
+			t.Fatalf("retired failover group still seeded: %+v", g)
+		}
 		if v := ValidateGroup(g, testNodes()); !v.Valid {
 			t.Fatalf("builtin group %s invalid: %+v", g.ID, v.Errors)
 		}

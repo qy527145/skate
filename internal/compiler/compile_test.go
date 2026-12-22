@@ -139,40 +139,28 @@ func TestCompileBuiltinRuleStrategy(t *testing.T) {
 		t.Fatalf("proxy[0] = %+v", pc.Proxies[0])
 	}
 
-	// Groups: 全部节点 and 故障转移 (the composition chain). The region
-	// sources of the fallback match no node in testNodes, so they are
-	// skipped instead of emitting empty kernel groups; the fallback is a
-	// flat selector over its source members in source order, then the hidden
-	// probe group.
-	if len(pc.Groups) != 3 {
+	// Groups: only 全部节点 plus the hidden probe group. Region groups are
+	// no longer part of the built-in rule strategy, and there is no built-in
+	// failover chain.
+	if len(pc.Groups) != 2 {
 		t.Fatalf("groups = %+v", pc.Groups)
 	}
-	wantNames := []string{"全部节点", "故障转移", mihomo.ProbeGroupName}
-	wantTypes := []string{"select", "select", "select"}
-	for i, g := range pc.Groups {
-		if g["name"] != wantNames[i] || g["type"] != wantTypes[i] {
-			t.Fatalf("group[%d] = %+v", i, g)
-		}
+	if pc.Groups[0]["name"] != "全部节点" || pc.Groups[0]["type"] != "select" {
+		t.Fatalf("group[0] = %+v", pc.Groups[0])
 	}
-	for i := 0; i < 2; i++ {
-		members, _ := pc.Groups[i]["proxies"].([]any)
-		if len(members) != 2 {
-			t.Fatalf("group %v members = %v", pc.Groups[i]["name"], pc.Groups[i]["proxies"])
-		}
+	if pc.Groups[1]["name"] != mihomo.ProbeGroupName || pc.Groups[1]["hidden"] != true {
+		t.Fatalf("probe group = %+v", pc.Groups[1])
 	}
-	if fb := pc.Groups[1]; fb["url"] != nil || fb["interval"] != nil {
-		t.Fatalf("fallback selector has health-check options: %+v", fb)
-	}
-	if pc.Groups[2]["hidden"] != true {
-		t.Fatalf("probe group not hidden: %+v", pc.Groups[2])
+	if members, _ := pc.Groups[0]["proxies"].([]any); len(members) != 2 {
+		t.Fatalf("group %v members = %v", pc.Groups[0]["name"], pc.Groups[0]["proxies"])
 	}
 	if pc.Groups[0]["url"] != nil || pc.Groups[0]["interval"] != nil {
 		t.Fatalf("select group has health-check options: %+v", pc.Groups[0])
 	}
 
-	// Rules: all seven built-in rule sets first (ads reject, AI and
-	// streaming through the fallback chain, private/dev/CN domains/CN IP
-	// direct), then 6 LAN CIDRs, geosite, geoip, then MATCH on 故障转移.
+	// Rules: all seven built-in rule sets first (ads reject, AI, streaming
+	// and dev through 全部节点, private/CN domains/CN IP direct), then 6 LAN
+	// CIDRs, geosite, geoip, then MATCH on 全部节点.
 	// The proxy rules must precede the CN direct rules so a matching domain
 	// is not shadowed by a broad direct match.
 	if len(pc.Rules) != len(strategy.BuiltinRuleCIDRs)+10 {
@@ -186,9 +174,9 @@ func TestCompileBuiltinRuleStrategy(t *testing.T) {
 	want := []string{
 		"RULE-SET,builtin:private,DIRECT",
 		"RULE-SET,builtin:ads,REJECT",
-		"RULE-SET,builtin:ai,故障转移",
-		"RULE-SET,builtin:streaming,故障转移",
-		"RULE-SET,builtin:dev,故障转移",
+		"RULE-SET,builtin:ai,全部节点",
+		"RULE-SET,builtin:streaming,全部节点",
+		"RULE-SET,builtin:dev,全部节点",
 		"RULE-SET,builtin:cn_domains,DIRECT",
 		"RULE-SET,builtin:cn_ip,DIRECT",
 	}
@@ -202,14 +190,14 @@ func TestCompileBuiltinRuleStrategy(t *testing.T) {
 	if pc.Rules[geoStart] != "GEOSITE,cn,DIRECT" || pc.Rules[geoStart+1] != "GEOIP,cn,DIRECT" {
 		t.Fatalf("geo rules = %v", pc.Rules[geoStart:])
 	}
-	if pc.Rules[len(pc.Rules)-1] != "MATCH,故障转移" || res.Final != "故障转移" {
+	if pc.Rules[len(pc.Rules)-1] != "MATCH,全部节点" || res.Final != "全部节点" {
 		t.Fatalf("final rule = %q / %q", pc.Rules[len(pc.Rules)-1], res.Final)
 	}
-	if res.FinalGroupID != strategy.BuiltinFallbackGroupID {
+	if res.FinalGroupID != strategy.BuiltinAllGroupID {
 		t.Fatalf("final group id = %q", res.FinalGroupID)
 	}
-	if got := res.FallbackSources[strategy.BuiltinFallbackGroupID]; len(got) != 4 || got[0] != strategy.BuiltinAllGroupID || got[1] != strategy.BuiltinHKGroupID {
-		t.Fatalf("fallback sources = %+v", got)
+	if len(res.FallbackSources) != 0 {
+		t.Fatalf("unexpected fallback sources = %+v", res.FallbackSources)
 	}
 
 	// Compiled rule mapping keeps one entry per line pointing at the rule.
@@ -725,7 +713,7 @@ func TestRuntimeCompiledGeoRulesLoadBundledData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("proxies: %v", err)
 	}
-	for _, name := range []string{"全部节点", "故障转移"} {
+	for _, name := range []string{"全部节点"} {
 		p, ok := proxies[name]
 		if !ok {
 			t.Fatalf("missing group %q in %+v", name, proxies)

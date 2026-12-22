@@ -80,17 +80,11 @@ func TestRuntimeWithSingBoxKernel(t *testing.T) {
 	if st.Strategy != strategy.BuiltinRuleID || st.MixedPort != mixedPort || len(st.Groups) == 0 {
 		t.Fatalf("rule status = %+v", st)
 	}
-	hasFallback := false
-	for _, g := range st.Groups {
-		if g.ID == strategy.BuiltinFallbackGroupID {
-			hasFallback = true
-		}
-	}
-	if !hasFallback {
+	if len(st.Groups) != 1 || st.Groups[0].ID != strategy.BuiltinAllGroupID {
 		t.Fatalf("rule groups = %+v", st.Groups)
 	}
 	// After switching to the built-in rule strategy, a domain that matches a
-	// built-in rule set (dev → fallback chain) reaches a node through the
+	// built-in rule set (dev → 全部节点) reaches a node through the
 	// proxy; a domain handled by a direct rule set (private) is direct.
 	if body, err := requestThroughProxy(mixedPort, "http://github.com/"); err != nil || !strings.HasPrefix(body, "via ") {
 		t.Fatalf("through rule strategy = %q, %v\nlogs:\n%s", body, err, func() string {

@@ -17,15 +17,15 @@ func TestGroupsSeededAndListed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) < 10 {
-		t.Fatalf("group library too small: %d", len(list))
+	if len(list) != 9 {
+		t.Fatalf("group library = %d, want 9 built-in groups", len(list))
 	}
 	byID := map[string]GroupSummary{}
 	for _, g := range list {
 		byID[g.ID] = g
 	}
 	for _, id := range []string{
-		strategy.BuiltinAllGroupID, strategy.BuiltinFallbackGroupID,
+		strategy.BuiltinAllGroupID,
 		strategy.BuiltinHKGroupID, strategy.BuiltinTWGroupID,
 		strategy.BuiltinJPGroupID, strategy.BuiltinSGGroupID,
 		strategy.BuiltinUSGroupID, strategy.BuiltinKRGroupID,
@@ -39,13 +39,15 @@ func TestGroupsSeededAndListed(t *testing.T) {
 	if byID[strategy.BuiltinAllGroupID].MemberCount != 2 {
 		t.Fatalf("all-nodes members = %d", byID[strategy.BuiltinAllGroupID].MemberCount)
 	}
-	// The consolidated fallback chain resolves to all nodes when no region
-	// matches.
-	if byID[strategy.BuiltinFallbackGroupID].Kind != strategy.GroupKindFallback {
-		t.Fatalf("fallback kind = %q", byID[strategy.BuiltinFallbackGroupID].Kind)
+	// The built-in failover group is retired: no row, and every built-in
+	// group defaults to manual selection.
+	if g, ok := byID[strategy.BuiltinFallbackGroupID]; ok {
+		t.Fatalf("retired failover group still seeded: %+v", g)
 	}
-	if byID[strategy.BuiltinAllGroupID].Kind != strategy.GroupKindSelect {
-		t.Fatalf("all-nodes kind = %q", byID[strategy.BuiltinAllGroupID].Kind)
+	for _, g := range list {
+		if g.Kind != strategy.GroupKindSelect || g.Mode != model.GroupModeSelect {
+			t.Fatalf("builtin group %q kind/mode = %q/%q, want select", g.ID, g.Kind, g.Mode)
+		}
 	}
 	// Region presets stay in the library even when no node matches.
 	if byID[strategy.BuiltinHKGroupID].MemberCount != 0 {
@@ -58,9 +60,9 @@ func TestGroupsSeededAndListed(t *testing.T) {
 	if !d.Validation.Valid || len(d.Validation.Warnings) != 1 {
 		t.Fatalf("empty region group should warn, not fail: %+v", d.Validation)
 	}
-	// The fallback chain references region presets, so they are listed as
-	// used by another group and cannot be deleted until the reference goes.
-	if len(byID[strategy.BuiltinHKGroupID].UsedBy) == 0 {
+	// Region presets are no longer referenced by the built-in rule strategy
+	// or by another group.
+	if len(byID[strategy.BuiltinHKGroupID].UsedBy) != 0 {
 		t.Fatalf("hk group usedBy = %+v", byID[strategy.BuiltinHKGroupID].UsedBy)
 	}
 }

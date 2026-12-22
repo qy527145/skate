@@ -213,12 +213,12 @@ func TestBuiltinRuleStrategyUsesRuleSets(t *testing.T) {
 			t.Errorf("%s: hit=%q action=%s, want %q/%s", c.input, res.Evaluation.HitRuleID, res.Evaluation.Action.Type, c.wantRule, c.wantAction)
 		}
 	}
-	// AI and streaming route to the fallback chain.
+	// AI and streaming route to the all-nodes group.
 	res, err := svc.Test(t.Context(), RuleTestRequest{Input: "api.openai.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Exit.GroupID != strategy.BuiltinFallbackGroupID {
+	if res.Exit.GroupID != strategy.BuiltinAllGroupID {
 		t.Errorf("ai exit group = %q", res.Exit.GroupID)
 	}
 	// CN domains hit the built-in CN domain rule set; the other built-in

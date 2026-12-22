@@ -24,7 +24,7 @@ func TestRuleTestBuiltinChainAndExitOffline(t *testing.T) {
 		t.Fatalf("input/resolved = %+v / %+v", res.Input, res.Resolved)
 	}
 	ev := res.Evaluation
-	if !ev.UsedFinal || ev.HitIndex != -1 || ev.Action.GroupID != strategy.BuiltinFallbackGroupID {
+	if !ev.UsedFinal || ev.HitIndex != -1 || ev.Action.GroupID != strategy.BuiltinAllGroupID {
 		t.Fatalf("eval = %+v", ev)
 	}
 	if !ev.SkippedIP {
@@ -34,7 +34,7 @@ func TestRuleTestBuiltinChainAndExitOffline(t *testing.T) {
 		t.Fatalf("steps = %+v", ev.Steps)
 	}
 	// Lane IP first, then private direct, ads reject, AI/streaming/dev through
-	// the fallback, CN domains/CN IP direct, then GeoSite/GeoIP direct.
+	// 全部节点, CN domains/CN IP direct, then GeoSite/GeoIP direct.
 	if ev.Steps[0].Status != "skipped" || ev.Steps[0].Action.Type != model.ActionDirect {
 		t.Fatalf("lan step = %+v", ev.Steps[0])
 	}
@@ -45,7 +45,7 @@ func TestRuleTestBuiltinChainAndExitOffline(t *testing.T) {
 		t.Fatalf("ads rule set step = %+v", ev.Steps[2])
 	}
 	for _, i := range []int{3, 4, 5} {
-		if ev.Steps[i].Status != "miss" || ev.Steps[i].Action.GroupID != strategy.BuiltinFallbackGroupID {
+		if ev.Steps[i].Status != "miss" || ev.Steps[i].Action.GroupID != strategy.BuiltinAllGroupID {
 			t.Fatalf("proxy rule set step %d = %+v", i, ev.Steps[i])
 		}
 	}
@@ -57,14 +57,13 @@ func TestRuleTestBuiltinChainAndExitOffline(t *testing.T) {
 	if ev.Steps[8].Status != "miss" || ev.Steps[9].Status != "skipped" {
 		t.Fatalf("statuses = %+v", ev.Steps[8:])
 	}
-	// The final exit is the fallback chain 全部节点 → 香港 → 日本 → 美国.
-	// Offline none of the region sources match the test nodes, so the chain
-	// resolves to 全部节点 (select) and picks the first enabled node.
-	if res.Exit.ActionType != "proxy" || res.Exit.GroupID != strategy.BuiltinFallbackGroupID || res.Exit.GroupKind != strategy.GroupKindFallback {
+	// The final exit is 全部节点 (select); offline with no manual selection
+	// it picks the first enabled node.
+	if res.Exit.ActionType != "proxy" || res.Exit.GroupID != strategy.BuiltinAllGroupID || res.Exit.GroupKind != strategy.GroupKindSelect {
 		t.Fatalf("exit = %+v", res.Exit)
 	}
-	if len(res.Exit.Path) != 2 || res.Exit.Path[0] != "故障转移" || res.Exit.Path[1] != "全部节点" {
-		t.Fatalf("fallback path = %+v", res.Exit.Path)
+	if len(res.Exit.Path) != 1 || res.Exit.Path[0] != "全部节点" {
+		t.Fatalf("exit path = %+v", res.Exit.Path)
 	}
 	if res.Exit.NodeID == "" || res.Exit.NodeSource != "first" || len(res.Exit.Candidates) != 2 {
 		t.Fatalf("fallback exit = %+v", res.Exit)

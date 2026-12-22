@@ -528,7 +528,7 @@ export function Groups() {
     const blank: Group = {
       id: "",
       name,
-      mode: "select",
+      mode: modeForKind("select"),
       source: { includeRegex: [], excludeRegex: [DEFAULT_EXCLUDE_REGEX] },
       options: {},
     };

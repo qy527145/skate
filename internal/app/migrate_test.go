@@ -70,21 +70,14 @@ func TestLegacyGroupLibraryMigrates(t *testing.T) {
 			t.Fatalf("retired group %q still in library", alias)
 		}
 	}
-	fb, ok := byID[strategy.BuiltinFallbackGroupID]
-	if !ok || fb.Kind != strategy.GroupKindFallback || len(fb.Group.Options.Sources) == 0 {
-		t.Fatalf("fallback after migration = %+v", fb)
-	}
+	// The legacy row was stored with edited=0, so the untouched built-in is
+	// refreshed to the current default (which includes the built-in rule set
+	// routes); legacy references (g_auto / g_proxy) are replaced by the fresh
+	// default rather than kept.
 	row, err := core2.loadStrategyRow(strategy.BuiltinRuleID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.Data.Final.GroupID != strategy.BuiltinFallbackGroupID {
-		t.Fatalf("strategy after migration = %+v", row.Data)
-	}
-	// The legacy row was stored with edited=0, so the untouched built-in is
-	// refreshed to the current default (which includes the built-in rule set
-	// routes); the legacy rule reference is replaced by the fresh default
-	// rather than kept.
 	foundRS := false
 	for _, r := range row.Data.Rules {
 		if r.Match.Type == model.MatchRuleSet && r.Match.Value == "builtin:ads" {

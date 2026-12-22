@@ -14,8 +14,10 @@ const (
 // Stable group IDs used by the built-in strategies and the built-in group
 // library.
 const (
-	BuiltinAllGroupID      = "g_all"
+	// BuiltinFallbackGroupID is the retired built-in failover (fallback)
+	// group ID: no longer seeded or referenced by built-in defaults.
 	BuiltinFallbackGroupID = "g_fallback"
+	BuiltinAllGroupID      = "g_all"
 	BuiltinHKGroupID       = "g_hk"
 	BuiltinTWGroupID       = "g_tw"
 	BuiltinJPGroupID       = "g_jp"
@@ -81,23 +83,10 @@ func builtinRuleStrategy() model.Strategy {
 	return model.Strategy{
 		ID:          BuiltinRuleID,
 		Name:        "规则",
-		Description: "局域网与私有域名直连，广告拦截、AI 服务、流媒体与开发服务走故障转移，国内地址直连，其余流量使用自动选择。",
+		Description: "局域网与私有域名直连，广告拦截，AI 服务、流媒体与开发服务走「全部节点」，国内地址直连，其余流量使用「全部节点」。",
 		Builtin:     true,
-		// The strategy carries the full closure of the groups it references:
-		// the fallback chain has to resolve its sources (and their members)
-		// even when the strategy is evaluated on its own.
 		Groups: []model.Group{
-			{ID: BuiltinAllGroupID, Name: "全部节点", Source: allNodesSource(), Mode: model.GroupModeSelect},
-			regionGroup(BuiltinHKGroupID, "香港", `(?i)(香港|hong\s*kong|\bHK\b|🇭🇰)`),
-			regionGroup(BuiltinJPGroupID, "日本", `(?i)(日本|东京|東京|大阪|名古屋|japan|tokyo|osaka|nagoya|\bJP\b|🇯🇵)`),
-			regionGroup(BuiltinUSGroupID, "美国", `(?i)(美国|美國|洛杉矶|洛杉磯|圣何塞|聖何塞|硅谷|矽谷|纽约|紐約|西雅图|西雅圖|芝加哥|达拉斯|達拉斯|united\s*states|\bUSA?\b|🇺🇸)`),
-			{ID: BuiltinFallbackGroupID, Name: "故障转移", Source: model.GroupSource{}, Mode: model.GroupModeFallback,
-				Options: model.GroupOptions{
-					URL:         DefaultTestURL,
-					IntervalSec: DefaultIntervalSec,
-					TimeoutMs:   DefaultTimeoutMs,
-					Sources:     []string{BuiltinAllGroupID, BuiltinHKGroupID, BuiltinJPGroupID, BuiltinUSGroupID},
-				}},
+			{ID: BuiltinAllGroupID, Name: "全部节点", Source: allNodesSource(), Mode: DefaultGroupMode},
 		},
 		// Rule order matters: a direct rule that matches first shadows
 		// everything after it. Specific intents (reject ads, AI/streaming
@@ -130,13 +119,13 @@ func builtinRuleStrategy() model.Strategy {
 				ID:      "r_rs_ai",
 				Enabled: true,
 				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:ai"},
-				Action:  model.Action{Type: model.ActionProxy, GroupID: BuiltinFallbackGroupID},
+				Action:  model.Action{Type: model.ActionProxy, GroupID: BuiltinAllGroupID},
 			},
 			{
 				ID:      "r_rs_streaming",
 				Enabled: true,
 				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:streaming"},
-				Action:  model.Action{Type: model.ActionProxy, GroupID: BuiltinFallbackGroupID},
+				Action:  model.Action{Type: model.ActionProxy, GroupID: BuiltinAllGroupID},
 			},
 			// Dev hosts (GitHub/Docker/npm) are often unreachable directly
 			// from CN networks, so they go through the proxy before the broad
@@ -145,7 +134,7 @@ func builtinRuleStrategy() model.Strategy {
 				ID:      "r_rs_dev",
 				Enabled: true,
 				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:dev"},
-				Action:  model.Action{Type: model.ActionProxy, GroupID: BuiltinFallbackGroupID},
+				Action:  model.Action{Type: model.ActionProxy, GroupID: BuiltinAllGroupID},
 			},
 			{
 				ID:      "r_rs_cn_domains",
@@ -172,7 +161,7 @@ func builtinRuleStrategy() model.Strategy {
 				Action:  model.Action{Type: model.ActionDirect},
 			},
 		},
-		Final: model.Action{Type: model.ActionProxy, GroupID: BuiltinFallbackGroupID},
+		Final: model.Action{Type: model.ActionProxy, GroupID: BuiltinAllGroupID},
 	}
 }
 
@@ -183,7 +172,7 @@ func builtinGlobalStrategy() model.Strategy {
 		Description: "所有流量都经「全部节点」中手动选择的节点。",
 		Builtin:     true,
 		Groups: []model.Group{
-			{ID: BuiltinAllGroupID, Name: "全部节点", Source: allNodesSource(), Mode: model.GroupModeSelect},
+			{ID: BuiltinAllGroupID, Name: "全部节点", Source: allNodesSource(), Mode: DefaultGroupMode},
 		},
 		Rules: []model.Rule{},
 		Final: model.Action{Type: model.ActionProxy, GroupID: BuiltinAllGroupID},

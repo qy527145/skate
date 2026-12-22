@@ -39,36 +39,17 @@ func GroupKind(g model.Group) string {
 	return GroupKindSelect
 }
 
-func autoGroupOptions() model.GroupOptions {
-	return model.GroupOptions{
-		URL:         DefaultTestURL,
-		IntervalSec: DefaultIntervalSec,
-		ToleranceMs: DefaultToleranceMs,
-		TimeoutMs:   DefaultTimeoutMs,
-	}
-}
-
-func fallbackGroup() model.Group {
-	return model.Group{
-		ID:   BuiltinFallbackGroupID,
-		Name: "故障转移",
-		Mode: model.GroupModeFallback,
-		Options: model.GroupOptions{
-			URL:         DefaultTestURL,
-			IntervalSec: DefaultIntervalSec,
-			TimeoutMs:   DefaultTimeoutMs,
-			Sources:     []string{BuiltinAllGroupID, BuiltinHKGroupID, BuiltinJPGroupID, BuiltinUSGroupID},
-		},
-	}
-}
+// DefaultGroupMode is the mode new and built-in groups start with. Groups
+// default to manual selection so traffic only changes node when the user
+// switches it; automatic modes stay available when explicitly chosen.
+const DefaultGroupMode = model.GroupModeSelect
 
 func regionGroup(id, name, pattern string) model.Group {
 	return model.Group{
-		ID:      id,
-		Name:    name,
-		Source:  model.GroupSource{IncludeRegex: []string{pattern}, ExcludeRegex: defaultExcludeRegexes()},
-		Mode:    model.GroupModeURLTest,
-		Options: autoGroupOptions(),
+		ID:     id,
+		Name:   name,
+		Source: model.GroupSource{IncludeRegex: []string{pattern}, ExcludeRegex: defaultExcludeRegexes()},
+		Mode:   DefaultGroupMode,
 	}
 }
 
@@ -78,8 +59,7 @@ func regionGroup(id, name, pattern string) model.Group {
 // They are plain data and may be edited, copied or restored.
 func BuiltinGroups() []model.Group {
 	return []model.Group{
-		{ID: BuiltinAllGroupID, Name: "全部节点", Source: allNodesSource(), Mode: model.GroupModeSelect},
-		fallbackGroup(),
+		{ID: BuiltinAllGroupID, Name: "全部节点", Source: allNodesSource(), Mode: DefaultGroupMode},
 		regionGroup(BuiltinHKGroupID, "香港", `(?i)(香港|hong\s*kong|\bHK\b|🇭🇰)`),
 		regionGroup(BuiltinTWGroupID, "台湾", `(?i)(台湾|台灣|台北|taiwan|taipei|\bTW\b|🇹🇼)`),
 		regionGroup(BuiltinJPGroupID, "日本", `(?i)(日本|东京|東京|大阪|名古屋|japan|tokyo|osaka|nagoya|\bJP\b|🇯🇵)`),

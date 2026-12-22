@@ -33,30 +33,19 @@ func TestStrategiesSeededAndListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Strategies reference groups from the independent library; the groups
-	// actually reached from rules or final are hydrated, together with the
-	// groups they reference (the fallback chain pulls in its sources).
+	// actually reached from rules or final are hydrated. The built-in rule
+	// strategy only reaches 全部节点 (a manual-select group).
 	if !d.Validation.Valid {
 		t.Fatalf("detail validation = %+v", d.Validation)
 	}
-	foundFallback := false
-	for _, g := range d.Validation.Groups {
-		if g.GroupID == strategy.BuiltinFallbackGroupID {
-			foundFallback = true
-			if len(g.Nodes) != 2 {
-				t.Fatalf("fallback preview nodes = %d", len(g.Nodes))
-			}
-		}
+	if len(d.Validation.Groups) != 1 || d.Validation.Groups[0].GroupID != strategy.BuiltinAllGroupID {
+		t.Fatalf("group previews = %+v", d.Validation.Groups)
 	}
-	if !foundFallback {
-		t.Fatalf("fallback preview missing: %+v", d.Validation.Groups)
+	if n := len(d.Validation.Groups[0].Nodes); n != 2 {
+		t.Fatalf("all-nodes preview nodes = %d", n)
 	}
-	if len(d.Strategy.Groups) < 2 || d.Strategy.Groups[len(d.Strategy.Groups)-1].ID != strategy.BuiltinFallbackGroupID {
+	if len(d.Strategy.Groups) != 1 || d.Strategy.Groups[0].ID != strategy.BuiltinAllGroupID || d.Strategy.Groups[0].Mode != model.GroupModeSelect {
 		t.Fatalf("hydrated groups = %+v", d.Strategy.Groups)
-	}
-	// Hydrated groups are ordered with the referenced sources before the
-	// fallback that references them.
-	if d.Strategy.Groups[0].ID != strategy.BuiltinAllGroupID {
-		t.Fatalf("hydrated order = %+v", d.Strategy.Groups)
 	}
 	// Reopening does not duplicate builtins and keeps the active choice.
 	if _, err := svc.SetActive(strategy.BuiltinGlobalID); err != nil {
