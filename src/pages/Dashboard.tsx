@@ -5,6 +5,7 @@ import {
   RuntimeService,
   SettingsService,
   StrategiesService,
+  type GroupMember,
   type GroupView,
   type NodeTest,
   type StrategyDetail,
@@ -99,19 +100,27 @@ function GroupRow({
         <span className="inline-flex min-w-0 items-center gap-2 px-3 text-[12px] text-muted">
           <span className="shrink-0 text-[11px] text-faint">{t("当前")}</span>
           <span className="min-w-0 truncate font-medium text-fg">{group.now || "—"}</span>
-          <DelayBadge test={tests[group.nowNodeId ?? ""]} />
+          <DelayBadge test={tests[group.exitNodeId ?? group.nowNodeId ?? ""]} />
         </span>
       </li>
     );
   }
+  const entryId = (m: GroupMember) => m.nodeId ?? m.groupId ?? "";
   const options = members
-    .filter((m) => !!m.nodeId)
+    .filter((m) => !!entryId(m))
     .map((m) => ({
-      id: m.nodeId ?? "",
+      id: entryId(m),
       name: m.name,
-      meta: <DelayBadge test={tests[m.nodeId ?? ""]} />,
+      meta: m.groupId ? (
+        <Badge tone="accent" className="rounded-md">
+          {t("代理组")}
+        </Badge>
+      ) : (
+        <DelayBadge test={tests[m.nodeId ?? ""]} />
+      ),
     }));
-  const currentName = group.now || members.find((m) => m.nodeId === group.nowNodeId)?.name || "";
+  const currentMember = members.find((m) => entryId(m) === group.nowNodeId);
+  const currentName = currentMember?.name || group.now || "";
   return (
     <li className={rowCls}>
       <div className={metaCls}>
@@ -137,7 +146,7 @@ function GroupRow({
               <span className="flex min-w-0 flex-1 items-center gap-2">
                 {pendingNodeId ? <Spinner className="size-3.5 shrink-0" /> : null}
                 <span className="truncate">{currentName || "—"}</span>
-                <DelayBadge test={tests[group.nowNodeId ?? ""]} />
+                <DelayBadge test={tests[group.exitNodeId ?? group.nowNodeId ?? ""]} />
               </span>
               <Icon name="chevronDown" className="size-3.5 shrink-0 text-muted" />
             </>
@@ -328,14 +337,23 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
     }
     try {
       const detail: StrategyDetail = await StrategiesService.get(strategyID);
-      const previews = new Map((detail.validation.groups ?? []).map((p) => [p.groupId, p.nodes ?? []]));
+      const previews = new Map((detail.validation.groups ?? []).map((p) => [p.groupId, p]));
+      const groupNames = new Map((detail.strategy.groups ?? []).map((g) => [g.id, g.name]));
       const selections = detail.selections ?? {};
       const groups: GroupView[] = (detail.strategy.groups ?? [])
         .filter((g) => g.mode === "select")
         .map((g) => {
-          const members = (previews.get(g.id) ?? []).map((n) => ({ nodeId: n.id, name: n.name }));
-          const chosen = selections[g.id] || g.defaultNodeId || members[0]?.nodeId || "";
-          const now = members.find((m) => m.nodeId === chosen)?.name ?? "";
+          const p = previews.get(g.id);
+          const ownNodes = p?.ownNodes ?? p?.nodes ?? [];
+          const refIds = p?.groupIds ?? [];
+          const members: GroupMember[] = [
+            ...ownNodes.map((n) => ({ nodeId: n.id, name: n.name })),
+            ...refIds.map((id) => ({ groupId: id, name: groupNames.get(id) ?? id })),
+          ];
+          const entryId = (m: GroupMember) => m.nodeId ?? m.groupId ?? "";
+          const chosen =
+            selections[g.id] || g.defaultNodeId || (members[0] ? entryId(members[0]) : "");
+          const now = members.find((m) => entryId(m) === chosen)?.name ?? "";
           return {
             id: g.id,
             name: g.name,

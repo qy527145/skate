@@ -173,8 +173,8 @@ export interface GroupDetail {
 
 /**
  * GroupMember maps a group member to its kernel proxy name. GroupID is set
- * when the member is a referenced group inside a fallback source rather than
- * a concrete node.
+ * when the member is a referenced group entry (select group or fallback
+ * source) rather than a concrete node.
  */
 export interface GroupMember {
   nodeId?: string;
@@ -193,6 +193,8 @@ export interface GroupOptions {
 export interface GroupPreview {
   groupId: string;
   nodes: Node[];
+  ownNodes: Node[];
+  groupIds?: string[];
 }
 
 /**
@@ -241,6 +243,7 @@ export interface GroupValidation {
   errors: FieldError[];
   warnings?: FieldError[];
   preview: Node[];
+  ownPreview?: Node[];
 }
 
 /** GroupView describes one proxy group of the running strategy. */
@@ -250,6 +253,11 @@ export interface GroupView {
   type: string;
   now: string;
   nowNodeId?: string;
+  /**
+   * ExitNodeID is the concrete node ultimately reached when the selected
+   * member is a nested group; empty when it cannot be resolved.
+   */
+  exitNodeId?: string;
   all: string[];
   members?: GroupMember[];
 }

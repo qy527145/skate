@@ -240,8 +240,8 @@ func TestGroupsMigrateLegacyEmbeddedGroups(t *testing.T) {
 }
 
 // TestGroupsReferenceAndCycle: an auto group can reference other groups and
-// merges their members; a cycle is rejected; a select group cannot reference
-// groups; a referenced group cannot be deleted.
+// merges their members; a select group keeps referenced groups as selectable
+// entries; a cycle is rejected; a referenced group cannot be deleted.
 func TestGroupsReferenceAndCycle(t *testing.T) {
 	core, _ := newRuntimeTestCore(t)
 	svc := NewGroupsService(core)
@@ -261,10 +261,14 @@ func TestGroupsReferenceAndCycle(t *testing.T) {
 	if len(merged.Detail.Validation.Preview) != 2 {
 		t.Fatalf("merged preview = %+v", merged.Detail.Validation.Preview)
 	}
-	// A select group cannot reference groups.
-	badSel := svc.Save(model.Group{Name: "选择引用", Mode: model.GroupModeSelect, Source: model.GroupSource{GroupIDs: []string{a.Detail.Group.ID}}})
-	if badSel.OK {
-		t.Fatal("select group with groupIds accepted")
+	// A select group keeps referenced groups as selectable entries (it does
+	// not own extra node filters here).
+	selRef := svc.Save(model.Group{Name: "选择引用", Mode: model.GroupModeSelect, Source: model.GroupSource{GroupIDs: []string{a.Detail.Group.ID}}})
+	if !selRef.OK {
+		t.Fatalf("select group with groupIds rejected: %+v", selRef.Error)
+	}
+	if len(selRef.Detail.Validation.Preview) != 1 || len(selRef.Detail.Validation.OwnPreview) != 0 {
+		t.Fatalf("select ref preview = %+v own=%+v", selRef.Detail.Validation.Preview, selRef.Detail.Validation.OwnPreview)
 	}
 	// Cycle: an auto group referencing merged, which already references A;
 	// then A referencing merged back would form A → merged → A. A select

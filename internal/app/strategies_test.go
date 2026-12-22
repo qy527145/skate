@@ -449,3 +449,91 @@ func TestStrategyActivateInvalidRefused(t *testing.T) {
 	}
 	_ = rtm
 }
+
+// TestNestedSelectGroupRuntime verifies a select group that references other
+// groups at the kernel level: switching the parent to a referenced group
+// entry routes traffic through that group's current node.
+func TestNestedSelectGroupRuntime(t *testing.T) {
+	core, ns := newRuntimeTestCore(t)
+	rtm := NewRuntimeService(core)
+	svc := NewStrategiesService(core)
+	groups := NewGroupsService(core)
+
+	groupA := groups.Save(model.Group{Name: "A 出口", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"A$"}}})
+	groupB := groups.Save(model.Group{Name: "B 出口", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"B$"}}})
+	if !groupA.OK || !groupB.OK {
+		t.Fatalf("save groups: A=%+v B=%+v", groupA, groupB)
+	}
+	gidA, gidB := groupA.Detail.Group.ID, groupB.Detail.Group.ID
+	root := groups.Save(model.Group{
+		Name:   "总出口",
+		Mode:   model.GroupModeSelect,
+		Source: model.GroupSource{GroupIDs: []string{gidA, gidB}},
+	})
+	if !root.OK {
+		t.Fatalf("save root: %+v", root.Error)
+	}
+	rootID := root.Detail.Group.ID
+
+	cp, err := svc.Copy(strategy.BuiltinGlobalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stDoc := cp.Strategy
+	stDoc.Name = "嵌套出口"
+	stDoc.Rules = []model.Rule{}
+	stDoc.Final = model.Action{Type: model.ActionProxy, GroupID: rootID}
+	res := svc.Save(stDoc)
+	if !res.OK {
+		t.Fatalf("save strategy: %+v", res.Error)
+	}
+	customID := res.Detail.Strategy.ID
+
+	st, err := rtm.Start(customID, false)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer rtm.Stop()
+	port := st.MixedPort
+	if body, err := requestThroughProxy(port, "http://target.invalid/"); err != nil || body != "via A" {
+		t.Fatalf("default nested exit -> %q, %v", body, err)
+	}
+	// Switch the parent select group to the B group entry.
+	if err := svc.SelectNode(customID, rootID, gidB); err != nil {
+		t.Fatalf("select group entry: %v", err)
+	}
+	if body, err := requestThroughProxy(port, "http://target.invalid/"); err != nil || body != "via B" {
+		t.Fatalf("nested B exit -> %q, %v", body, err)
+	}
+	nodes, _ := ns.ListNodes()
+	var idB string
+	for _, n := range nodes {
+		if strings.HasSuffix(n.Name, "B") {
+			idB = n.ID
+		}
+	}
+	if idB == "" {
+		t.Fatal("missing node B")
+	}
+	st = rtm.Status()
+	var rootView *GroupView
+	for i := range st.Groups {
+		if st.Groups[i].ID == rootID {
+			rootView = &st.Groups[i]
+		}
+	}
+	if rootView == nil || rootView.NowNodeID != gidB || rootView.ExitNodeID != idB {
+		t.Fatalf("root view = %+v", rootView)
+	}
+	// A node inside a referenced group is not a direct entry of the parent.
+	if err := svc.SelectNode(customID, rootID, idB); err == nil {
+		t.Fatal("node inside referenced group accepted as parent entry")
+	}
+	d, err := svc.Get(customID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Selections[rootID] != gidB {
+		t.Fatalf("selections = %+v", d.Selections)
+	}
+}

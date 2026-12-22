@@ -116,6 +116,9 @@ type GroupInfo struct {
 	Type        string   `json:"type"`
 	MemberIDs   []string `json:"memberIds"`
 	MemberNames []string `json:"memberNames"`
+	// MemberGroups is aligned with MemberIDs; true marks a referenced group
+	// entry inside a select group rather than a concrete node.
+	MemberGroups []bool `json:"memberGroups,omitempty"`
 	// Sources are the member group IDs of a fallback (composition) group,
 	// in the order the kernel's selector lists their members.
 	Sources []string `json:"sources,omitempty"`
@@ -324,12 +327,12 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 		TestURL:         opts.TestURL,
 	}
 
-	// Kernel groups are flat: every group becomes a selector over concrete
-	// nodes. A select group keeps its persisted selection first; an auto
-	// group is a url-test over its own candidate nodes; a fallback
-	// (composition) group becomes a selector whose member order follows its
-	// sources, so the first available source is used (mihomo select starts
-	// at the first healthy member).
+	// Select groups are selectors whose entries are their own matched nodes
+	// plus referenced groups (nested selectors/url-tests). Auto groups are
+	// url-tests over the merged candidate nodes; a fallback (composition)
+	// group becomes a selector whose member order follows its sources, so the
+	// first available source is used (mihomo select starts at the first
+	// healthy member).
 	groupConfigs := make([]map[string]any, 0, len(st.Groups)+1)
 	emitted := make(map[string]bool, len(st.Groups))
 	var emitGroup func(g model.Group) error
@@ -340,10 +343,11 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 		emitted[g.ID] = true
 		members := previews[g.ID]
 		isFallback := strategy.IsFallbackMode(g.Mode)
+		nestedSelect := strategy.IsSelectMode(g.Mode) && !isFallback && len(g.Source.GroupIDs) > 0
 		kernelType := "select"
 		if strategy.IsAutoMode(g.Mode) && !isFallback {
 			kernelType = "url-test"
-		} else if !isFallback {
+		} else if !isFallback && !nestedSelect {
 			members = strategy.ApplySelections(g, members, opts.Selections)
 		}
 		info := GroupInfo{
@@ -372,18 +376,37 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 				// which is the order previews[g.ID] resolves to.
 				info.MemberIDs = nil
 				info.MemberNames = nil
+				info.MemberGroups = nil
 				members = orderedFallbackMembers(sources, previews)
 			}
 		}
 		memberKernel := make([]string, 0, len(members))
-		for _, n := range members {
-			kn, ok := nodeNames[n.ID]
-			if !ok {
-				continue
+		if nestedSelect {
+			entries, err := buildSelectEntries(g, nodes, byID, previews, nodeNames, groupNames, opts.Selections)
+			if err != nil {
+				return &ValidationError{Errors: []strategy.FieldError{{
+					Path: "groups", Section: "group", ItemID: g.ID, Index: -1, Field: "source", Message: err.Error(),
+				}}}
 			}
-			info.MemberIDs = append(info.MemberIDs, n.ID)
-			info.MemberNames = append(info.MemberNames, kn)
-			memberKernel = append(memberKernel, kn)
+			info.MemberIDs = nil
+			info.MemberNames = nil
+			info.MemberGroups = nil
+			for _, e := range entries {
+				info.MemberIDs = append(info.MemberIDs, e.id)
+				info.MemberNames = append(info.MemberNames, e.kernelName)
+				info.MemberGroups = append(info.MemberGroups, e.isGroup)
+				memberKernel = append(memberKernel, e.kernelName)
+			}
+		} else {
+			for _, n := range members {
+				kn, ok := nodeNames[n.ID]
+				if !ok {
+					continue
+				}
+				info.MemberIDs = append(info.MemberIDs, n.ID)
+				info.MemberNames = append(info.MemberNames, kn)
+				memberKernel = append(memberKernel, kn)
+			}
 		}
 		if len(memberKernel) == 0 {
 			if strategy.IsFallbackMode(g.Mode) {
@@ -700,6 +723,64 @@ func orderedFallbackMembers(sources []string, previews map[string][]node.Node) [
 	return out
 }
 
+// selectEntry is one option of a compiled select group: either an own node
+// or a referenced group used as a nested entry.
+type selectEntry struct {
+	id         string
+	kernelName string
+	isGroup    bool
+}
+
+// buildSelectEntries returns the selector entries of a select group: own
+// matched nodes first, then referenced groups as group entries. The persisted
+// or default selection is moved to the front so the kernel picks it by default.
+func buildSelectEntries(g model.Group, nodes []node.Node, byID map[string]model.Group, previews map[string][]node.Node, nodeNames, groupNames map[string]string, selections map[string]string) ([]selectEntry, error) {
+	own, err := strategy.OwnMembers(g, nodes)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]selectEntry, 0, len(own)+len(g.Source.GroupIDs))
+	for _, n := range own {
+		kn, ok := nodeNames[n.ID]
+		if !ok {
+			continue
+		}
+		entries = append(entries, selectEntry{id: n.ID, kernelName: kn})
+	}
+	for _, rid := range g.Source.GroupIDs {
+		if rid == "" || rid == g.ID {
+			continue
+		}
+		if _, ok := byID[rid]; !ok {
+			continue
+		}
+		if len(previews[rid]) == 0 {
+			continue
+		}
+		kn, ok := groupNames[rid]
+		if !ok {
+			continue
+		}
+		entries = append(entries, selectEntry{id: rid, kernelName: kn, isGroup: true})
+	}
+	want := selections[g.ID]
+	if want == "" {
+		want = g.DefaultNodeID
+	}
+	for i, e := range entries {
+		if e.id != want {
+			continue
+		}
+		if i > 0 {
+			chosen := entries[i]
+			copy(entries[1:i+1], entries[:i])
+			entries[0] = chosen
+		}
+		break
+	}
+	return entries, nil
+}
+
 func positiveOr(v, def int) int {
 	if v > 0 {
 		return v
@@ -755,6 +836,34 @@ func SanitizeName(raw string) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// GroupFor returns the compiled group with the given ID, or nil.
+func (r *Result) GroupFor(groupID string) *GroupInfo {
+	if r == nil {
+		return nil
+	}
+	for i := range r.Groups {
+		if r.Groups[i].ID == groupID {
+			return &r.Groups[i]
+		}
+	}
+	return nil
+}
+
+// SelectKernelName maps an entry ID (node ID or referenced group ID inside a
+// select group) to the kernel member name of the group.
+func (r *Result) SelectKernelName(groupID, entryID string) (string, bool) {
+	g := r.GroupFor(groupID)
+	if g == nil {
+		return "", false
+	}
+	for i, id := range g.MemberIDs {
+		if id == entryID && i < len(g.MemberNames) {
+			return g.MemberNames[i], true
+		}
+	}
+	return "", false
 }
 
 // ContainsNode reports whether groupID contains the node (by node ID).

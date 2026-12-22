@@ -819,6 +819,67 @@ func TestCompileTunInbound(t *testing.T) {
 	}
 }
 
+// TestCompileNestedSelectGroups: a select group that references other groups
+// compiles to a selector over those group outbounds instead of flattening
+// their nodes, and the group entry is emitted first.
+func TestCompileNestedSelectGroups(t *testing.T) {
+	nodes := []node.Node{
+		{ID: "n1", Name: "美国 01", Protocol: node.ProtoHTTP, Server: "a.test", Port: 80, Enabled: true},
+		{ID: "n2", Name: "日本 01", Protocol: node.ProtoHTTP, Server: "a.test", Port: 81, Enabled: true},
+	}
+	st := model.Strategy{
+		ID: "s", Name: "嵌套",
+		Groups: []model.Group{
+			{ID: "root", Name: "总出口", Mode: model.GroupModeSelect, Source: model.GroupSource{GroupIDs: []string{"us", "jp"}}, DefaultNodeID: "jp"},
+			{ID: "us", Name: "美国", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^美国"}}},
+			{ID: "jp", Name: "日本", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^日本"}}},
+		},
+		Final: model.Action{Type: model.ActionProxy, GroupID: "root"},
+	}
+	opts := baseOpts()
+	res, err := CompileStrategy(st, nodes, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc := parseYAML(t, res.Config)
+	byName := map[string]map[string]any{}
+	order := map[string]int{}
+	for i, g := range pc.Groups {
+		name := g["name"].(string)
+		byName[name] = g
+		order[name] = i
+	}
+	rootMembers, _ := byName["总出口"]["proxies"].([]any)
+	if len(rootMembers) != 2 || rootMembers[0] != "日本" || rootMembers[1] != "美国" {
+		t.Fatalf("nested select members = %v, want [日本 美国]", rootMembers)
+	}
+	if order["日本"] > order["总出口"] || order["美国"] > order["总出口"] {
+		t.Fatalf("group order = %v", order)
+	}
+	g := res.GroupFor("root")
+	if g == nil || len(g.MemberIDs) != 2 || g.MemberIDs[0] != "jp" || g.MemberIDs[1] != "us" {
+		t.Fatalf("root info = %+v", g)
+	}
+	if len(g.MemberGroups) != 2 || !g.MemberGroups[0] || !g.MemberGroups[1] {
+		t.Fatalf("root member kinds = %+v", g.MemberGroups)
+	}
+	// Persisted selection of a group entry moves it first.
+	opts.Selections = map[string]string{"root": "us"}
+	res, err = CompileStrategy(st, nodes, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc = parseYAML(t, res.Config)
+	for _, grp := range pc.Groups {
+		if grp["name"] == "总出口" {
+			members, _ := grp["proxies"].([]any)
+			if len(members) != 2 || members[0] != "美国" || members[1] != "日本" {
+				t.Fatalf("nested selection members = %v", members)
+			}
+		}
+	}
+}
+
 // TestCompileFallbackComposition: fallback groups compile to flat selectors
 // ordered by their sources; auto groups stay url-test; referenced groups are
 // emitted before the group that references them.

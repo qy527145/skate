@@ -631,3 +631,57 @@ func TestEvaluateRuleSet(t *testing.T) {
 		t.Fatalf("missing set: %+v", ev4.Steps[0])
 	}
 }
+
+func TestResolveExitNestedSelectGroups(t *testing.T) {
+	nodes := testNodes()
+	s := model.Strategy{
+		Groups: []model.Group{
+			{ID: "root", Name: "总出口", Mode: model.GroupModeSelect, Source: model.GroupSource{GroupIDs: []string{"hk", "jp", "auto"}}},
+			{ID: "hk", Name: "香港组", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^香港"}}},
+			{ID: "jp", Name: "日本组", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^日本"}}},
+			{ID: "auto", Name: "自动组", Mode: model.GroupModeURLTest, Source: model.GroupSource{IncludeRegex: []string{"^香港"}}},
+		},
+	}
+	resolve := func(opts ruleengine.ResolveOptions) ruleengine.Exit {
+		t.Helper()
+		return ruleengine.ResolveExit(s, model.Action{Type: model.ActionProxy, GroupID: "root"}, nodes, opts)
+	}
+
+	// Default entry is the first referenced group; it delegates to 香港组's
+	// own first node.
+	e := resolve(ruleengine.ResolveOptions{})
+	if e.ActionType != "proxy" || e.NodeID != "n1" || len(e.Path) != 2 || e.Path[1] != "香港组" {
+		t.Fatalf("nested default = %+v", e)
+	}
+	// Selecting the 日本组 entry follows that group to 日本 01.
+	e = resolve(ruleengine.ResolveOptions{Selections: map[string]string{"root": "jp"}})
+	if e.NodeID != "n3" || e.NodeName != "日本 01" || len(e.Path) != 2 || e.Path[1] != "日本组" {
+		t.Fatalf("nested group selection = %+v", e)
+	}
+	// Selecting 日本组 and picking a node inside it composes both levels.
+	e = resolve(ruleengine.ResolveOptions{Selections: map[string]string{"root": "jp", "jp": "n3"}})
+	if e.NodeID != "n3" || e.NodeSource != "manual" || e.Note != "已手动选择" {
+		t.Fatalf("nested selection chain = %+v", e)
+	}
+	// Live kernel state at both levels decides the exit while running.
+	e = resolve(ruleengine.ResolveOptions{Live: &ruleengine.LiveState{Groups: map[string]ruleengine.LiveGroup{
+		"root": {NowNodeID: "hk"},
+		"hk":   {NowNodeID: "n2"},
+	}}})
+	if e.NodeID != "n2" || e.NodeSource != "manual" || e.Note != "内核当前选择" {
+		t.Fatalf("nested live = %+v", e)
+	}
+	// A node inside a referenced group is not a direct entry of root.
+	e = resolve(ruleengine.ResolveOptions{Selections: map[string]string{"root": "n3"}})
+	if e.NodeID != "n1" || len(e.Path) != 2 || e.Path[1] != "香港组" {
+		t.Fatalf("nested non-entry node = %+v", e)
+	}
+	// A referenced auto group delegates its dynamic choice to the kernel.
+	e = resolve(ruleengine.ResolveOptions{
+		Selections: map[string]string{"root": "auto"},
+		Live:       &ruleengine.LiveState{Groups: map[string]ruleengine.LiveGroup{"auto": {NowNodeID: "n2"}}},
+	})
+	if e.NodeID != "n2" || len(e.Path) != 2 || e.Path[1] != "自动组" {
+		t.Fatalf("nested auto live = %+v", e)
+	}
+}

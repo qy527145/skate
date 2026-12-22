@@ -62,9 +62,11 @@ type Group struct {
 }
 
 // GroupSource selects which enabled nodes belong to a group. Include
-// regexes are OR-ed; an empty include list matches every node. NodeIDs are
-// always included on top of the filters. GroupIDs reference other library
-// groups whose members are merged into this group.
+// regexes are OR-ed; an empty include list matches every node unless the
+// group only lists GroupIDs. NodeIDs are always included on top of the
+// filters. GroupIDs reference other library groups: an auto group merges
+// their members, while a select group lists them as selectable group
+// entries so the selection can follow another group's own choice.
 type GroupSource struct {
 	IncludeRegex    []string `json:"includeRegex,omitempty"`
 	ExcludeRegex    []string `json:"excludeRegex,omitempty"`

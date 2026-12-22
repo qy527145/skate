@@ -253,9 +253,13 @@ func (r *runtimeManager) liveStateFor(strategyID string) *ruleengine.LiveState {
 			continue
 		}
 		memberID := make(map[string]string, len(g.MemberNames))
+		memberIsGroup := make(map[string]bool, len(g.MemberNames))
 		for i, kname := range g.MemberNames {
 			if i < len(g.MemberIDs) {
 				memberID[kname] = g.MemberIDs[i]
+			}
+			if i < len(g.MemberGroups) && g.MemberGroups[i] {
+				memberIsGroup[kname] = true
 			}
 		}
 		lg := ruleengine.LiveGroup{NowName: p.Now}
@@ -264,6 +268,9 @@ func (r *runtimeManager) liveStateFor(strategyID string) *ruleengine.LiveState {
 		}
 		state.Groups[g.ID] = lg
 		for _, kname := range g.MemberNames {
+			if memberIsGroup[kname] {
+				continue
+			}
 			id := memberID[kname]
 			if id == "" {
 				continue

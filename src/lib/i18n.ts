@@ -623,7 +623,6 @@ const EN: Record<string, string> = {
   "组内第一个节点（默认）": "First node in group (default)",
   "组内选路方式": "Selection mode",
   "自定义代理组": "Custom group",
-  "节点筛选": "Node filters",
   "被 {n} 个路由策略引用": "Used by {n} strategies",
   "被这些路由策略引用：": "Referenced by:",
   "还没有规则，点击下方按钮添加。": "No rules yet. Add one below.",
@@ -663,8 +662,6 @@ const EN: Record<string, string> = {
   "超时": "Timeout",
   "代理组描述「出口用什么节点」；路由策略描述「什么流量走哪个出口」。内置组可以直接复制后改成自己的规则。":
     "Groups decide which nodes an exit uses; strategies decide which traffic takes which exit. Duplicate a built-in group to make it your own.",
-  "按节点筛选或引用其它组来构建出口，再决定组内如何选择节点。路由策略的规则和默认出口直接引用这里的代理组。":
-    "Build an exit by filtering nodes or referencing other groups, then choose how the group picks a node. Rules and the final exit reference groups from here.",
   "决定这个组如何从成员里选出一个出口。": "Decides how the group picks an exit from its members.",
 
   "手动选择组不能引用其它代理组": "A select group cannot reference other groups",
@@ -800,6 +797,23 @@ const EN: Record<string, string> = {
   "当前页面没有调用后端方法的权限。": "This page is not allowed to call backend methods.",
   "未连接到应用后端，请确认应用正在正常运行。":
     "Not connected to the app backend; make sure the app is running properly.",
+  // Nested select group entries
+  "可以用正则、订阅、协议筛选节点，也可以引用其它代理组作为可切换的出口。":
+    "Filter nodes by regex, subscription and protocol, or reference other groups as switchable exits.",
+  "引用组会作为本组的可选出口，切换本组时会跟随该组当前的节点；被引用的组不能再引用本组，否则会校验为循环引用。":
+    "Referenced groups become selectable exits of this group; switching to one follows that group's current node. A referenced group cannot reference this group back (cycles are rejected).",
+  "由你指定组内的一个节点或引用的代理组作为出口，不会自动切换。":
+    "Pick a node or a referenced group as the exit; it never switches automatically.",
+  "定时测试组内节点的延迟，自动使用延迟最低的节点；节点来源可以用正则、订阅、协议筛选，也可以引用其它组。":
+    "Periodically tests member latency and uses the lowest-latency node; members can be filtered by regex, subscription and protocol, or referenced from other groups.",
+  "把其它组按顺序排成一条链，流量走第一个可用的来源组里的当前节点。":
+    "Chains other groups in order; traffic uses the current node of the first available source group.",
+  "用正则、订阅、协议筛选节点或引用其它代理组，再决定组内怎么选出口。路由策略的规则引用这些组作为出口。":
+    "Filter nodes by regex, subscription and protocol or reference other groups, then choose how the group picks an exit. Strategy rules use these groups as exits.",
+  "组内第一个出口（默认）": "First entry in group (default)",
+  "默认选中出口": "Select default exit",
+  "还没有可选的出口，先在下方添加节点来源或引用代理组。":
+    "No exits to choose from yet. Add a node source or reference a group below.",
 };
 
 export function translate(lang: Lang, zh: string, params?: Record<string, string | number>): string {
@@ -871,6 +885,7 @@ const RULE_TEXT_EXACT: Record<string, string> = {
   "条件缺少类型": "Condition has no type",
   "逻辑组合没有子条件": "Logical condition has no sub-conditions",
   "NOT 只能包含一个子条件": "NOT accepts only one sub-condition",
+  "代理组之间的引用形成了循环，无法确定出口": "Group references form a cycle; the exit cannot be determined",
   "未命名组": "Unnamed group",
   "走代理组": "Proxy group",
   "直连": "Direct",
@@ -910,7 +925,6 @@ const RULE_TEXT_EXACT: Record<string, string> = {
   "组内选路方式": "Group selection mode",
   "命中预览": "Matched nodes",
   "命中 {n} 个节点": "{n} matched nodes",
-  "节点筛选": "Node filters",
   "包含正则任一命中即加入；排除正则命中则剔除；手动补充的节点始终保留。":
     "Any matching include regex adds a node; matching exclude regex removes it; manually added nodes are always kept.",
   "实时计算当前正则与筛选条件匹配到的启用节点。":

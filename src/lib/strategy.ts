@@ -4,9 +4,9 @@ import { t } from "./i18n";
 export type GroupKind = "select" | "auto" | "fallback";
 
 export const KIND_META: Record<GroupKind, { label: string; desc: string }> = {
-  select: { label: "手动选择", desc: "由你指定组内的一个节点作为出口，不会自动切换。" },
-  auto: { label: "自动测优", desc: "定时测试组内节点的延迟，自动使用延迟最低的节点；节点来源可以是节点筛选，也可以引用其它组。" },
-  fallback: { label: "故障转移", desc: "把其它组按顺序排成一条链，流量走第一个可用的组组内的当前节点。" },
+  select: { label: "手动选择", desc: "由你指定组内的一个节点或引用的代理组作为出口，不会自动切换。" },
+  auto: { label: "自动测优", desc: "定时测试组内节点的延迟，自动使用延迟最低的节点；节点来源可以用正则、订阅、协议筛选，也可以引用其它组。" },
+  fallback: { label: "故障转移", desc: "把其它组按顺序排成一条链，流量走第一个可用的来源组里的当前节点。" },
 };
 
 export const KIND_ORDER: GroupKind[] = ["select", "auto", "fallback"];

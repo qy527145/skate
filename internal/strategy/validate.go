@@ -131,7 +131,14 @@ func Validate(s model.Strategy, nodes []node.Node) Validation {
 				Path: path, Section: "group", ItemID: id, Index: i, Field: w.field, Message: w.message,
 			})
 		}
-		v.Groups = append(v.Groups, GroupPreview{GroupID: id, Nodes: members})
+		preview := GroupPreview{GroupID: id, Nodes: members}
+		if IsSelectMode(g.Mode) && len(g.Source.GroupIDs) > 0 {
+			if own, err := OwnMembers(g, nodes); err == nil {
+				preview.OwnNodes = own
+			}
+			preview.GroupIDs = append([]string(nil), g.Source.GroupIDs...)
+		}
+		v.Groups = append(v.Groups, preview)
 	}
 
 	seenRuleIDs := map[string]bool{}
@@ -242,9 +249,6 @@ func checkGroup(g model.Group, nodes []node.Node, emptyIsError bool, fallbackLab
 	if mode == model.GroupModeSelect && len(g.Options.Sources) > 0 {
 		add("options.sources", "options.sources", "只有故障转移组可以设置直连来源")
 	}
-	if mode == model.GroupModeSelect && len(g.Source.GroupIDs) > 0 {
-		add("source.groupIds", "source.groupIds", "手动选择组不能引用其它代理组，请改用节点筛选，或改为自动测优 / 故障转移组")
-	}
 	regexOK := true
 	for j, p := range g.Source.IncludeRegex {
 		field := fmt.Sprintf("source.includeRegex[%d]", j)
@@ -352,6 +356,9 @@ type GroupValidation struct {
 	Errors   []FieldError `json:"errors"`
 	Warnings []FieldError `json:"warnings,omitempty"`
 	Preview  []node.Node  `json:"preview"`
+	// OwnPreview lists only the nodes matched by the group's own filters;
+	// for a select group with referenced groups these are the node entries.
+	OwnPreview []node.Node `json:"ownPreview,omitempty"`
 }
 
 // ValidateGroup checks a single group definition against the current nodes.
@@ -411,6 +418,11 @@ func ValidateGroupIn(g model.Group, nodes []node.Node, library []model.Group) Gr
 		v.Warnings = append(v.Warnings, FieldError{Path: path, Section: "group", ItemID: id, Index: -1, Field: w.field, Message: w.message})
 	}
 	v.Preview = members
+	if IsSelectMode(g.Mode) && len(g.Source.GroupIDs) > 0 {
+		if own, err := OwnMembers(g, nodes); err == nil {
+			v.OwnPreview = own
+		}
+	}
 	v.Valid = len(v.Errors) == 0
 	return v
 }

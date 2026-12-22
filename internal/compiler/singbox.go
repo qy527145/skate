@@ -192,8 +192,9 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		res.CaptureReentryPort = capture.ReentryPort
 	}
 
-	// sing-box groups are flat too: url-test for auto groups and selector
-	// for select and fallback (composition) groups.
+	// sing-box groups: url-test for auto groups, selector for select and
+	// fallback (composition) groups. A select group with referenced groups
+	// keeps them as nested selector/urltest outbounds.
 	emitted := make(map[string]bool, len(st.Groups))
 	var emitGroup func(g model.Group) error
 	emitGroup = func(g model.Group) error {
@@ -203,10 +204,11 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		emitted[g.ID] = true
 		members := previews[g.ID]
 		isFallback := strategy.IsFallbackMode(g.Mode)
+		nestedSelect := strategy.IsSelectMode(g.Mode) && !isFallback && len(g.Source.GroupIDs) > 0
 		kernelType := "selector"
 		if strategy.IsAutoMode(g.Mode) && !isFallback {
 			kernelType = "urltest"
-		} else if !isFallback {
+		} else if !isFallback && !nestedSelect {
 			members = strategy.ApplySelections(g, members, opts.Selections)
 		}
 		info := GroupInfo{
@@ -231,18 +233,39 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 			if len(sources) > 0 {
 				res.FallbackSources[g.ID] = sources
 				info.Sources = sources
+				info.MemberIDs = nil
+				info.MemberNames = nil
+				info.MemberGroups = nil
 				members = orderedFallbackMembers(sources, previews)
 			}
 		}
 		memberKernel := make([]string, 0, len(members))
-		for _, n := range members {
-			kn, ok := nodeNames[n.ID]
-			if !ok {
-				continue
+		if nestedSelect {
+			entries, err := buildSelectEntries(g, nodes, byID, previews, nodeNames, groupNames, opts.Selections)
+			if err != nil {
+				return &ValidationError{Errors: []strategy.FieldError{{
+					Path: "groups", Section: "group", ItemID: g.ID, Index: -1, Field: "source", Message: err.Error(),
+				}}}
 			}
-			info.MemberIDs = append(info.MemberIDs, n.ID)
-			info.MemberNames = append(info.MemberNames, kn)
-			memberKernel = append(memberKernel, kn)
+			info.MemberIDs = nil
+			info.MemberNames = nil
+			info.MemberGroups = nil
+			for _, e := range entries {
+				info.MemberIDs = append(info.MemberIDs, e.id)
+				info.MemberNames = append(info.MemberNames, e.kernelName)
+				info.MemberGroups = append(info.MemberGroups, e.isGroup)
+				memberKernel = append(memberKernel, e.kernelName)
+			}
+		} else {
+			for _, n := range members {
+				kn, ok := nodeNames[n.ID]
+				if !ok {
+					continue
+				}
+				info.MemberIDs = append(info.MemberIDs, n.ID)
+				info.MemberNames = append(info.MemberNames, kn)
+				memberKernel = append(memberKernel, kn)
+			}
 		}
 		if len(memberKernel) == 0 {
 			if isFallback {

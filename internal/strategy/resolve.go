@@ -25,10 +25,15 @@ func CompileRegex(pattern string) (*regexp.Regexp, error) {
 	return re, nil
 }
 
-// GroupPreview lists the resolved members of one group.
+// GroupPreview lists the resolved members of one group. OwnNodes are the
+// nodes matched by the group's own filters (without referenced groups), and
+// GroupIDs lists referenced groups that act as selectable entries in a
+// select group.
 type GroupPreview struct {
-	GroupID string      `json:"groupId"`
-	Nodes   []node.Node `json:"nodes"`
+	GroupID  string      `json:"groupId"`
+	Nodes    []node.Node `json:"nodes"`
+	OwnNodes []node.Node `json:"ownNodes"`
+	GroupIDs []string    `json:"groupIds,omitempty"`
 }
 
 // GroupLookup returns the groups of the same scope (a strategy or the group
@@ -137,8 +142,27 @@ func sortNodesBy(list []node.Node, idx map[string]int) {
 	}
 }
 
+// OwnMembers returns only the enabled nodes matched by g's own filters,
+// without expanding referenced groups.
+func OwnMembers(g model.Group, nodes []node.Node) ([]node.Node, error) {
+	return resolveOwn(g, nodes)
+}
+
+// hasOwnSource reports whether g declares any filter of its own. When only
+// GroupIDs are configured, an empty include list must not mean "all nodes".
+func hasOwnSource(src model.GroupSource) bool {
+	return len(src.IncludeRegex) > 0 ||
+		len(src.ExcludeRegex) > 0 ||
+		len(src.SubscriptionIDs) > 0 ||
+		len(src.Protocols) > 0 ||
+		len(src.NodeIDs) > 0
+}
+
 // resolveOwn returns the nodes selected by g's own filters, in input order.
 func resolveOwn(g model.Group, nodes []node.Node) ([]node.Node, error) {
+	if len(g.Source.GroupIDs) > 0 && !hasOwnSource(g.Source) {
+		return []node.Node{}, nil
+	}
 	include := make([]*regexp.Regexp, 0, len(g.Source.IncludeRegex))
 	for _, p := range g.Source.IncludeRegex {
 		re, err := CompileRegex(p)

@@ -817,3 +817,44 @@ func TestCompileSingBoxIPSuffix(t *testing.T) {
 		t.Fatalf("ip_wildcard rule not compiled: %#v", rules)
 	}
 }
+
+func TestCompileSingBoxNestedSelectGroups(t *testing.T) {
+	nodes := []node.Node{
+		{ID: "n1", Name: "美国 01", Protocol: node.ProtoHTTP, Server: "a.test", Port: 80, Enabled: true},
+		{ID: "n2", Name: "日本 01", Protocol: node.ProtoHTTP, Server: "a.test", Port: 81, Enabled: true},
+	}
+	st := model.Strategy{
+		ID: "s", Name: "嵌套",
+		Groups: []model.Group{
+			{ID: "root", Name: "总出口", Mode: model.GroupModeSelect, Source: model.GroupSource{GroupIDs: []string{"us", "jp"}}},
+			{ID: "us", Name: "美国", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^美国"}}},
+			{ID: "jp", Name: "日本", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^日本"}}},
+		},
+		Final: model.Action{Type: model.ActionProxy, GroupID: "root"},
+	}
+	opts := singBoxOpts(t)
+	opts.Selections = map[string]string{"root": "jp"}
+	res, err := CompileStrategy(st, nodes, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := parseSingBoxJSON(t, res.Config)
+	outbounds := root["outbounds"].([]any)
+	var selector map[string]any
+	for _, raw := range outbounds {
+		ob := raw.(map[string]any)
+		if ob["tag"] == "总出口" && ob["type"] == "selector" {
+			selector = ob
+		}
+	}
+	if selector == nil {
+		t.Fatalf("selector not found in %#v", outbounds)
+	}
+	members := selector["outbounds"].([]any)
+	if len(members) != 2 || members[0] != "日本" || members[1] != "美国" {
+		t.Fatalf("sing-box nested members = %#v", members)
+	}
+	if selector["default"] != "日本" {
+		t.Fatalf("sing-box nested default = %#v", selector["default"])
+	}
+}

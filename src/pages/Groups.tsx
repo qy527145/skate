@@ -569,10 +569,29 @@ export function Groups() {
 
   const kindMeta = KIND_META[kind];
 
-  const defaultNodeOptions = useMemo<PickerOption[]>(
-    () => [
-      { id: "", name: t("组内第一个节点（默认）") },
-      ...preview.map((n) => ({
+  const refGroupOptions = useMemo<PickerOption[]>(
+    () =>
+      nodeRefIDs
+        .map((id) => list.find((g) => g.id === id))
+        .filter((g): g is GroupSummary => !!g)
+        .map((g) => ({
+          id: g.id,
+          name: g.name,
+          meta: (
+            <Badge tone="accent" className="shrink-0 rounded-md">
+              {t("代理组")}
+            </Badge>
+          ),
+        })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [list, nodeRefIDs.join(",")],
+  );
+
+  const defaultNodeOptions = useMemo<PickerOption[]>(() => {
+    const ownNodes = kind === "select" && nodeRefIDs.length > 0 ? (validation?.ownPreview ?? []) : preview;
+    return [
+      { id: "", name: t("组内第一个出口（默认）") },
+      ...ownNodes.map((n) => ({
         id: n.id,
         name: n.name,
         sub: `${n.server}:${n.port}`,
@@ -582,9 +601,9 @@ export function Groups() {
           </Badge>
         ),
       })),
-    ],
-    [preview],
-  );
+      ...refGroupOptions,
+    ];
+  }, [preview, kind, validation?.ownPreview, refGroupOptions]);
   const currentDefault = defaultNodeOptions.find((o) => o.id === (draft?.defaultNodeId ?? "")) ?? defaultNodeOptions[0];
 
   const moreActions: MenuAction[] = [];
@@ -623,7 +642,7 @@ export function Groups() {
       <PageHeader
         icon={<Icon name="layers" className="size-4" />}
         title={t("代理组")}
-        subtitle={t("用正则从节点池筛选成员，再决定组内怎么选节点。路由策略的规则引用这些组作为出口。")}
+        subtitle={t("用正则、订阅、协议筛选节点或引用其它代理组，再决定组内怎么选出口。路由策略的规则引用这些组作为出口。")}
         actions={
           <button type="button" onClick={() => void newGroup()} className={primaryBtnCls}>
             <Icon name="plus" className="size-3.5" />
@@ -857,7 +876,7 @@ export function Groups() {
                               : k === "fallback"
                                 ? { sources: g.options?.sources ?? [] }
                                 : { url: g.options?.url, intervalSec: g.options?.intervalSec, toleranceMs: g.options?.toleranceMs, timeoutMs: g.options?.timeoutMs },
-                          source: k === "fallback" ? {} : { ...(g.source ?? {}), groupIds: k === "select" ? undefined : g.source?.groupIds },
+                          source: k === "fallback" ? {} : { ...(g.source ?? {}) },
                         }));
                       }}
                       className={cn(
@@ -890,12 +909,12 @@ export function Groups() {
               {kind === "select" && (
                 <div className="mt-4 border-t border-line pt-3.5">
                   <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[12px] font-medium text-muted">{t("默认节点")}</span>
+                    <span className="text-[12px] font-medium text-muted">{t("默认出口")}</span>
                     <span className="text-[11px] text-faint">{t("总览页与规则测试会把它作为这个组的初始出口")}</span>
                   </div>
-                  {preview.length > 0 ? (
+                  {defaultNodeOptions.length > 1 ? (
                     <SearchPicker
-                      ariaLabel={t("默认选中节点")}
+                      ariaLabel={t("默认选中出口")}
                       mode="select"
                       selectedId={draft.defaultNodeId ?? ""}
                       options={defaultNodeOptions}
@@ -918,7 +937,7 @@ export function Groups() {
                     />
                   ) : (
                     <p className="rounded-xl border border-dashed border-line px-3 py-3 text-[12px] text-muted">
-                      {t("还没有可选的节点，先在下方添加节点来源。")}
+                      {t("还没有可选的出口，先在下方添加节点来源或引用代理组。")}
                     </p>
                   )}
                 </div>
@@ -1103,7 +1122,11 @@ export function Groups() {
                   <SectionHeader
                     icon="search"
                     title={t("节点来源")}
-                    desc={t("可以用正则、订阅、协议筛选节点，也可以引用其它代理组；结果会合并去重。")}
+                    desc={
+                      kind === "select"
+                        ? t("可以用正则、订阅、协议筛选节点，也可以引用其它代理组作为可切换的出口。")
+                        : t("可以用正则、订阅、协议筛选节点，也可以引用其它代理组；结果会合并去重。")
+                    }
                   />
 
                   <div className="space-y-4">
@@ -1253,7 +1276,9 @@ export function Groups() {
                       </div>
                       <FieldErrors v={validation} field="source.groupIds" />
                       <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
-                        {t("引用组的成员会加入本组；被引用的组不能再引用本组，否则会校验为循环引用。")}
+                        {kind === "select"
+                          ? t("引用组会作为本组的可选出口，切换本组时会跟随该组当前的节点；被引用的组不能再引用本组，否则会校验为循环引用。")
+                          : t("引用组的成员会加入本组；被引用的组不能再引用本组，否则会校验为循环引用。")}
                       </p>
                     </div>
 

@@ -602,6 +602,7 @@ func (s *StrategiesService) SelectNode(strategyID, groupID, nodeID string) error
 	// A fallback (composition) group delegates its choice to the first
 	// source that contains the node.
 	target := group
+	entryIsGroup := false
 	if strategy.IsFallbackMode(group.Mode) {
 		for _, srcID := range group.Options.Sources {
 			for i := range row.Data.Groups {
@@ -618,15 +619,34 @@ func (s *StrategiesService) SelectNode(strategyID, groupID, nodeID string) error
 				break
 			}
 		}
-	} else if target.Mode != model.GroupModeSelect && !strategy.IsAutoMode(target.Mode) {
+	} else if strategy.IsSelectMode(group.Mode) {
+		// A select entry is either one of the group's own nodes or one of
+		// its directly referenced groups.
+		if containsString(group.Source.GroupIDs, nodeID) {
+			entryIsGroup = true
+		} else {
+			own, err := strategy.OwnMembers(*group, nodes)
+			if err != nil {
+				return err
+			}
+			if !containsNode(own, nodeID) {
+				if containsNode(mustResolveGroup(*group, nodes, lookup), nodeID) {
+					return errors.New("所选节点属于引用的代理组，请直接选择该代理组")
+				}
+				return errors.New("所选节点不在该代理组中")
+			}
+		}
+	} else if !strategy.IsAutoMode(target.Mode) {
 		return errors.New("只有手动选择或自动测优分组可以指定节点")
 	}
-	members, err := strategy.ResolveGroup(*target, nodes, lookup)
-	if err != nil {
-		return err
-	}
-	if !containsNode(members, nodeID) {
-		return errors.New("所选节点不在该代理组中")
+	if !entryIsGroup {
+		members, err := strategy.ResolveGroup(*target, nodes, lookup)
+		if err != nil {
+			return err
+		}
+		if !containsNode(members, nodeID) {
+			return errors.New("所选节点不在该代理组中")
+		}
 	}
 	if strategyID == s.core.activeStrategyID() && s.core.rtm.status().Running {
 		if err := s.core.rtm.selectNode(groupID, nodeID); err != nil {
@@ -640,6 +660,14 @@ func (s *StrategiesService) SelectNode(strategyID, groupID, nodeID string) error
 	_, err = stDB.DB().Exec(`INSERT INTO strategy_selections(strategy_id,group_id,node_id) VALUES(?,?,?)
 		ON CONFLICT(strategy_id,group_id) DO UPDATE SET node_id=excluded.node_id`, strategyID, groupID, nodeID)
 	return err
+}
+
+func mustResolveGroup(g model.Group, nodes []node.Node, lookup strategy.GroupLookup) []node.Node {
+	members, err := strategy.ResolveGroup(g, nodes, lookup)
+	if err != nil {
+		return nil
+	}
+	return members
 }
 
 func containsNode(list []node.Node, id string) bool {

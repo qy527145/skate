@@ -28,6 +28,13 @@ func IsFallbackMode(mode string) bool {
 	return mode == model.GroupModeFallback
 }
 
+// IsSelectMode reports whether mode is the manual selection mode. An empty
+// mode means select.
+func IsSelectMode(mode string) bool {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	return mode == model.GroupModeSelect || mode == ""
+}
+
 // GroupKind returns select | auto | fallback for a group.
 func GroupKind(g model.Group) string {
 	if IsFallbackMode(g.Mode) {

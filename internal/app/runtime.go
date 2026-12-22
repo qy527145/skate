@@ -54,8 +54,8 @@ const (
 )
 
 // GroupMember maps a group member to its kernel proxy name. GroupID is set
-// when the member is a referenced group inside a fallback source rather than
-// a concrete node.
+// when the member is a referenced group entry (select group or fallback
+// source) rather than a concrete node.
 type GroupMember struct {
 	NodeID  string `json:"nodeId,omitempty"`
 	GroupID string `json:"groupId,omitempty"`
@@ -64,13 +64,16 @@ type GroupMember struct {
 
 // GroupView describes one proxy group of the running strategy.
 type GroupView struct {
-	ID        string        `json:"id"`
-	Name      string        `json:"name"`
-	Type      string        `json:"type"`
-	Now       string        `json:"now"`
-	NowNodeID string        `json:"nowNodeId,omitempty"`
-	All       []string      `json:"all"`
-	Members   []GroupMember `json:"members,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	Now       string `json:"now"`
+	NowNodeID string `json:"nowNodeId,omitempty"`
+	// ExitNodeID is the concrete node ultimately reached when the selected
+	// member is a nested group; empty when it cannot be resolved.
+	ExitNodeID string        `json:"exitNodeId,omitempty"`
+	All        []string      `json:"all"`
+	Members    []GroupMember `json:"members,omitempty"`
 }
 
 // RuntimeStatus is the kernel state shown in the UI.
@@ -1373,14 +1376,18 @@ func (r *runtimeManager) selectNode(groupID, nodeID string) error {
 	if !running || plan == nil || rt == nil {
 		return errors.New("代理未运行")
 	}
-	kernelNode, ok := plan.KernelNames[nodeID]
-	if !ok {
-		return errors.New("所选节点不在内核配置中")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, ok := plan.GroupNames[groupID]; ok {
-		return rt.Select(ctx, plan.GroupNames[groupID], kernelNode)
+		member, ok := plan.SelectKernelName(groupID, nodeID)
+		if !ok {
+			return errors.New("所选节点不在该代理组中")
+		}
+		return rt.Select(ctx, plan.GroupNames[groupID], member)
+	}
+	kernelNode, ok := plan.KernelNames[nodeID]
+	if !ok {
+		return errors.New("所选节点不在内核配置中")
 	}
 	for _, src := range plan.FallbackSourcesFor(groupID) {
 		if _, ok := plan.GroupNames[src]; !ok || !plan.ContainsNode(src, nodeID) {
@@ -1827,6 +1834,12 @@ func (r *runtimeManager) groupViews(rt kernelRuntime, plan *compiler.Result) []G
 	for id, kname := range plan.KernelNames {
 		nodeIDByKernel[kname] = id
 	}
+	groupKernelToID := make(map[string]string, len(plan.Groups))
+	groupNameByID := make(map[string]string, len(plan.Groups))
+	for _, g := range plan.Groups {
+		groupKernelToID[g.KernelName] = g.ID
+		groupNameByID[g.ID] = g.Name
+	}
 	out := make([]GroupView, 0, len(plan.Groups))
 	for _, g := range plan.Groups {
 		p, ok := proxies[g.KernelName]
@@ -1840,7 +1853,16 @@ func (r *runtimeManager) groupViews(rt kernelRuntime, plan *compiler.Result) []G
 			if i < len(g.MemberIDs) {
 				id = g.MemberIDs[i]
 			}
-			members = append(members, GroupMember{NodeID: id, Name: kname})
+			isGroup := i < len(g.MemberGroups) && g.MemberGroups[i]
+			if isGroup {
+				name := groupNameByID[id]
+				if name == "" {
+					name = kname
+				}
+				members = append(members, GroupMember{GroupID: id, Name: name})
+			} else {
+				members = append(members, GroupMember{NodeID: id, Name: kname})
+			}
 			ids[kname] = id
 		}
 		groupType := g.Type
@@ -1848,16 +1870,39 @@ func (r *runtimeManager) groupViews(rt kernelRuntime, plan *compiler.Result) []G
 			groupType = strings.ToLower(p.Type)
 		}
 		out = append(out, GroupView{
-			ID:        g.ID,
-			Name:      g.Name,
-			Type:      groupType,
-			Now:       p.Now,
-			NowNodeID: ids[p.Now],
-			All:       p.All,
-			Members:   members,
+			ID:         g.ID,
+			Name:       g.Name,
+			Type:       groupType,
+			Now:        p.Now,
+			NowNodeID:  ids[p.Now],
+			ExitNodeID: resolveExitNodeID(p.Now, proxies, groupKernelToID, nodeIDByKernel),
+			All:        p.All,
+			Members:    members,
 		})
 	}
 	return out
+}
+
+// resolveExitNodeID follows nested group outbounds from start until a
+// concrete node kernel name is reached, and returns its node ID.
+func resolveExitNodeID(start string, proxies map[string]mihomo.ProxyInfo, groupKernelToID, nodeIDByKernel map[string]string) string {
+	cur := start
+	seen := map[string]bool{}
+	for cur != "" && !seen[cur] {
+		seen[cur] = true
+		if id, ok := nodeIDByKernel[cur]; ok {
+			return id
+		}
+		if _, ok := groupKernelToID[cur]; !ok {
+			return ""
+		}
+		p, ok := proxies[cur]
+		if !ok || p.Now == "" || p.Now == cur {
+			return ""
+		}
+		cur = p.Now
+	}
+	return ""
 }
 
 // planForTestLocked returns the kernel plan to test against. When the user
