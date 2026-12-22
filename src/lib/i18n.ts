@@ -680,6 +680,12 @@ const EN: Record<string, string> = {
   "延迟测试此节点": "Test latency for this node",
   "测速此节点": "Speed test this node",
   "节点操作": "Node actions",
+  "订阅操作": "Subscription actions",
+  "复制地址": "Copy address",
+  "已复制节点地址": "Node address copied to clipboard",
+  "复制订阅链接": "Copy subscription URL",
+  "已复制订阅链接": "Subscription URL copied to clipboard",
+  "刷新订阅": "Refresh subscription",
   "节点已更新": "Node updated",
   "地址": "Address",
   "服务器地址": "Server address",
@@ -905,8 +911,8 @@ const RULE_TEXT_EXACT: Record<string, string> = {
   "已启用 {n}": "{n} enabled",
   "没有符合筛选条件的节点。": "No nodes match the current filter.",
   "查看节点详情": "View node details",
-  "点击节点查看详情；右键或 ⋮ 可复制分享链接、编辑、测试、启停或删除。批量测试作用于全部启用节点。":
-    "Click a node for details; right-click or ⋮ to copy its share link, edit, test, toggle or delete. Batch tests run on all enabled nodes.",
+  "点击节点查看详情；右键节点或订阅可复制、测试、编辑、启停或删除。批量测试作用于全部启用节点。":
+    "Click a node for details; right-click a node or subscription to copy, test, edit, toggle or delete. Batch tests run on all enabled nodes.",
   "删除节点": "Delete node",
   "确定从节点池删除「{name}」吗？依赖它的代理组将不再包含该节点。":
     "Delete \"{name}\" from the node pool? Proxy groups that rely on it will no longer include it.",

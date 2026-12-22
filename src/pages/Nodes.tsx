@@ -194,6 +194,7 @@ export function Nodes() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; node: NodeModel } | null>(null);
+  const [subMenu, setSubMenu] = useState<{ x: number; y: number; sub: Subscription } | null>(null);
   const [detailNode, setDetailNode] = useState<NodeModel | null>(null);
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
   const [editNode, setEditNode] = useState<NodeModel | null>(null);
@@ -327,6 +328,15 @@ export function Nodes() {
     }
   };
 
+  const copyText = async (text: string, okMessage: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice(okMessage);
+    } catch (e) {
+      setNotice(errorMessage(e));
+    }
+  };
+
   const openEdit = (n: NodeModel) => {
     setEditNode(n);
     setEditForm(fieldValue(n));
@@ -442,7 +452,10 @@ export function Nodes() {
     }
   };
 
-  const openNodeMenu = (n: NodeModel, x: number, y: number) => setMenu({ x, y, node: n });
+  const openNodeMenu = (n: NodeModel, x: number, y: number) => {
+    setSubMenu(null);
+    setMenu({ x, y, node: n });
+  };
 
   const pct = task && task.total > 0 ? Math.min(100, (task.done / task.total) * 100) : 0;
 
@@ -461,6 +474,12 @@ export function Nodes() {
         icon: <Icon name="copy" className="size-3.5 text-muted" />,
         onSelect: () => void copyShareLink(n),
       },
+      {
+        id: "copyAddr",
+        label: t("复制地址"),
+        icon: <Icon name="copy" className="size-3.5 text-muted" />,
+        onSelect: () => void copyText(`${n.server}:${n.port}`, t("已复制节点地址")),
+      },
       { id: "edit", label: t("编辑节点"), icon: <Icon name="edit" className="size-3.5 text-muted" />, onSelect: () => openEdit(n) },
       { id: "test", label: t("延迟测试此节点"), icon: <Icon name="zap" className="size-3.5 text-accent" />, dividerBefore: true, onSelect: () => void runTest("delay", [n.id]) },
       { id: "speed", label: t("测速此节点"), icon: <Icon name="gauge" className="size-3.5 text-accent" />, onSelect: () => void runTest("speed", [n.id]) },
@@ -476,6 +495,45 @@ export function Nodes() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
+
+  const subMenuActions = useCallback(
+    (sub: Subscription): MenuAction[] => [
+      {
+        id: "refresh",
+        label: t("刷新订阅"),
+        icon: <Icon name="refresh" className="size-3.5 text-muted" />,
+        disabled: busy,
+        onSelect: () => void refreshOne(sub.id),
+      },
+      {
+        id: "copyUrl",
+        label: t("复制订阅链接"),
+        icon: <Icon name="copy" className="size-3.5 text-muted" />,
+        onSelect: () => void copyText(sub.url, t("已复制订阅链接")),
+      },
+      {
+        id: "edit",
+        label: t("编辑订阅"),
+        icon: <Icon name="edit" className="size-3.5 text-muted" />,
+        onSelect: () => openEditSub(sub),
+      },
+      {
+        id: "delete",
+        label: t("删除订阅"),
+        icon: <Icon name="trash" className="size-3.5" />,
+        danger: true,
+        dividerBefore: true,
+        onSelect: () => void removeSub(sub.id, sub.name),
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [busy],
+  );
+
+  const openSubMenu = (sub: Subscription, x: number, y: number) => {
+    setMenu(null);
+    setSubMenu({ x, y, sub });
+  };
 
   return (
     <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
@@ -532,6 +590,11 @@ export function Nodes() {
               return (
                 <div
                   key={sub.id}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    openSubMenu(sub, e.clientX, e.clientY);
+                  }}
                   className={cn(
                     "rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card transition-colors",
                     sub.enabled === false && "opacity-60",
@@ -724,6 +787,14 @@ export function Nodes() {
                     role="tab"
                     aria-selected={active}
                     onClick={() => setActiveTab(key)}
+                    onContextMenu={(e) => {
+                      if (isAll || isManual) return;
+                      const sub = subscriptions.find((s) => s.id === key);
+                      if (!sub) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      openSubMenu(sub, e.clientX, e.clientY);
+                    }}
                     className={cn(
                       "inline-flex h-8 max-w-60 items-center gap-1.5 rounded-lg border px-3 text-[12px] font-medium transition-colors",
                       active
@@ -755,6 +826,7 @@ export function Nodes() {
                           key={n.id}
                           onContextMenu={(e) => {
                             e.preventDefault();
+                            e.stopPropagation();
                             const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
                             const x = e.clientX || rect.left + 24;
                             const y = e.clientY || rect.top + 12;
@@ -802,7 +874,7 @@ export function Nodes() {
             </div>
           )}
           <p className="mt-3 px-1 text-[11px] leading-relaxed text-faint">
-            {t("点击节点查看详情；右键或 ⋮ 可复制分享链接、编辑、测试、启停或删除。批量测试作用于全部启用节点。")}
+            {t("点击节点查看详情；右键节点或订阅可复制、测试、编辑、启停或删除。批量测试作用于全部启用节点。")}
           </p>
         </>
       )}
@@ -812,8 +884,20 @@ export function Nodes() {
           x={menu.x}
           y={menu.y}
           actions={menuActions(menu.node)}
+          header={{ title: menu.node.name, subtitle: `${menu.node.server}:${menu.node.port}` }}
           onClose={() => setMenu(null)}
           ariaLabel={t("节点操作")}
+        />
+      )}
+
+      {subMenu && (
+        <ContextMenu
+          x={subMenu.x}
+          y={subMenu.y}
+          actions={subMenuActions(subMenu.sub)}
+          header={{ title: subMenu.sub.name, subtitle: subMenu.sub.url }}
+          onClose={() => setSubMenu(null)}
+          ariaLabel={t("订阅操作")}
         />
       )}
 
