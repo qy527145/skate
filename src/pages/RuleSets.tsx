@@ -265,7 +265,7 @@ export function RuleSets() {
       <PageHeader
         icon={<Icon name="layers" className="size-4" />}
         title={t("规则集")}
-        subtitle={t("把一长串域名或 IP 段整理成可复用的规则集：在策略规则中选「自定义规则集」即可引用，可手动编辑，也可订阅 Clash 兼容的远程规则列表。")}
+        subtitle={t("把一长串域名或 IP 段整理成可复用的规则集：在路由策略规则中选「自定义规则集」即可引用，可手动编辑，也可订阅 Clash 兼容的远程规则列表。")}
         actions={
           <>
             <button type="button" disabled={refreshingAll} onClick={() => void refreshAll()} className={smallBtnCls}>

@@ -623,7 +623,7 @@ export function Groups() {
       <PageHeader
         icon={<Icon name="layers" className="size-4" />}
         title={t("代理组")}
-        subtitle={t("用正则从节点池筛选成员，再决定组内怎么选节点。策略的规则引用这些组作为出口。")}
+        subtitle={t("用正则从节点池筛选成员，再决定组内怎么选节点。路由策略的规则引用这些组作为出口。")}
         actions={
           <button type="button" onClick={() => void newGroup()} className={primaryBtnCls}>
             <Icon name="plus" className="size-3.5" />
@@ -720,7 +720,7 @@ export function Groups() {
           </div>
           <p className="flex items-start gap-1.5 px-1 pt-1 text-[11px] leading-relaxed text-faint">
             <Icon name="info" className="mt-0.5 size-3.5 shrink-0" />
-            {t("代理组描述「出口用什么节点」；策略描述「什么流量走哪个出口」。")}
+            {t("代理组描述「出口用什么节点」；路由策略描述「什么流量走哪个出口」。")}
           </p>
         </aside>
 
@@ -793,7 +793,7 @@ export function Groups() {
                     <span className="text-faint">|</span>
                     {strategyUsage.length > 0 && (
                       <span className="flex flex-wrap items-center gap-1.5">
-                        <span>{t("被这些策略引用：")}</span>
+                        <span>{t("被这些路由策略引用：")}</span>
                         {strategyUsage.map((u) => (
                           <Badge key={u.strategyId} tone={u.active ? "ok" : "neutral"} dot={u.active}>
                             {u.strategyName}

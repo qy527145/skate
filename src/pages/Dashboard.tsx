@@ -521,7 +521,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
       <PageHeader
         icon={<Icon name="dashboard" className="size-4" />}
         title={t("总览")}
-        subtitle={t("代理状态、当前策略与出口一目了然。")}
+        subtitle={t("代理状态、当前路由策略与出口一目了然。")}
       />
 
       {(error || status?.lastError) && (
@@ -610,7 +610,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                 <div className="border-t border-line pt-4">
                   <div className="flex items-center gap-1.5 text-[12px] font-medium text-muted">
                     <Icon name="route" className="size-3.5" />
-                    {t("策略")}
+                    {t("路由策略")}
                   </div>
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {strategies.map((s) => {
@@ -637,7 +637,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                     })}
                   </div>
                   <p className="mt-2 text-[12px] leading-relaxed text-muted">
-                    {strategyMeta?.description || t("在「代理组」页管理出口，在「策略」页编辑路由规则，切换后立即生效。")}
+                    {strategyMeta?.description || t("在「代理组」页管理出口，在「路由策略」页编辑路由规则，切换后立即生效。")}
                   </p>
                 </div>
 
@@ -663,7 +663,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                         </button>
                         <button type="button" onClick={() => onNavigate("strategies")} className={smallBtnCls}>
                           <Icon name="route" className="size-3" />
-                          {t("策略")}
+                          {t("路由策略")}
                         </button>
                       </>
                     )}
@@ -818,8 +818,8 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                 <Icon name="route" className="size-5 text-faint" />
                 <p className="max-w-md text-[13px] leading-relaxed text-muted">
                   {running
-                    ? t("当前策略没有代理组，流量按规则直连或拒绝。")
-                    : t("当前策略没有代理组，或尚未加载。前往策略页为规则添加代理组出口。")}
+                    ? t("当前路由策略没有代理组，流量按规则直连或拒绝。")
+                    : t("当前路由策略没有代理组，或尚未加载。前往路由策略页为规则添加代理组出口。")}
                 </p>
                 <div className="mt-1 flex flex-wrap justify-center gap-2">
                   {onNavigate && (
@@ -829,7 +829,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                         onClick={() => onNavigate("strategies")}
                         className={smallBtnCls}
                       >
-                        {t("前往策略页")}
+                        {t("前往路由策略页")}
                       </button>
                       <button
                         type="button"

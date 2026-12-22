@@ -426,7 +426,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
     setNotice(null);
     try {
       await StrategiesService.setActive(selectedID);
-      setNotice(t("已设为当前策略"));
+      setNotice(t("已设为当前路由策略"));
       await loadList();
     } catch (e) {
       setError(errorMessage(e));
@@ -440,7 +440,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
     if (
       dirty &&
       !(await confirm({
-        title: t("复制策略"),
+        title: t("复制路由策略"),
         message: t("当前修改尚未保存，复制将使用已保存的版本。继续吗？"),
         confirmLabel: t("继续复制"),
       }))
@@ -465,7 +465,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
     if (
       !(await confirm({
         title: t("恢复默认"),
-        message: t("确定把内置策略恢复为默认内容吗？你的修改将丢失。"),
+        message: t("确定把内置路由策略恢复为默认内容吗？你的修改将丢失。"),
         confirmLabel: t("恢复默认"),
         danger: true,
       }))
@@ -493,8 +493,8 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
     if (!selectedID) return;
     if (
       !(await confirm({
-        title: t("删除策略"),
-        message: t("确定删除这个自定义策略吗？此操作不可撤销。"),
+        title: t("删除路由策略"),
+        message: t("确定删除这个自定义路由策略吗？此操作不可撤销。"),
         confirmLabel: t("删除"),
         danger: true,
       }))
@@ -520,7 +520,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
       if (
         dirty &&
         !(await confirm({
-          title: t("切换策略"),
+          title: t("切换路由策略"),
           message: t("有尚未保存的修改，确定放弃并切换吗？"),
           confirmLabel: t("放弃并切换"),
           danger: true,
@@ -534,7 +534,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
 
   const addRuleFromTest = useCallback(
     async (payload: AddRulePayload): Promise<string | null> => {
-      if (!draft || !selectedID) return t("当前没有打开的策略");
+      if (!draft || !selectedID) return t("当前没有打开的路由策略");
       if (payload.copyBuiltin) {
         try {
           setBusy(true);
@@ -552,7 +552,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
           const res = await StrategiesService.save(next);
           if (!res.ok) {
             await StrategiesService.delete(cp.strategy.id).catch(() => {});
-            return res.error ?? t("保存失败，请检查策略内容");
+            return res.error ?? t("保存失败，请检查路由策略内容");
           }
           await loadList();
           await openStrategy(cp.strategy.id);
@@ -667,7 +667,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
   }
   moreActions.push({
     id: "copy",
-    label: t("复制为新策略"),
+    label: t("复制为新路由策略"),
     icon: <Icon name="copy" className="size-3.5 text-muted" />,
     disabled: busy,
     onSelect: () => void copyStrategy(),
@@ -684,7 +684,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
   if (selectedSummary && !selectedSummary.builtin) {
     moreActions.push({
       id: "delete",
-      label: t("删除策略"),
+      label: t("删除路由策略"),
       icon: <Icon name="trash" className="size-3.5" />,
       danger: true,
       disabled: busy,
@@ -697,8 +697,8 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
     <div className="mx-auto w-full max-w-7xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
       <PageHeader
         icon={<Icon name="route" className="size-4" />}
-        title={t("策略")}
-        subtitle={t("策略决定流量走哪个出口：规则从上到下匹配，命中的第一条决定去向；没命中就走默认出口。")}
+        title={t("路由策略")}
+        subtitle={t("路由策略决定流量走哪个出口：规则从上到下匹配，命中的第一条决定去向；没命中就走默认出口。")}
       />
 
       {error && (
@@ -720,7 +720,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
         {/* Strategy list */}
         <aside className="space-y-1.5 lg:sticky lg:top-6 lg:self-start">
           <div className="flex items-center justify-between px-1 pb-1">
-            <span className="text-[12px] font-medium text-muted">{t("策略库")}</span>
+            <span className="text-[12px] font-medium text-muted">{t("路由策略库")}</span>
             <span className="font-mono text-[11px] text-faint tabular-nums">{list.length}</span>
           </div>
           {list.map((s) => {
@@ -769,7 +769,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
           })}
           <p className="flex items-start gap-1.5 px-1 pt-1 text-[11px] leading-relaxed text-faint">
             <Icon name="info" className="mt-0.5 size-3.5 shrink-0" />
-            {t("想创建自定义策略？在右侧点「更多」→「复制为新策略」。")}
+            {t("想创建自定义路由策略？在右侧点「更多」→「复制为新路由策略」。")}
           </p>
         </aside>
 
@@ -786,8 +786,8 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
                 <input
                   value={draft.name}
                   onChange={(e) => updateDraft((s) => ({ ...s, name: e.target.value }))}
-                  placeholder={t("策略名称")}
-                  aria-label={t("策略名称")}
+                  placeholder={t("路由策略名称")}
+                  aria-label={t("路由策略名称")}
                   className={cn(inputCls, "h-8 min-w-0 flex-1 basis-48 py-0 text-[14px] font-semibold sm:max-w-72")}
                 />
                 {detail?.active && (
@@ -797,11 +797,11 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
                 )}
                 {selectedSummary?.builtin ? (
                   <Badge>
-                    {t("内置策略")}
+                    {t("内置路由策略")}
                     {detail?.edited ? t("（已修改）") : ""}
                   </Badge>
                 ) : (
-                  <Badge>{t("自定义策略")}</Badge>
+                  <Badge>{t("自定义路由策略")}</Badge>
                 )}
                 <div className="ml-auto flex flex-wrap items-center gap-2">
                   {dirty && (
@@ -835,8 +835,8 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
               <input
                 value={draft.description ?? ""}
                 onChange={(e) => updateDraft((s) => ({ ...s, description: e.target.value }))}
-                placeholder={t("一句话说明这个策略做什么（可选）")}
-                aria-label={t("策略说明")}
+                placeholder={t("一句话说明这个路由策略做什么（可选）")}
+                aria-label={t("路由策略说明")}
                 className={cn(inputCls, "mt-2.5 text-[12px]")}
               />
               {validation && !validation.valid && !showErrors && (
@@ -1046,7 +1046,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
           y={menu.y}
           actions={moreActions}
           onClose={() => setMenu(null)}
-          ariaLabel={t("策略操作")}
+          ariaLabel={t("路由策略操作")}
         />
       )}
     </div>

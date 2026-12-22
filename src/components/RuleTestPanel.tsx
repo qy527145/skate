@@ -180,7 +180,7 @@ function ChainView({ result }: { result: RuleTestResult }) {
         })}
         {ev.steps.length === 0 && (
           <p className="rounded-xl border border-dashed border-line px-3 py-4 text-center text-[12px] text-muted">
-            {t("这个策略没有启用的规则。")}
+            {t("这个路由策略没有启用的规则。")}
           </p>
         )}
         {ev.usedFinal && (
@@ -345,13 +345,13 @@ function AddRuleDrawer({
               disabled={!canSave}
               onClick={() => void submit(true)}
               className={smallBtnCls}
-              title={t("复制为自定义策略，不影响内置策略")}
+              title={t("复制为自定义路由策略，不影响内置路由策略")}
             >
-              {t("复制为自定义策略并保存")}
+              {t("复制为自定义路由策略并保存")}
             </button>
           )}
           <button type="button" disabled={!canSave} onClick={() => void submit(false)} className={primaryBtnCls}>
-            {saving ? t("保存中…") : builtin ? t("保存并修改内置策略") : t("保存到「{name}」", { name: strategyName })}
+            {saving ? t("保存中…") : builtin ? t("保存并修改内置路由策略") : t("保存到「{name}」", { name: strategyName })}
           </button>
         </>
       }
@@ -359,7 +359,7 @@ function AddRuleDrawer({
       <div className="space-y-4">
         {builtin && (
           <p className="rounded-xl border border-warn/30 bg-warn/8 px-3 py-2 text-[12px] leading-relaxed text-warn">
-            {t("当前是内置策略「{name}」，直接保存会修改它（可随时在策略页恢复默认）；也可以复制为自定义策略后再保存。", { name: strategyName })}
+            {t("当前是内置路由策略「{name}」，直接保存会修改它（可随时在路由策略页恢复默认）；也可以复制为自定义路由策略后再保存。", { name: strategyName })}
           </p>
         )}
         {suggestError && (
@@ -561,7 +561,7 @@ export function RuleTestPanel({
             <div>
               <h2 className="text-[14px] font-semibold tracking-tight text-fg">{t("规则测试")}</h2>
               <p className="mt-0.5 text-[12px] leading-relaxed text-muted">
-                {t("输入域名、网址、IP 或 IP:端口，立即查看当前编辑中的策略会命中哪条规则、走哪个出口。")}
+                {t("输入域名、网址、IP 或 IP:端口，立即查看当前编辑中的路由策略会命中哪条规则、走哪个出口。")}
               </p>
             </div>
           </div>

@@ -646,7 +646,7 @@ export function Settings() {
     if (
       !(await confirm({
         title: t("导入备份"),
-        message: t("导入会覆盖同 ID 的代理组、策略与节点并合并其他配置，继续吗？"),
+        message: t("导入会覆盖同 ID 的代理组、路由策略与节点并合并其他配置，继续吗？"),
         confirmLabel: t("继续导入"),
         danger: true,
       }))
@@ -659,7 +659,7 @@ export function Settings() {
       const res = await DataService.importFile();
       if (res && (res.groups || res.strategies || res.settings || res.subscriptions || res.nodes)) {
         setNotice(
-          t("导入完成：代理组 {groups}、策略 {strategies}、设置 {settings}、订阅 {subscriptions}、节点 {nodes}", {
+          t("导入完成：代理组 {groups}、路由策略 {strategies}、设置 {settings}、订阅 {subscriptions}、节点 {nodes}", {
             groups: res.groups,
             strategies: res.strategies,
             settings: res.settings,
@@ -1233,12 +1233,12 @@ export function Settings() {
                 disabled={busy !== null}
                 onClick={() => void importBackup()}
                 className="flex items-start gap-3 rounded-xl border border-line bg-panel-2/30 p-3.5 text-left transition-colors hover:border-accent/40 hover:bg-panel-2/60 disabled:opacity-45"
-                title={t("合并并覆盖同 ID 的策略与节点。")}
+                title={t("合并并覆盖同 ID 的路由策略与节点。")}
               >
                 <Icon name="upload" className="mt-0.5 size-4 shrink-0 text-cyan" />
                 <span>
                   <span className="block text-[13px] font-medium text-fg">{t("导入备份")}</span>
-                  <span className="mt-0.5 block text-[11px] leading-relaxed text-muted">{t("合并并覆盖同 ID 的策略与节点。")}</span>
+                  <span className="mt-0.5 block text-[11px] leading-relaxed text-muted">{t("合并并覆盖同 ID 的路由策略与节点。")}</span>
                 </span>
               </button>
             </div>

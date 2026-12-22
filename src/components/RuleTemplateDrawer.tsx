@@ -139,7 +139,7 @@ export function RuleTemplateDrawer({
     >
       <div className="space-y-3.5">
         <p className="text-[12px] leading-relaxed text-muted">
-          {t("模板是常见的分流规则组合（国内直连、广告拦截、AI 与流媒体走代理等）。勾选后追加到当前策略并自动保存，可随时再调整顺序或删除。")}
+          {t("模板是常见的分流规则组合（国内直连、广告拦截、AI 与流媒体走代理等）。勾选后追加到当前路由策略并自动保存，可随时再调整顺序或删除。")}
         </p>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -244,7 +244,7 @@ export function RuleTemplateDrawer({
                 onChange={(e) => setCopyBuiltin(e.target.checked)}
                 className="mt-0.5 size-3.5 shrink-0 accent-[var(--color-accent)]"
               />
-              <span>{t("复制为自定义策略后再添加（不改动内置策略）")}</span>
+              <span>{t("复制为自定义路由策略后再添加（不改动内置路由策略）")}</span>
             </label>
           )}
         </div>

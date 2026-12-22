@@ -19,7 +19,7 @@ const items: { id: PageId; label: string; icon: IconName }[] = [
   { id: "dashboard", label: "总览", icon: "dashboard" },
   { id: "nodes", label: "节点", icon: "globe" },
   { id: "groups", label: "代理组", icon: "layers" },
-  { id: "strategies", label: "策略", icon: "route" },
+  { id: "strategies", label: "路由策略", icon: "route" },
   { id: "rulesets", label: "规则集", icon: "database" },
   { id: "connections", label: "活动连接", icon: "server" },
   { id: "diagnostics", label: "网络诊断", icon: "activity" },
