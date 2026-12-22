@@ -25,7 +25,10 @@ let flags = mergeTags(process.env.GOFLAGS ?? "", tags);
 // 每次 `mygo dev` 重启都要重新链接内嵌了 sing-box/mihomo 的大二进制，
 // 去掉 DWARF/符号表后链接快一截、产物更小；需要调试时用自定义 GOFLAGS 覆盖。
 if (!/(^|\s)-ldflags=/.test(flags)) {
-  flags = `${flags} -ldflags=-s -w`;
+  // 值里带空格必须把整个参数用引号包住；GOFLAGS 只有在引号位于项首时
+  // 才识别为带空格参数，否则会被拆成 `-ldflags='-s` 和 `-w'`，
+  // 导致 `go env GOWORK` 报 "arguments must be KEY=VALUE"。
+  flags = `${flags} '-ldflags=-s -w'`;
 }
 
 const env = { ...process.env, GOFLAGS: flags, CGO_ENABLED: cgo };
