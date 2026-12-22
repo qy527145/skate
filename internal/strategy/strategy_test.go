@@ -33,12 +33,18 @@ func TestBuiltins(t *testing.T) {
 			t.Fatalf("builtin %s invalid: %+v", s.ID, v.Errors)
 		}
 	}
-	// Copies must be independent.
+	// Copies must be independent. Mutate the first rule's action to a value
+	// that differs from the built-in default regardless of rule ordering.
 	a, _ := Builtin(BuiltinRuleID)
 	a.Name = "changed"
-	a.Rules[0].Action.Type = model.ActionReject
+	origType := a.Rules[0].Action.Type
+	mutated := model.ActionReject
+	if origType == model.ActionReject {
+		mutated = model.ActionDirect
+	}
+	a.Rules[0].Action.Type = mutated
 	b, _ := Builtin(BuiltinRuleID)
-	if b.Name == "changed" || b.Rules[0].Action.Type == model.ActionReject {
+	if b.Name == "changed" || b.Rules[0].Action.Type == mutated {
 		t.Fatal("Builtin returned shared state")
 	}
 	if _, ok := Builtin("nope"); ok {
@@ -431,5 +437,31 @@ func TestHydrateAndUsedGroupIDs(t *testing.T) {
 	used := UsedGroupIDs(s)
 	if len(used) != 3 || used[0] != "g2" || used[1] != "g3" || used[2] != "g1" {
 		t.Fatalf("used = %+v", used)
+	}
+}
+
+// TestBuiltinRuleOrderRuleSetsBeforeDirect: the built-in rule strategy must
+// put the rule set routes before the broad CN direct rules so a domain
+// matched by a rule set is not shadowed by a direct rule.
+func TestBuiltinRuleOrderRuleSetsBeforeDirect(t *testing.T) {
+	s, ok := Builtin(BuiltinRuleID)
+	if !ok {
+		t.Fatal("builtin rule strategy missing")
+	}
+	firstDirect := -1
+	firstRuleSet := -1
+	for i, r := range s.Rules {
+		if r.Match.Type == model.MatchRuleSet && firstRuleSet < 0 {
+			firstRuleSet = i
+		}
+		if r.Action.Type == model.ActionDirect && firstDirect < 0 {
+			firstDirect = i
+		}
+	}
+	if firstRuleSet < 0 {
+		t.Fatal("built-in rule strategy has no rule_set rule")
+	}
+	if firstDirect >= 0 && firstRuleSet > firstDirect {
+		t.Fatalf("rule_set rule at %d is shadowed by direct rule at %d", firstRuleSet, firstDirect)
 	}
 }

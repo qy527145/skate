@@ -167,26 +167,27 @@ func TestCompileBuiltinRuleStrategy(t *testing.T) {
 		t.Fatalf("select group has health-check options: %+v", pc.Groups[0])
 	}
 
-	// Rules: 6 LAN CIDRs, geosite, geoip, three built-in rule sets, then
-	// MATCH on 故障转移.
+	// Rules: three built-in rule sets first (ads reject, AI and streaming
+	// through the fallback chain), then 6 LAN CIDRs, geosite, geoip, then
+	// MATCH on 故障转移. The rule sets must precede the CN direct rules so a
+	// matching domain is not shadowed by a broad direct match.
 	if len(pc.Rules) != len(strategy.BuiltinRuleCIDRs)+6 {
 		t.Fatalf("rules = %d: %v", len(pc.Rules), pc.Rules)
 	}
-	for i, cidr := range strategy.BuiltinRuleCIDRs {
-		if pc.Rules[i] != "IP-CIDR,"+cidr+",DIRECT" {
-			t.Fatalf("rule[%d] = %q", i, pc.Rules[i])
-		}
-	}
-	if pc.Rules[6] != "GEOSITE,cn,DIRECT" || pc.Rules[7] != "GEOIP,cn,DIRECT" {
-		t.Fatalf("geo rules = %v", pc.Rules[6:])
-	}
-	// The built-in rule strategy routes the built-in rule sets: ads reject,
-	// AI and streaming through the fallback chain.
-	if got := pc.Rules[8 : len(pc.Rules)-1]; len(got) != 3 ||
-		got[0] != "RULE-SET,builtin:ads,REJECT" ||
+	if got := pc.Rules[:3]; got[0] != "RULE-SET,builtin:ads,REJECT" ||
 		got[1] != "RULE-SET,builtin:ai,故障转移" ||
 		got[2] != "RULE-SET,builtin:streaming,故障转移" {
 		t.Fatalf("rule set rules = %v", got)
+	}
+	base := 3
+	for i, cidr := range strategy.BuiltinRuleCIDRs {
+		if pc.Rules[base+i] != "IP-CIDR,"+cidr+",DIRECT" {
+			t.Fatalf("rule[%d] = %q", base+i, pc.Rules[base+i])
+		}
+	}
+	geoStart := base + len(strategy.BuiltinRuleCIDRs)
+	if pc.Rules[geoStart] != "GEOSITE,cn,DIRECT" || pc.Rules[geoStart+1] != "GEOIP,cn,DIRECT" {
+		t.Fatalf("geo rules = %v", pc.Rules[geoStart:])
 	}
 	if pc.Rules[len(pc.Rules)-1] != "MATCH,故障转移" || res.Final != "故障转移" {
 		t.Fatalf("final rule = %q / %q", pc.Rules[len(pc.Rules)-1], res.Final)
@@ -199,7 +200,8 @@ func TestCompileBuiltinRuleStrategy(t *testing.T) {
 	}
 
 	// Compiled rule mapping keeps one entry per line pointing at the rule.
-	if res.Rules[0].RuleID != "r_lan" || res.Rules[6].RuleID != "r_geosite_cn" || res.Rules[7].RuleID != "r_geoip_cn" {
+	if res.Rules[0].RuleID != "r_rs_ads" || res.Rules[3].RuleID != "r_lan" ||
+		res.Rules[9].RuleID != "r_geosite_cn" || res.Rules[10].RuleID != "r_geoip_cn" {
 		t.Fatalf("rule mapping = %+v", res.Rules)
 	}
 

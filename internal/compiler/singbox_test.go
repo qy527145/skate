@@ -119,24 +119,25 @@ func TestCompileSingBoxBuiltinRule(t *testing.T) {
 	if probeRule["outbound"] != singbox.ProbeGroupName {
 		t.Fatalf("first route rule = %#v", probeRule)
 	}
-	lanRule := rules[1].(map[string]any)
-	if _, ok := lanRule["ip_cidr"]; !ok || lanRule["outbound"] != "direct" {
-		t.Fatalf("lan rule = %#v", lanRule)
-	}
-	geoSiteRule := rules[2].(map[string]any)
-	if _, ok := geoSiteRule["rule_set"]; !ok || geoSiteRule["outbound"] != "direct" {
-		t.Fatalf("geosite rule = %#v", geoSiteRule)
-	}
-	// Built-in rule sets: ads reject, AI and streaming through 故障转移.
-	adsRule := rules[4].(map[string]any)
+	// Built-in rule sets come before the CN direct rules so they are not
+	// shadowed: ads reject, AI and streaming through 故障转移.
+	adsRule := rules[1].(map[string]any)
 	if adsRule["action"] != "reject" || adsRule["rule_set"] == nil {
 		t.Fatalf("ads rule = %#v", adsRule)
 	}
 	for i, name := range []string{"ai", "streaming"} {
-		rsRule := rules[5+i].(map[string]any)
+		rsRule := rules[2+i].(map[string]any)
 		if rsRule["outbound"] != "故障转移" || rsRule["rule_set"] == nil {
 			t.Fatalf("%s rule = %#v", name, rsRule)
 		}
+	}
+	lanRule := rules[4].(map[string]any)
+	if _, ok := lanRule["ip_cidr"]; !ok || lanRule["outbound"] != "direct" {
+		t.Fatalf("lan rule = %#v", lanRule)
+	}
+	geoSiteRule := rules[5].(map[string]any)
+	if _, ok := geoSiteRule["rule_set"]; !ok || geoSiteRule["outbound"] != "direct" {
+		t.Fatalf("geosite rule = %#v", geoSiteRule)
 	}
 	if route["final"] != res.Final || res.Final == "" {
 		t.Fatalf("final = %#v / %q", route["final"], res.Final)

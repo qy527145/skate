@@ -81,7 +81,7 @@ func builtinRuleStrategy() model.Strategy {
 	return model.Strategy{
 		ID:          BuiltinRuleID,
 		Name:        "规则",
-		Description: "广告拦截、局域网与国内地址直连，AI 服务与流媒体走故障转移，其余流量使用自动选择。",
+		Description: "广告拦截、AI 服务与流媒体走故障转移，局域网与国内地址直连，其余流量使用自动选择。",
 		Builtin:     true,
 		// The strategy carries the full closure of the groups it references:
 		// the fallback chain has to resolve its sources (and their members)
@@ -99,25 +99,12 @@ func builtinRuleStrategy() model.Strategy {
 					Sources:     []string{BuiltinAllGroupID, BuiltinHKGroupID, BuiltinJPGroupID, BuiltinUSGroupID},
 				}},
 		},
+		// Rule order matters: a direct rule that matches first shadows
+		// everything after it. Specific intents (reject ads, AI/streaming
+		// through the proxy) must come before the broad CN direct rules,
+		// otherwise a domain that also appears in a CN list (for example
+		// a domestic CDN host under an AI domain) would go direct.
 		Rules: []model.Rule{
-			{
-				ID:      "r_lan",
-				Enabled: true,
-				Match:   model.Match{Type: model.MatchIPCIDR, Values: append([]string(nil), BuiltinRuleCIDRs...)},
-				Action:  model.Action{Type: model.ActionDirect},
-			},
-			{
-				ID:      "r_geosite_cn",
-				Enabled: true,
-				Match:   model.Match{Type: model.MatchGeoSite, Value: "cn"},
-				Action:  model.Action{Type: model.ActionDirect},
-			},
-			{
-				ID:      "r_geoip_cn",
-				Enabled: true,
-				Match:   model.Match{Type: model.MatchGeoIP, Value: "cn"},
-				Action:  model.Action{Type: model.ActionDirect},
-			},
 			{
 				ID:      "r_rs_ads",
 				Enabled: true,
@@ -135,6 +122,24 @@ func builtinRuleStrategy() model.Strategy {
 				Enabled: true,
 				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:streaming"},
 				Action:  model.Action{Type: model.ActionProxy, GroupID: BuiltinFallbackGroupID},
+			},
+			{
+				ID:      "r_lan",
+				Enabled: true,
+				Match:   model.Match{Type: model.MatchIPCIDR, Values: append([]string(nil), BuiltinRuleCIDRs...)},
+				Action:  model.Action{Type: model.ActionDirect},
+			},
+			{
+				ID:      "r_geosite_cn",
+				Enabled: true,
+				Match:   model.Match{Type: model.MatchGeoSite, Value: "cn"},
+				Action:  model.Action{Type: model.ActionDirect},
+			},
+			{
+				ID:      "r_geoip_cn",
+				Enabled: true,
+				Match:   model.Match{Type: model.MatchGeoIP, Value: "cn"},
+				Action:  model.Action{Type: model.ActionDirect},
 			},
 		},
 		Final: model.Action{Type: model.ActionProxy, GroupID: BuiltinFallbackGroupID},
