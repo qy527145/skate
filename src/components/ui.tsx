@@ -77,16 +77,19 @@ const TONE_BADGE: Record<Tone, string> = {
 export function Badge({
   tone = "neutral",
   dot,
+  title,
   children,
   className,
 }: {
   tone?: Tone;
   dot?: boolean;
+  title?: string;
   children: ReactNode;
   className?: string;
 }) {
   return (
     <span
+      title={title}
       className={cn(
         "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none",
         TONE_BADGE[tone],

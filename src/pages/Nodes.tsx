@@ -25,6 +25,7 @@ import {
 import { t, useT } from "../lib/i18n";
 import { useNodes, type TestKind } from "../stores/useNodes";
 import { errorMessage, formatBytes, formatMbps, formatTime, latencyClass, speedClass } from "../lib/format";
+import { primaryDelay } from "../lib/latency";
 import { protocolLabel } from "../lib/strategy";
 
 const KIND_LABEL: Record<TestKind, string> = {
@@ -35,17 +36,6 @@ const KIND_LABEL: Record<TestKind, string> = {
 
 type SortKey = "default" | "delay" | "speed";
 type StatusFilter = "all" | "enabled" | "disabled";
-
-/** The primary latency shown on a row: real delay test first, then TCP. */
-function primaryDelay(test?: Record<string, NodeTest>): { ms: number; value: number; error: string; kind: "delay" | "tcping" } | null {
-  const d = test?.delay;
-  const tc = test?.tcping;
-  if (d && !d.error && d.value > 0) return { ms: Math.round(d.value), value: d.value, error: "", kind: "delay" };
-  if (tc && !tc.error && tc.value > 0) return { ms: Math.round(tc.value), value: tc.value, error: "", kind: "tcping" };
-  const failed = d?.error || tc?.error;
-  if (!failed) return null;
-  return { ms: Infinity, value: Number.POSITIVE_INFINITY, error: failed, kind: d?.error ? "delay" : "tcping" };
-}
 
 /**
  * Sort rank for a node: smaller is better.
@@ -94,7 +84,7 @@ function RowStatus({ test }: { test?: Record<string, NodeTest> }) {
         title={primary.error}
       >
         <Icon name="alert" className="size-3" />
-        {t("超时")}
+        {primary.error === "超时" ? t("超时") : t("失败")}
       </span>
     );
   }

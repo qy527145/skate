@@ -34,6 +34,7 @@ import {
 import type { PageId } from "../components/Sidebar";
 import { useRuntime } from "../stores/useRuntime";
 import { errorMessage, formatBytes, formatRate, formatTime } from "../lib/format";
+import { primaryDelay } from "../lib/latency";
 import { t, useT } from "../lib/i18n";
 
 const GROUP_TYPE_LABEL: Record<string, string> = {
@@ -51,20 +52,21 @@ function kindOfGroup(g: GroupView): "select" | "auto" | "fallback" {
   return "select";
 }
 
-function DelayBadge({ test }: { test?: NodeTest }) {
-  if (!test) return null;
-  if (test.error) {
+function DelayBadge({ test }: { test?: Record<string, NodeTest> }) {
+  const primary = primaryDelay(test);
+  if (!primary) return null;
+  if (primary.ms === Infinity) {
     return (
-      <Badge tone="danger" className="rounded-md px-1.5 py-0 text-[10px]">
+      <Badge tone="danger" className="rounded-md px-1.5 py-0 text-[10px]" title={primary.error}>
         {t("失败")}
       </Badge>
     );
   }
-  if (!(test.value > 0)) return null;
-  const tone = test.value <= 200 ? "ok" : test.value <= 500 ? "warn" : "danger";
+  const tone = primary.value <= 200 ? "ok" : primary.value <= 500 ? "warn" : "danger";
+  const title = `${t(primary.kind === "delay" ? "延迟测试" : "TCP 测活")} ${primary.ms} ms`;
   return (
-    <Badge tone={tone} className="rounded-md px-1.5 py-0 font-mono text-[10px] tabular-nums">
-      {Math.round(test.value)} ms
+    <Badge tone={tone} className="rounded-md px-1.5 py-0 font-mono text-[10px] tabular-nums" title={title}>
+      {primary.ms} ms
     </Badge>
   );
 }
@@ -98,7 +100,7 @@ function GroupRow({
         <span className="inline-flex min-w-0 items-center gap-2 text-[12px] text-muted">
           <span className="text-[11px] text-faint">{t("当前")}</span>
           <span className="max-w-64 truncate font-medium text-fg">{group.now || "—"}</span>
-          <DelayBadge test={tests[group.nowNodeId ?? ""]?.delay} />
+          <DelayBadge test={tests[group.nowNodeId ?? ""]} />
         </span>
       </li>
     );
@@ -108,7 +110,7 @@ function GroupRow({
     .map((m) => ({
       id: m.nodeId ?? "",
       name: m.name,
-      meta: <DelayBadge test={tests[m.nodeId ?? ""]?.delay} />,
+      meta: <DelayBadge test={tests[m.nodeId ?? ""]} />,
     }));
   const currentName = group.now || members.find((m) => m.nodeId === group.nowNodeId)?.name || "";
   return (
@@ -137,7 +139,7 @@ function GroupRow({
               <span className="flex min-w-0 flex-1 items-center gap-2">
                 {pendingNodeId ? <Spinner className="size-3.5 shrink-0" /> : null}
                 <span className="truncate">{currentName || "—"}</span>
-                <DelayBadge test={tests[group.nowNodeId ?? ""]?.delay} />
+                <DelayBadge test={tests[group.nowNodeId ?? ""]} />
               </span>
               <Icon name="chevronDown" className="size-3.5 shrink-0 text-muted" />
             </>
