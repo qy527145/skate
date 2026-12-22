@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync/atomic"
 	"time"
@@ -40,6 +41,15 @@ func main() {
 		return
 	}
 
+	dataDir, err := skateDataDir()
+	if err != nil {
+		log.Fatalf("resolve data dir: %v", err)
+	}
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		log.Fatalf("create data dir: %v", err)
+	}
+	mygo.App.SetPath(mygo.PathUserData, dataDir)
+
 	core := app.NewCore("")
 	mygo.Bind(app.NewAppService(core))
 	mygo.Bind(app.NewSettingsService(core))
@@ -72,10 +82,6 @@ func main() {
 	})
 
 	mygo.App.WhenReady(func() {
-		dataDir, err := mygo.App.Path(mygo.PathUserData)
-		if err != nil {
-			log.Fatalf("resolve data dir: %v", err)
-		}
 		core.SetDataDir(dataDir)
 		if err := core.Open(); err != nil {
 			log.Printf("open store: %v", err)
@@ -397,4 +403,14 @@ func registerShortcuts(runtimeSvc *app.RuntimeService, settings *app.SettingsSer
 	}); err != nil {
 		log.Printf("register shortcut toggle system proxy: %v", err)
 	}
+}
+
+// skateDataDir returns the directory holding all skate data. Development and
+// installed builds share it, so settings and data carry across either.
+func skateDataDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".skate"), nil
 }
