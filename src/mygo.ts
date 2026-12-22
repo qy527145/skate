@@ -9,6 +9,39 @@ export interface Action {
   groupId?: string;
 }
 
+/**
+ * AddNodeRequest is the typed form used by the manual add-node dialog. Only
+ * fields applicable to Protocol are read; empty optional fields are omitted.
+ */
+export interface AddNodeRequest {
+  name: string;
+  protocol: string;
+  server: string;
+  port: number;
+  uuid?: string;
+  password?: string;
+  username?: string;
+  method?: string;
+  flow?: string;
+  alterId?: number;
+  security?: string;
+  plugin?: string;
+  pluginOpts?: string;
+  transport?: string;
+  host?: string;
+  path?: string;
+  serviceName?: string;
+  mode?: string;
+  tls?: boolean;
+  sni?: string;
+  insecure?: boolean;
+  fingerprint?: string;
+  alpn?: string;
+  publicKey?: string;
+  shortId?: string;
+  spiderX?: string;
+}
+
 export interface CAStatus {
   supported: boolean;
   certPath?: string;
@@ -667,6 +700,12 @@ export const SettingsService = {
 
 /** NodesService manages subscriptions, nodes and their connectivity tests. */
 export const NodesService = {
+  /**
+   * AddNode validates a typed node definition from the manual form and saves it
+   * as a standalone (subscription-less) node. It reuses ImportLinks' storage
+   * path so fingerprint de-duplication and hot reload behave the same.
+   */
+  addNode: bind<[AddNodeRequest], Node>("NodesService.AddNode", (req: AddNodeRequest) => [req]),
   /**
    * AddSubscription fetches the URL, parses it and saves the subscription and
    * its nodes after a successful parse.

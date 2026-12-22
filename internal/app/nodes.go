@@ -567,7 +567,168 @@ func (s *NodesService) ImportLinks(text string) (PreviewResult, error) {
 	if err := tx.Commit(); err != nil {
 		return PreviewResult{}, err
 	}
+	s.reloadAfterNodeChange()
 	return PreviewResult{Format: "links", Nodes: res.Nodes, Errors: res.Errors}, nil
+}
+
+// AddNodeRequest is the typed form used by the manual add-node dialog. Only
+// fields applicable to Protocol are read; empty optional fields are omitted.
+type AddNodeRequest struct {
+	Name      string `json:"name"`
+	Protocol  string `json:"protocol"`
+	Server    string `json:"server"`
+	Port      int    `json:"port"`
+	UUID      string `json:"uuid,omitempty"`
+	Password  string `json:"password,omitempty"`
+	Username  string `json:"username,omitempty"`
+	Method    string `json:"method,omitempty"`
+	Flow      string `json:"flow,omitempty"`
+	AlterID   int    `json:"alterId,omitempty"`
+	Security  string `json:"security,omitempty"`
+	Plugin    string `json:"plugin,omitempty"`
+	PluginOpt string `json:"pluginOpts,omitempty"`
+	Transport string `json:"transport,omitempty"`
+	Host      string `json:"host,omitempty"`
+	Path      string `json:"path,omitempty"`
+	Service   string `json:"serviceName,omitempty"`
+	Mode      string `json:"mode,omitempty"`
+	TLS       bool   `json:"tls,omitempty"`
+	SNI       string `json:"sni,omitempty"`
+	Insecure  bool   `json:"insecure,omitempty"`
+	FP        string `json:"fingerprint,omitempty"`
+	ALPN      string `json:"alpn,omitempty"`
+	PublicKey string `json:"publicKey,omitempty"`
+	ShortID   string `json:"shortId,omitempty"`
+	SpiderX   string `json:"spiderX,omitempty"`
+}
+
+// AddNode validates a typed node definition from the manual form and saves it
+// as a standalone (subscription-less) node. It reuses ImportLinks' storage
+// path so fingerprint de-duplication and hot reload behave the same.
+func (s *NodesService) AddNode(req AddNodeRequest) (node.Node, error) {
+	proto := strings.ToLower(strings.TrimSpace(req.Protocol))
+	switch proto {
+	case "socks5":
+		proto = node.ProtoSocks
+	case "hy2":
+		proto = node.ProtoHysteria2
+	}
+	server := strings.TrimSpace(req.Server)
+	if server == "" {
+		return node.Node{}, errors.New("服务器地址不能为空")
+	}
+	if req.Port <= 0 || req.Port > 65535 {
+		return node.Node{}, errors.New("端口需在 1-65535 之间")
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = server
+	}
+	n := node.Node{
+		Name:      name,
+		Protocol:  proto,
+		Server:    server,
+		Port:      req.Port,
+		UUID:      strings.TrimSpace(req.UUID),
+		Password:  req.Password,
+		Method:    strings.TrimSpace(req.Method),
+		Flow:      strings.TrimSpace(req.Flow),
+		AlterID:   req.AlterID,
+		Security:  strings.TrimSpace(req.Security),
+		Plugin:    strings.TrimSpace(req.Plugin),
+		PluginOpt: strings.TrimSpace(req.PluginOpt),
+		Transport: node.Transport{
+			Type:        strings.ToLower(strings.TrimSpace(req.Transport)),
+			Host:        strings.TrimSpace(req.Host),
+			Path:        strings.TrimSpace(req.Path),
+			ServiceName: strings.TrimSpace(req.Service),
+			Mode:        strings.TrimSpace(req.Mode),
+		},
+		TLS: node.TLS{
+			Enabled:     req.TLS,
+			SNI:         strings.TrimSpace(req.SNI),
+			Insecure:    req.Insecure,
+			Fingerprint: strings.TrimSpace(req.FP),
+			PublicKey:   strings.TrimSpace(req.PublicKey),
+			ShortID:     strings.TrimSpace(req.ShortID),
+			SpiderX:     strings.TrimSpace(req.SpiderX),
+		},
+		UDP:     true,
+		Enabled: true,
+	}
+	if alpn := strings.TrimSpace(req.ALPN); alpn != "" {
+		for _, part := range strings.Split(alpn, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				n.TLS.ALPN = append(n.TLS.ALPN, p)
+			}
+		}
+	}
+	if strings.TrimSpace(req.Username) != "" || req.Password != "" {
+		if n.Extra == nil {
+			n.Extra = map[string]any{}
+		}
+		if u := strings.TrimSpace(req.Username); u != "" {
+			n.Extra["username"] = u
+		}
+	}
+	if err := n.Validate(); err != nil {
+		return node.Node{}, addNodeError(err)
+	}
+	if err := validateNodeTransport(n); err != nil {
+		return node.Node{}, err
+	}
+	switch proto {
+	case node.ProtoSS:
+		if n.Plugin != "" && n.Plugin != "obfs-local" && n.Plugin != "simple-obfs" && n.Plugin != "v2ray-plugin" {
+			return node.Node{}, fmt.Errorf("不支持的 Shadowsocks 插件 %q", n.Plugin)
+		}
+	case node.ProtoVLESS, node.ProtoVMess, node.ProtoTrojan, node.ProtoSocks, node.ProtoHTTP, node.ProtoHysteria2, node.ProtoTUIC, node.ProtoAnyTLS:
+		if n.Transport.Type != "" && (proto == node.ProtoSocks || proto == node.ProtoHTTP || proto == node.ProtoHysteria2 || proto == node.ProtoTUIC || proto == node.ProtoAnyTLS) {
+			return node.Node{}, fmt.Errorf("%s 节点不支持自定义传输方式", proto)
+		}
+	}
+	fp := n.ComputeFingerprint()
+	n.Fingerprint = fp
+	st, err := s.core.db()
+	if err != nil {
+		return node.Node{}, err
+	}
+	now := time.Now().Unix()
+	var exists string
+	err = st.DB().QueryRow(`SELECT id FROM nodes WHERE fingerprint=? AND subscription_id=''`, fp).Scan(&exists)
+	if err == nil {
+		return node.Node{}, errors.New("已存在相同的手动节点")
+	}
+	n.ID = newID("n")
+	n.Enabled = true
+	if _, err := st.DB().Exec(`INSERT INTO nodes(id,subscription_id,fingerprint,name,protocol,server,port,enabled,data,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		n.ID, "", fp, n.Name, n.Protocol, n.Server, n.Port, 1, mustJSON(n), now, now); err != nil {
+		return node.Node{}, err
+	}
+	s.reloadAfterNodeChange()
+	return n, nil
+}
+
+func addNodeError(err error) error {
+	msg := err.Error()
+	switch {
+	case msg == "node name is required":
+		return errors.New("节点名称不能为空")
+	case msg == "server address is required":
+		return errors.New("服务器地址不能为空")
+	case strings.HasPrefix(msg, "port "):
+		return errors.New("端口需在 1-65535 之间")
+	case strings.HasSuffix(msg, "node needs cipher and password"):
+		return errors.New("Shadowsocks 节点需要填写加密方式和密码")
+	case strings.HasSuffix(msg, "node needs a UUID"):
+		return errors.New("该协议需要填写 UUID")
+	case strings.HasSuffix(msg, "node needs a password"):
+		return errors.New("该协议需要填写密码")
+	case strings.HasSuffix(msg, "node needs a UUID or password"):
+		return errors.New("TUIC 节点需要填写 UUID 或密码")
+	default:
+		return err
+	}
 }
 
 // DeleteSubscription removes a subscription and its nodes.
