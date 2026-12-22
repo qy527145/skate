@@ -13,7 +13,7 @@ import {
 import { ActionEditor, MatchEditor } from "./RuleEditors";
 import { Modal } from "./Modal";
 import { Icon } from "./Icon";
-import { Badge, Select, Spinner, cn, inputCls, primaryBtnCls, smBtn, smallBtnCls, type Tone } from "./ui";
+import { Badge, Select, Spinner, cn, inputCls, primaryBtnCls, smallBtnCls, type Tone } from "./ui";
 import { describeRule, localID, type GroupRef } from "../lib/strategy";
 import { errorMessage } from "../lib/format";
 import { localizeRuleText, t } from "../lib/i18n";
@@ -552,7 +552,7 @@ export function RuleTestPanel({
 
   return (
     <section className="relative min-w-0 rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
-      <div className="p-4 sm:p-5">
+      <div className="p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg border border-cyan/25 bg-cyan/10 text-cyan">
@@ -584,14 +584,14 @@ export function RuleTestPanel({
               onChange={(e) => setInput(e.target.value)}
               placeholder={t("例如 example.com、https://a.example.com:8443/path、1.2.3.4:443")}
               aria-label={t("规则测试输入")}
-              className={cn(inputCls, "h-10 pl-9 font-mono text-[13px]")}
+              className={cn(inputCls, "h-9 py-0 pl-9 font-mono text-[13px]")}
             />
           </div>
           <Select value={network} onChange={(e) => setNetwork(e.target.value)} aria-label={t("网络类型")} className="w-20">
             <option value="tcp">TCP</option>
             <option value="udp">UDP</option>
           </Select>
-          <label className="flex items-center gap-1.5 text-[12px] text-muted">
+          <label className="flex h-9 items-center gap-1.5 text-[12px] text-muted">
             <input
               type="checkbox"
               checked={resolve}
@@ -600,7 +600,7 @@ export function RuleTestPanel({
             />
             {t("解析域名后匹配 IP 规则")}
           </label>
-          <button type="submit" disabled={testDisabled} className={cn(primaryBtnCls, "h-10 px-4")}>
+          <button type="submit" disabled={testDisabled} className={cn(primaryBtnCls, "px-4")}>
             {testing ? <Spinner className="size-3.5 border-white/40 border-t-white" /> : <Icon name="play" className="size-3.5" />}
             {testing ? t("测试中…") : t("测试")}
           </button>
@@ -700,9 +700,9 @@ export function RuleTestPanel({
                 type="button"
                 onClick={() => setDrawerOpen(true)}
                 disabled={!!validation && validation.errors.some((e) => e.section === "general")}
-                className={cn(smallBtnCls, smBtn)}
+                className={smallBtnCls}
               >
-                <Icon name="plus" className="size-3" />
+                <Icon name="plus" className="size-3.5" />
                 {t("结果不对？添加为规则")}
               </button>
             </div>
