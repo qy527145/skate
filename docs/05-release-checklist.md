@@ -7,7 +7,7 @@
 - [ ] `CGO_ENABLED=0 go test ./...` 全部通过
 - [ ] `go vet ./...` 与 `bun x mygo vet .` 无输出
 - [ ] `bun run typecheck` 与 `bun run build:web` 通过
-- [ ] `bun run build` 生成应用包，版本信息显示为 0.7.1，且 `go version -m` 的关键构建标记包含 `with_quic`、`with_utls`、`with_gvisor`、`with_tailscale`、`with_grpc`、`with_naive_outbound`
+- [ ] `bun run build` 生成应用包，版本信息显示为 0.1.0，且 `go version -m` 的关键构建标记包含 `with_quic`、`with_utls`、`with_gvisor`、`with_tailscale`、`with_grpc`、`with_naive_outbound`
 
 ## 基础体验
 
