@@ -538,6 +538,15 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 	if err != nil {
 		return nil, err
 	}
+	if dnsBlock != nil && opts.DNSIPv4Only {
+		// The host has no globally routable IPv6. Domestic DoT still answers
+		// AAAA for direct domains under TUN (and for node domains in port
+		// mode), and clients then prefer an address this machine cannot
+		// reach; sing-box's own direct dials fail with "no route to host"
+		// too. Answer AAAA with an empty response instead, matching mihomo's
+		// dns.ipv6: false.
+		dnsBlock["strategy"] = "ipv4_only"
+	}
 	if dnsWarn != "" {
 		res.Warnings = append(res.Warnings, dnsWarn)
 	}

@@ -572,6 +572,60 @@ func readSystemDNSServers() []string {
 	return servers
 }
 
+// hostHasGlobalIPv6 reports whether any up, non-loopback interface owns a
+// globally routable IPv6 address. The common macOS setup only has a
+// link-local address on en0: DNS answers still carry AAAA records, clients
+// prefer them, and direct dials fail with "no route to host". Only when a
+// real global address exists should the kernel keep answering AAAA.
+func hostHasGlobalIPv6() bool {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return false
+	}
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		if hasGlobalIPv6Addr(addrs) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasGlobalIPv6Addr reports whether addrs contains a usable global IPv6
+// address: not IPv4, loopback, unspecified, link-local, multicast or
+// unique-local (fc00::/7, which covers sing-box's own TUN address).
+func hasGlobalIPv6Addr(addrs []net.Addr) bool {
+	for _, addr := range addrs {
+		var ip net.IP
+		switch v := addr.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		default:
+			continue
+		}
+		if ip == nil || ip.To4() != nil || ip.IsLoopback() || ip.IsUnspecified() {
+			continue
+		}
+		if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+			ip.IsInterfaceLocalMulticast() || ip.IsMulticast() {
+			continue
+		}
+		if len(ip) == net.IPv6len && ip[0]&0xfe == 0xfc {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 // compileStrategy loads a strategy and its persisted selections and
 // compiles it into a kernel configuration bound to the given ports.
 func (r *runtimeManager) compileStrategy(strategyID string, mixedPort, probePort int) (*compiler.Result, model.Strategy, error) {
@@ -600,22 +654,23 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 	}
 	ruleSets := compiler.RuleSetFilesFor(row.Data, allRuleSets)
 	res, err := compiler.CompileStrategy(row.Data, nodes, compiler.Options{
-		MixedPort:  mixedPort,
-		ProbePort:  probePort,
-		Controller: r.ctrlAddr,
-		Secret:     r.secret,
-		TestURL:    r.testURL(),
-		LogLevel:   r.logLevel(),
-		DNS:        r.core.dnsConfig(),
-		SystemDNS:  r.systemDNSUpstreams(),
-		Selections: sel,
-		Kernel:     kernel,
-		TUN:        tun,
-		Capture:    capture,
-		AllowLan:   r.core.allowLanSetting(),
-		GeoDir:     filepath.Join(base, "singbox", "geo"),
-		RuleSetDir: filepath.Join(base, "singbox", "rulesets"),
-		RuleSets:   ruleSets,
+		MixedPort:   mixedPort,
+		ProbePort:   probePort,
+		Controller:  r.ctrlAddr,
+		Secret:      r.secret,
+		TestURL:     r.testURL(),
+		LogLevel:    r.logLevel(),
+		DNS:         r.core.dnsConfig(),
+		SystemDNS:   r.systemDNSUpstreams(),
+		DNSIPv4Only: !hostHasGlobalIPv6(),
+		Selections:  sel,
+		Kernel:      kernel,
+		TUN:         tun,
+		Capture:     capture,
+		AllowLan:    r.core.allowLanSetting(),
+		GeoDir:      filepath.Join(base, "singbox", "geo"),
+		RuleSetDir:  filepath.Join(base, "singbox", "rulesets"),
+		RuleSets:    ruleSets,
 	})
 	if err != nil {
 		return nil, model.Strategy{}, err

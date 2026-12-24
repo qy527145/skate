@@ -62,6 +62,21 @@ func TestDNSPresets(t *testing.T) {
 		t.Fatalf("custom fallback = %+v", custom["fallback"])
 	}
 
+	// Every preset suppresses AAAA answers: a host without global IPv6 must
+	// never be handed addresses it cannot dial.
+	for name, block := range map[string]map[string]any{
+		"system":          sys,
+		"system-tun":      sysTun,
+		"anti-poison":     anti,
+		"anti-poison-tun": antiTun,
+		"custom":          custom,
+		"custom-tun":      customTun,
+	} {
+		if block["ipv6"] != false {
+			t.Fatalf("%s: ipv6 = %v, want false", name, block["ipv6"])
+		}
+	}
+
 	bad := []*DNSConfig{
 		{Preset: "custom"},
 		{Preset: "custom", Nameservers: []string{"ftp://bad"}},

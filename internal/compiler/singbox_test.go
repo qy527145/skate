@@ -465,6 +465,44 @@ func TestCompileSingBoxDNS(t *testing.T) {
 	}
 }
 
+// TestCompileSingBoxDNSIPv4Only covers hosts without a global IPv6 address:
+// AAAA answers must be suppressed so clients do not dial addresses the
+// machine cannot reach. Hosts with working IPv6 keep the answers.
+func TestCompileSingBoxDNSIPv4Only(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
+	for _, tc := range []struct {
+		name         string
+		tun          bool
+		preset       string
+		ipv4Only     bool
+		wantStrategy string
+	}{
+		{"tun-anti-poison-no-ipv6", true, "anti-poison", true, "ipv4_only"},
+		{"tun-system-no-ipv6", true, "system", true, "ipv4_only"},
+		{"port-anti-poison-no-ipv6", false, "anti-poison", true, "ipv4_only"},
+		{"tun-anti-poison-ipv6-capable", true, "anti-poison", false, ""},
+		{"port-system-ipv6-capable", false, "system", false, ""},
+	} {
+		opts := singBoxOpts(t)
+		opts.TUN = tc.tun
+		opts.DNS = &DNSConfig{Preset: tc.preset}
+		opts.DNSIPv4Only = tc.ipv4Only
+		res, err := CompileStrategy(st, testNodes(), opts)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		root := parseSingBoxJSON(t, res.Config)
+		dns, ok := root["dns"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s: missing dns block", tc.name)
+		}
+		got, _ := dns["strategy"].(string)
+		if got != tc.wantStrategy {
+			t.Fatalf("%s: dns.strategy = %q, want %q", tc.name, got, tc.wantStrategy)
+		}
+	}
+}
+
 func TestCompileSingBoxNodeDomainResolverAndAntiPoisonFallback(t *testing.T) {
 	st, _ := strategy.Builtin(strategy.BuiltinGlobalID)
 

@@ -37,6 +37,11 @@ type Options struct {
 	Kernel string
 	// TUN enables a TUN inbound that captures all system traffic.
 	TUN bool
+	// DNSIPv4Only suppresses AAAA answers when the host has no globally
+	// routable IPv6 address. Clients otherwise prefer AAAA records the
+	// machine cannot reach, and every direct connection fails with
+	// "no route to host". Mirrors mihomo's dns.ipv6: false.
+	DNSIPv4Only bool
 	// Capture enables mitmproxy capture for TCP traffic entering through the
 	// TUN inbound and the mixed proxy port. Nil disables capture.
 	Capture *CaptureConfig

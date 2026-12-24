@@ -79,6 +79,8 @@ sing-box 的可选能力通过 Go 构建标记开启，标记列表维护在 `sc
 
 sing-box 下所有带域名的节点出站都会固定 `domain_resolver` 指向 DNS 块中的本地/加密上游（优先 `local`，其次 UDP/TCP 上游，再次 `final` 的 DoT/DoH；不指向 fake-ip）。否则节点服务器域名会走 DNS 块的 `final`；防污染预设下 `final` 是 DoH，在拦截或阻断 DoH 的网络里会直接解析失败，导致所有节点不可用。
 
+编译时先探测本机是否存在全局 IPv6 地址（`internal/app/runtime.go` 的 `hostHasGlobalIPv6`：跳过 loopback、link-local、组播与 `fc00::/7` ULA）。没有全局 IPv6 时给 sing-box 的 DNS 块加 `strategy: ipv4_only`，AAAA 查询返回空应答，等价于 mihomo 的 `dns.ipv6: false`。否则国内 DoT 仍会返回 AAAA（例如 `cdnres.115.com` 的 `2408:874f:...`），客户端优先连 IPv6，而本机没有 IPv6 出口，直连拨号报 `no route to host`，表现为只有开启 TUN 时部分地址请求失败。检测到全局 IPv6 的主机保持双栈应答。
+
 sing-box 的「系统 DNS（TUN）/防污染」预设不使用明文 UDP 53：当网关本身跑透明代理并启用 fake-ip DNS 劫持（如 OpenWrt/OpenClash）时，内核发往任意公网 DNS 的明文 53 查询都会被网关截走并返回网关自己 fake-ip 池里的地址（同一 `198.18.0.0/15` 段，TTL 1），内核会把它们误认成自己的 fake-ip 记录而报 `missing fakeip record`，国内域名的真实解析也会失效。因此真实解析统一走 DoT（`type: tls`，`server` 使用 IP 字面量、`tls.server_name` 显式指定证书域名，无需 bootstrap 解析），端口 853 不受网关 53 劫持影响。
 
 TUN + 「系统 DNS / 防污染」的 fake-ip 模式下，非直连域名的 A/AAAA 查询由 fake-ip 池应答；其它查询类型（HTTPS/SVCB/TXT 等，fake-ip 无法应答）会追加一条规则，路由到经策略默认出口代理的 DoH 服务器 `remote`（`type: https`、`detour` 为默认代理组），避免这些查询落到 `final` 的国内解析器而泄漏给本地 DNS/ISP。若策略默认出口是直连，则不生成 `remote`。
