@@ -3,6 +3,7 @@ import { NodesService, type AddNodeRequest, type PreviewResult, type Subscriptio
 import { Modal } from "./Modal";
 import { Icon } from "./Icon";
 import { Alert, Badge, Field, Segmented, cn, inputCls, primaryBtnCls, smallBtnCls } from "./ui";
+import { UserAgentField } from "./UserAgentField";
 import { t as tr, useT } from "../lib/i18n";
 import { errorMessage } from "../lib/format";
 
@@ -221,7 +222,8 @@ export function ImportDialog({
     setError(null);
     try {
       if (tab === "subscription") {
-        await NodesService.addSubscription(subName.trim() || t("订阅"), subUrl.trim(), ua.trim(), useProxy);
+        const effectiveUA = preview?.userAgent || ua.trim();
+        await NodesService.addSubscription(subName.trim() || t("订阅"), subUrl.trim(), effectiveUA, useProxy);
       } else if (tab === "manual") {
         await NodesService.addNode(manualPayload(manual));
       } else {
@@ -304,14 +306,13 @@ export function ImportDialog({
                 className={inputCls}
               />
             </Field>
-            <Field label={t("User-Agent（可选）")}>
-              <input
-                value={ua}
-                onChange={(e) => setUa(e.target.value)}
-                placeholder="clash.meta"
-                className={cn(inputCls, "font-mono text-[12px]")}
-              />
-            </Field>
+            <UserAgentField
+              value={ua}
+              onChange={(v) => {
+                setUa(v);
+                resetPreview();
+              }}
+            />
           </div>
           <label className="flex items-center gap-2 text-[12px] text-muted">
             <input
@@ -355,6 +356,9 @@ export function ImportDialog({
           <span className="text-[12px] text-muted">
             {t("格式：{format} · 识别 {n} 个节点", { format: preview.format, n: preview.nodes.length })}
           </span>
+        )}
+        {tab === "subscription" && preview?.userAgent && (
+          <Badge tone="accent">{t("使用 UA：{ua}", { ua: preview.userAgent })}</Badge>
         )}
         {preview && preview.errors.length > 0 && (
           <Badge tone="warn">

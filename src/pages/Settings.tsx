@@ -1180,7 +1180,7 @@ export function Settings() {
             }
           >
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label={t("默认 User-Agent")}>
+              <Field label={t("默认 User-Agent（自动模式下最先尝试）")}>
                 <input
                   value={form.subscriptionUserAgent}
                   onChange={(e) => setForm((f) => ({ ...f, subscriptionUserAgent: e.target.value }))}

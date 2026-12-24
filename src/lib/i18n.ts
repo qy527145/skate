@@ -152,6 +152,14 @@ const EN: Record<string, string> = {
   "已粘贴导入 {n} 个节点，{failed} 条无效": "Pasted and imported {n} nodes; {failed} invalid",
   "剪贴板中的节点已存在，未新增": "The pasted node already exists; nothing was added",
   "经本地代理拉取（需先开启代理）": "Fetch through local proxy (proxy must be running)",
+  "User-Agent": "User-Agent",
+  "自动选择（推荐）": "Auto (recommended)",
+  "自定义…": "Custom…",
+  "手动填写 User-Agent": "Enter a User-Agent",
+  "自动依次尝试常见客户端 User-Agent，成功后固定使用成功的那个。":
+    "Tries common client User-Agents in order and pins the one that works.",
+  "使用 UA：{ua}": "Using UA: {ua}",
+  "默认 User-Agent（自动模式下最先尝试）": "Default User-Agent (tried first in auto mode)",
   "订阅设置已更新": "Subscription updated",
 
   // Settings

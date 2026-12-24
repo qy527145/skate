@@ -3,6 +3,7 @@ import { NodesService, type Node as NodeModel, type NodePatch, type NodeTest, ty
 import { PageHeader } from "../components/Card";
 import { EmptyState } from "../components/EmptyState";
 import { ImportDialog } from "../components/ImportDialog";
+import { UserAgentField } from "../components/UserAgentField";
 import { ContextMenu, type MenuAction } from "../components/ContextMenu";
 import { Modal } from "../components/Modal";
 import { Toggle } from "../components/Toggle";
@@ -1307,14 +1308,7 @@ export function Nodes() {
             <Field label={t("订阅名称")}>
               <input value={editName} onChange={(e) => setEditName(e.target.value)} className={inputCls} />
             </Field>
-            <Field label={t("User-Agent（可选，默认 clash.meta）")}>
-              <input
-                value={editUA}
-                onChange={(e) => setEditUA(e.target.value)}
-                placeholder="clash.meta"
-                className={cn(inputCls, "font-mono text-[12px]")}
-              />
-            </Field>
+            <UserAgentField value={editUA} onChange={setEditUA} />
             <div className="divide-y divide-line rounded-xl border border-line bg-panel-2/30 px-3.5">
               <div className="flex items-center justify-between gap-3 py-3">
                 <div>

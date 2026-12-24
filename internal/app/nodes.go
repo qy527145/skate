@@ -47,6 +47,9 @@ type PreviewResult struct {
 	Nodes  []node.Node       `json:"nodes"`
 	Errors []node.ParseError `json:"errors"`
 	Info   subscription.Info `json:"info"`
+	// UserAgent is the concrete User-Agent that succeeded. With automatic
+	// detection the importer saves this fixed value so refreshes keep working.
+	UserAgent string `json:"userAgent,omitempty"`
 }
 
 // NodeTest is a stored test outcome for a node.
@@ -66,12 +69,13 @@ const previewTTL = 10 * time.Minute
 // preview so saving right after previewing reuses what the user confirmed
 // instead of downloading and parsing the URL a second time.
 type subscriptionPreview struct {
-	rawURL    string
-	userAgent string
-	useProxy  bool
-	info      subscription.Info
-	nodes     []node.Node
-	at        time.Time
+	rawURL            string
+	userAgent         string
+	resolvedUserAgent string
+	useProxy          bool
+	info              subscription.Info
+	nodes             []node.Node
+	at                time.Time
 }
 
 // NodesService manages subscriptions, nodes and their connectivity tests.
@@ -93,7 +97,11 @@ func (s *NodesService) peekPreview(rawURL, userAgent string, useProxy bool) (sub
 	s.previewMu.Lock()
 	defer s.previewMu.Unlock()
 	p := s.lastPreview
-	if p == nil || p.rawURL != rawURL || p.userAgent != strings.TrimSpace(userAgent) || p.useProxy != useProxy {
+	if p == nil || p.rawURL != rawURL || p.useProxy != useProxy {
+		return subscriptionPreview{}, false
+	}
+	ua := strings.TrimSpace(userAgent)
+	if p.userAgent != ua && p.resolvedUserAgent != ua {
 		return subscriptionPreview{}, false
 	}
 	if time.Since(p.at) > previewTTL {
@@ -127,17 +135,10 @@ func (s *NodesService) PreviewSubscriptionBody(body string) (PreviewResult, erro
 	return PreviewResult{Format: format, Nodes: res.Nodes, Errors: res.Errors}, nil
 }
 
-// fetchOptions resolves the effective User-Agent and optional local proxy
-// used to fetch a subscription.
-func (s *NodesService) fetchOptions(useProxy bool, userAgent string) (subscription.FetchOptions, error) {
-	ua := strings.TrimSpace(userAgent)
-	if ua == "" {
-		ua = s.core.getSetting(settingSubscriptionUA, defaultSubscriptionUA)
-	}
-	if ua == "" {
-		ua = defaultSubscriptionUA
-	}
-	opts := subscription.FetchOptions{UserAgent: ua, Timeout: 30 * time.Second}
+// fetchOptions resolves the transport options (timeout and optional local
+// proxy) used to fetch a subscription. The User-Agent is chosen per attempt.
+func (s *NodesService) fetchOptions(useProxy bool) (subscription.FetchOptions, error) {
+	opts := subscription.FetchOptions{Timeout: 30 * time.Second}
 	if useProxy {
 		st := s.core.rtm.status()
 		if !st.Running || st.MixedPort == 0 {
@@ -148,29 +149,124 @@ func (s *NodesService) fetchOptions(useProxy bool, userAgent string) (subscripti
 	return opts, nil
 }
 
+// autoUserAgent marks automatic User-Agent detection. An empty value means
+// the same thing so existing subscriptions saved without a UA opt into it.
+const autoUserAgent = "auto"
+
+func isAutoUserAgent(userAgent string) bool {
+	ua := strings.TrimSpace(userAgent)
+	return ua == "" || strings.EqualFold(ua, autoUserAgent)
+}
+
+// fetchUserAgentCandidates returns the User-Agents to try in order. An
+// explicit value is tried alone; automatic mode tries the configured default
+// first and then the mainstream client list.
+func (s *NodesService) fetchUserAgentCandidates(userAgent string) []string {
+	ua := strings.TrimSpace(userAgent)
+	if !isAutoUserAgent(ua) {
+		return []string{ua}
+	}
+	primary := strings.TrimSpace(s.core.getSetting(settingSubscriptionUA, defaultSubscriptionUA))
+	if primary == "" {
+		primary = defaultSubscriptionUA
+	}
+	return subscription.CandidateUserAgents(primary)
+}
+
+// parsedSubscription is a fetched and parsed subscription body.
+type parsedSubscription struct {
+	info      subscription.Info
+	nodes     []node.Node
+	errors    []node.ParseError
+	format    string
+	userAgent string
+}
+
+// fetchSubscription downloads and parses a subscription. In automatic mode it
+// retries with other mainstream User-Agents when the server rejects or returns
+// unparseable content, returning the UA that worked.
+func (s *NodesService) fetchSubscription(ctx context.Context, rawURL, userAgent string, useProxy bool) (parsedSubscription, error) {
+	baseOpts, err := s.fetchOptions(useProxy)
+	if err != nil {
+		return parsedSubscription{}, err
+	}
+	candidates := s.fetchUserAgentCandidates(userAgent)
+	fetchCtx := ctx
+	if len(candidates) > 1 {
+		var cancel context.CancelFunc
+		fetchCtx, cancel = context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
+	}
+	var failures []string
+	for _, ua := range candidates {
+		if fetchCtx.Err() != nil {
+			break
+		}
+		opts := baseOpts
+		opts.UserAgent = ua
+		if len(candidates) > 1 {
+			opts.Timeout = 10 * time.Second
+		}
+		fetched, ferr := subscription.Fetch(fetchCtx, rawURL, opts)
+		if ferr != nil {
+			if len(candidates) == 1 {
+				return parsedSubscription{}, ferr
+			}
+			failures = append(failures, fmt.Sprintf("%s → %s", ua, ferr))
+			continue
+		}
+		res, format, perr := subscription.DetectAndParse(fetched.Body)
+		if perr != nil {
+			if len(candidates) == 1 {
+				return parsedSubscription{}, perr
+			}
+			failures = append(failures, fmt.Sprintf("%s → %s", ua, perr))
+			continue
+		}
+		if len(res.Nodes) == 0 {
+			msg := "订阅中没有可解析的节点"
+			if len(candidates) == 1 {
+				return parsedSubscription{}, errors.New(msg)
+			}
+			failures = append(failures, fmt.Sprintf("%s → %s", ua, msg))
+			continue
+		}
+		return parsedSubscription{
+			info:      fetched.Info,
+			nodes:     res.Nodes,
+			errors:    res.Errors,
+			format:    format,
+			userAgent: ua,
+		}, nil
+	}
+	if len(failures) == 0 {
+		return parsedSubscription{}, fetchCtx.Err()
+	}
+	return parsedSubscription{}, fmt.Errorf("自动尝试 %d 个 User-Agent 均无法拉取订阅：%s", len(candidates), strings.Join(failures, "；"))
+}
+
 // PreviewSubscription fetches a subscription URL and parses it without saving.
 func (s *NodesService) PreviewSubscription(rawURL, userAgent string, useProxy bool) (PreviewResult, error) {
-	opts, err := s.fetchOptions(useProxy, userAgent)
-	if err != nil {
-		return PreviewResult{}, err
-	}
-	fetched, err := subscription.Fetch(context.Background(), rawURL, opts)
-	if err != nil {
-		return PreviewResult{}, err
-	}
-	res, format, err := subscription.DetectAndParse(fetched.Body)
+	parsed, err := s.fetchSubscription(context.Background(), rawURL, userAgent, useProxy)
 	if err != nil {
 		return PreviewResult{}, err
 	}
 	s.storePreview(&subscriptionPreview{
-		rawURL:    rawURL,
-		userAgent: strings.TrimSpace(userAgent),
-		useProxy:  useProxy,
-		info:      fetched.Info,
-		nodes:     res.Nodes,
-		at:        time.Now(),
+		rawURL:            rawURL,
+		userAgent:         strings.TrimSpace(userAgent),
+		resolvedUserAgent: parsed.userAgent,
+		useProxy:          useProxy,
+		info:              parsed.info,
+		nodes:             parsed.nodes,
+		at:                time.Now(),
 	})
-	return PreviewResult{Format: format, Nodes: res.Nodes, Errors: res.Errors, Info: fetched.Info}, nil
+	return PreviewResult{
+		Format:    parsed.format,
+		Nodes:     parsed.nodes,
+		Errors:    parsed.errors,
+		Info:      parsed.info,
+		UserAgent: parsed.userAgent,
+	}, nil
 }
 
 // ListSubscriptions returns all saved subscriptions with node counts.
@@ -370,35 +466,25 @@ func (s *NodesService) addOrUpdateSubscription(ctx context.Context, id, name, ra
 	var nodes []node.Node
 	var info subscription.Info
 	usedPreview := false
+	resolvedUA := strings.TrimSpace(userAgent)
 	if id == "" {
 		if p, ok := s.peekPreview(rawURL, userAgent, useProxy); ok {
 			nodes, info = p.nodes, p.info
+			resolvedUA = p.resolvedUserAgent
 			usedPreview = true
 		}
 	}
 	if !usedPreview {
-		fetchOpts, err := s.fetchOptions(useProxy, userAgent)
-		if err != nil {
-			return Subscription{}, err
-		}
-		fetchOpts.Timeout = 30 * time.Second
-		fetched, err := subscription.Fetch(ctx, rawURL, fetchOpts)
+		parsed, err := s.fetchSubscription(ctx, rawURL, userAgent, useProxy)
 		if err != nil {
 			if id != "" {
 				_, _ = st.DB().Exec(`UPDATE subscriptions SET last_error=? WHERE id=?`, err.Error(), id)
 			}
 			return Subscription{}, err
 		}
-		info = fetched.Info
-		res, format, err := subscription.DetectAndParse(fetched.Body)
-		_ = format
-		if err != nil {
-			if id != "" {
-				_, _ = st.DB().Exec(`UPDATE subscriptions SET last_error=? WHERE id=?`, err.Error(), id)
-			}
-			return Subscription{}, err
-		}
-		nodes = res.Nodes
+		info = parsed.info
+		nodes = parsed.nodes
+		resolvedUA = parsed.userAgent
 	}
 	if len(nodes) == 0 {
 		msg := "订阅中没有可解析的节点"
@@ -411,13 +497,13 @@ func (s *NodesService) addOrUpdateSubscription(ctx context.Context, id, name, ra
 	if id == "" {
 		id = newID("sub")
 		_, err = st.DB().Exec(`INSERT INTO subscriptions(id,name,url,enabled,user_agent,use_proxy,info,updated_at,last_error) VALUES(?,?,?,?,?,?,?,?,'')`,
-			id, name, rawURL, 1, userAgent, boolInt(useProxy), mustJSON(info), now)
+			id, name, rawURL, 1, resolvedUA, boolInt(useProxy), mustJSON(info), now)
 		if err != nil {
 			return Subscription{}, err
 		}
 	} else {
 		_, err = st.DB().Exec(`UPDATE subscriptions SET name=?, url=?, user_agent=?, use_proxy=?, info=?, updated_at=?, last_error='' WHERE id=?`,
-			name, rawURL, userAgent, boolInt(useProxy), mustJSON(info), now, id)
+			name, rawURL, resolvedUA, boolInt(useProxy), mustJSON(info), now, id)
 		if err != nil {
 			return Subscription{}, err
 		}

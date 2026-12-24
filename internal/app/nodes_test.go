@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"skate/internal/node"
@@ -479,5 +480,151 @@ func TestNodeShareLink(t *testing.T) {
 	}
 	if _, err := svc.ShareLink("missing"); err == nil {
 		t.Fatal("expected error for missing node")
+	}
+}
+
+func TestSubscriptionAutoUserAgentFallback(t *testing.T) {
+	var requests int
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests++
+		mu.Unlock()
+		if r.Header.Get("User-Agent") != "Shadowrocket/2110" {
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte("blocked"))
+			return
+		}
+		w.Write([]byte(twoLinks))
+	}))
+	defer srv.Close()
+
+	svc, _ := newTestNodesService(t)
+	preview, err := svc.PreviewSubscription(srv.URL, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.UserAgent != "Shadowrocket/2110" || len(preview.Nodes) != 2 {
+		t.Fatalf("preview = %+v", preview)
+	}
+	before := requests
+	sub, err := svc.AddSubscription("自动 UA", srv.URL, preview.UserAgent, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sub.UserAgent != "Shadowrocket/2110" || sub.NodeCount != 2 {
+		t.Fatalf("sub = %+v", sub)
+	}
+	if requests != before {
+		t.Fatalf("saving after preview should reuse it, requests %d -> %d", before, requests)
+	}
+	// Refresh uses the fixed UA that worked during import.
+	if _, err := svc.RefreshSubscription(sub.ID); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	subs, _ := svc.ListSubscriptions()
+	if len(subs) != 1 || subs[0].UserAgent != "Shadowrocket/2110" {
+		t.Fatalf("subs = %+v", subs)
+	}
+}
+
+func TestSubscriptionAutoUserAgentLiteralSentinel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("User-Agent") != "clash-verge/v1.7.7" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Write([]byte(twoLinks))
+	}))
+	defer srv.Close()
+	svc, _ := newTestNodesService(t)
+	preview, err := svc.PreviewSubscription(srv.URL, "auto", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.UserAgent != "clash-verge/v1.7.7" {
+		t.Fatalf("resolved ua = %q", preview.UserAgent)
+	}
+}
+
+func TestSubscriptionExplicitUserAgentNoFallback(t *testing.T) {
+	var requests int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.Header.Get("User-Agent") != "Shadowrocket/2110" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Write([]byte(twoLinks))
+	}))
+	defer srv.Close()
+	svc, _ := newTestNodesService(t)
+	if _, err := svc.AddSubscription("显式", srv.URL, "custom-ua/1.0", false); err == nil {
+		t.Fatal("explicit UA should not fall back")
+	}
+	if requests != 1 {
+		t.Fatalf("expected one request, got %d", requests)
+	}
+}
+
+func TestSubscriptionAutoUserAgentAllFail(t *testing.T) {
+	var requests int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte("blocked"))
+	}))
+	defer srv.Close()
+	svc, _ := newTestNodesService(t)
+	_, err := svc.PreviewSubscription(srv.URL, "", false)
+	if err == nil {
+		t.Fatal("expected error when every UA is rejected")
+	}
+	if !strings.Contains(err.Error(), "自动尝试") || !strings.Contains(err.Error(), "Shadowrocket/2110") || !strings.Contains(err.Error(), "403") {
+		t.Fatalf("error = %v", err)
+	}
+	if requests <= 1 {
+		t.Fatalf("expected retries, got %d request(s)", requests)
+	}
+}
+
+func TestSubscriptionLegacyEmptyUARefreshResolvesFixed(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Header.Get("User-Agent"))
+		mu.Unlock()
+		if r.Header.Get("User-Agent") != "Shadowrocket/2110" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Write([]byte(twoLinks))
+	}))
+	defer srv.Close()
+	svc, core := newTestNodesService(t)
+	sub, err := svc.AddSubscription("旧订阅", srv.URL, "Shadowrocket/2110", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := core.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().Exec(`UPDATE subscriptions SET user_agent='' WHERE id=?`, sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := svc.RefreshSubscription(sub.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.UserAgent != "Shadowrocket/2110" {
+		t.Fatalf("resolved UA not persisted: %+v", updated)
+	}
+	mu.Lock()
+	n := len(seen)
+	mu.Unlock()
+	if n < 3 {
+		t.Fatalf("expected auto retry then fixed refresh, saw %v", seen)
 	}
 }

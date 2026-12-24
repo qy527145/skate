@@ -368,6 +368,8 @@ export interface PreviewResult {
   nodes: Node[];
   errors: ParseError[];
   info: SubscriptionInfo;
+  /** Concrete User-Agent that succeeded; saved so refreshes keep working. */
+  userAgent?: string;
 }
 
 export interface ProxyInfo {
