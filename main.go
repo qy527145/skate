@@ -64,6 +64,7 @@ func main() {
 	mygo.Bind(app.NewCaptureService(core))
 	mygo.Bind(app.NewDiagnosticsService(core))
 	mygo.Bind(app.NewDataService(core))
+	mygo.Bind(app.NewUpdateService(core))
 	mygo.Bind(app.NewDesktopService())
 
 	var mainWin *mygo.Window

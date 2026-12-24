@@ -35,8 +35,9 @@ import {
   smallBtnCls,
   type Tone,
 } from "../components/ui";
-import { errorMessage } from "../lib/format";
+import { errorMessage, formatBytes } from "../lib/format";
 import { useT, type Lang } from "../lib/i18n";
+import { updatePercent, useUpdateStore } from "../lib/update";
 
 interface SettingsForm {
   mixedPort: string;
@@ -200,6 +201,17 @@ export function Settings() {
   const [savedDNS, setSavedDNS] = useState({ preset: "system", nameservers: "", fallback: "" });
   const [savedCapture, setSavedCapture] = useState({ processes: "", domains: "", mitmwebPath: "" });
 
+  const updateStatus = useUpdateStore((s) => s.status);
+  const updatePhase = useUpdateStore((s) => s.phase);
+  const updateInfo = useUpdateStore((s) => s.info);
+  const updateProgress = useUpdateStore((s) => s.progress);
+  const updateError = useUpdateStore((s) => s.error);
+  const loadUpdateStatus = useUpdateStore((s) => s.loadStatus);
+  const checkUpdate = useUpdateStore((s) => s.check);
+  const installUpdate = useUpdateStore((s) => s.install);
+  const setAutoCheck = useUpdateStore((s) => s.setAutoCheck);
+  const setAccel = useUpdateStore((s) => s.setAccel);
+
   const load = useCallback(async () => {
     try {
       const [all, login, inf, st] = await Promise.all([
@@ -236,6 +248,12 @@ export function Settings() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // The update card reflects the shared store: an automatic check that ran at
+  // launch may already have found a version before this page opened.
+  useEffect(() => {
+    void loadUpdateStatus();
+  }, [loadUpdateStatus]);
 
   // Keep the runtime status fresh while the page is open so capture port
   // availability (mitmproxy started/stopped) is reflected live.
@@ -1329,6 +1347,116 @@ export function Settings() {
                 {info?.dataDir && <CopyButton text={info.dataDir} label={t("复制")} />}
               </dd>
             </dl>
+
+            <div className="mt-5 rounded-xl border border-line bg-panel-2/30 p-4">
+              <div className="flex flex-wrap items-start gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-medium text-fg">{t("软件更新")}</div>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                    {updateStatus == null
+                      ? t("读取更新状态…")
+                      : !updateStatus.enabled
+                        ? t("当前构建不支持自动更新，请到 GitHub Releases 手动下载。")
+                        : updatePhase === "checking"
+                          ? t("正在检查新版本…")
+                          : updateInfo?.hasUpdate
+                            ? `${t("发现新版本")} v${updateInfo.version}`
+                            : updatePhase === "error"
+                              ? t("检查更新失败")
+                              : t("已是最新版本")}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className={smallBtnCls}
+                  disabled={
+                    !updateStatus?.enabled ||
+                    updatePhase === "checking" ||
+                    updatePhase === "downloading" ||
+                    updatePhase === "installing" ||
+                    updatePhase === "restarting"
+                  }
+                  onClick={() => void checkUpdate(true)}
+                >
+                  {updatePhase === "checking" ? (
+                    <Spinner className="size-3" />
+                  ) : (
+                    <Icon name="refresh" className="size-3.5" />
+                  )}
+                  {updatePhase === "checking" ? t("检查中…") : t("检查更新")}
+                </button>
+              </div>
+
+              {updatePhase === "error" && updateError && (
+                <p className="mt-3 rounded-lg border border-danger/25 bg-danger/10 p-2.5 text-[11px] leading-relaxed text-danger">
+                  {updateError}
+                </p>
+              )}
+
+              {updateInfo?.hasUpdate && updatePhase !== "idle" && updatePhase !== "checking" && (
+                <div className="mt-3 space-y-3">
+                  {updateInfo.notes && (
+                    <div className="max-h-40 overflow-y-auto rounded-lg border border-line bg-bg/40 p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted">
+                      {updateInfo.notes}
+                    </div>
+                  )}
+                  {(updatePhase === "downloading" ||
+                    updatePhase === "installing" ||
+                    updatePhase === "restarting") && (
+                    <div>
+                      <div className="h-1.5 overflow-hidden rounded-full bg-panel-2">
+                        <div
+                          className="h-full rounded-full bg-accent transition-[width] duration-300"
+                          style={{ width: updatePercent(updateProgress) == null ? "35%" : `${updatePercent(updateProgress)}%` }}
+                        />
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-muted">
+                        {updatePhase === "downloading"
+                          ? updateProgress && updateProgress.total > 0
+                            ? `${t("正在下载更新…")} ${formatBytes(updateProgress.downloaded)} / ${formatBytes(updateProgress.total)}`
+                            : t("正在下载更新…")
+                          : t("正在安装更新，应用即将重启…")}
+                      </p>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className={primaryBtnCls}
+                    disabled={updatePhase !== "available"}
+                    onClick={() => void installUpdate()}
+                  >
+                    <Icon name="download" className="size-3.5" />
+                    {updatePhase === "available" ? t("立即更新") : t("更新中…")}
+                  </button>
+                </div>
+              )}
+
+              <div className="mt-4 divide-y divide-line overflow-hidden rounded-lg border border-line bg-panel">
+                <ToggleRow
+                  icon="download"
+                  title={t("自动检查更新")}
+                  description={t("启动时检查 GitHub Releases 上的新版本。")}
+                >
+                  <Toggle
+                    checked={updateStatus?.autoCheck ?? true}
+                    disabled={!updateStatus?.enabled}
+                    onChange={() => void setAutoCheck(!(updateStatus?.autoCheck ?? true))}
+                    label={t("自动检查更新")}
+                  />
+                </ToggleRow>
+                <ToggleRow
+                  icon="globe"
+                  title={t("GitHub 加速站")}
+                  description={t("访问 GitHub 时自动并发尝试 gh-proxy 等加速站。")}
+                >
+                  <Toggle
+                    checked={updateStatus?.accel ?? true}
+                    onChange={() => void setAccel(!(updateStatus?.accel ?? true))}
+                    label={t("GitHub 加速站")}
+                  />
+                </ToggleRow>
+              </div>
+            </div>
           </Card>
         </div>
       )}

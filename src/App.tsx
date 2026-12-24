@@ -9,12 +9,21 @@ import { Settings } from "./pages/Settings";
 import { RuleSets } from "./pages/RuleSets";
 import { Connections } from "./pages/Connections";
 import { Diagnostics } from "./pages/Diagnostics";
+import { UpdateNotice } from "./components/UpdateNotice";
 import { useInitI18n, useT } from "./lib/i18n";
+import { autoCheckUpdate } from "./lib/update";
 
 export function App() {
   useInitI18n();
   useT();
   const [page, setPage] = useState<PageId>("dashboard");
+
+  // Check for a new release once the window is up, so the check does not
+  // compete with the proxy starting and the first data load.
+  useEffect(() => {
+    const timer = window.setTimeout(() => void autoCheckUpdate(), 1500);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   // Suppress the webview's native context menu (Back/Refresh/Print/Inspect…)
   // everywhere except editable fields and selected text, where copy/paste
@@ -52,6 +61,7 @@ export function App() {
           </div>
         </main>
       </div>
+      <UpdateNotice />
     </ConfirmProvider>
   );
 }

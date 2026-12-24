@@ -683,6 +683,38 @@ export interface TransportPatch {
   mode?: string;
 }
 
+/** UpdateCheck is the outcome of one update check. */
+export interface UpdateCheck {
+  enabled: boolean;
+  hasUpdate: boolean;
+  current: string;
+  version?: string;
+  notes?: string;
+  date?: string;
+}
+
+/** UpdateProgress is one step of downloading or installing an update. */
+export interface UpdateProgress {
+  /** Phase is "downloading", "installing" or "restarting". */
+  phase: string;
+  downloaded?: number;
+  total?: number;
+}
+
+/** UpdateStatus describes whether this build can update itself. */
+export interface UpdateStatus {
+  version: string;
+  os: string;
+  arch: string;
+  /**
+   * Enabled is false for dev builds, apps whose installer cannot be
+   * replaced in place, and builds without an update key.
+   */
+  enabled: boolean;
+  autoCheck: boolean;
+  accel: boolean;
+}
+
 export interface Validation {
   valid: boolean;
   errors: FieldError[];
@@ -1111,6 +1143,27 @@ export const DataService = {
   import: bind<[string], ImportResult>("DataService.Import", (payload: string) => [payload]),
   /** ImportFile asks for a backup file, reads it and merges its contents. */
   importFile: bind<[], ImportResult>("DataService.ImportFile", () => []),
+} as const;
+
+/**
+ * UpdateService checks for and installs signed updates from the GitHub
+ * releases that mygo.config.ts points at.
+ */
+export const UpdateService = {
+  /**
+   * Check asks the release feed for a version newer than this one. A build
+   * without updates returns Enabled false and no error, so the UI can explain
+   * instead of showing a failure.
+   */
+  check: bind<[], UpdateCheck>("UpdateService.Check", () => []),
+  /**
+   * Install downloads and installs the newest update, reporting progress
+   * through ch, then relaunches the app. Normally the call does not return:
+   * the process exits for the new version to start.
+   */
+  install: bind<[Channel<UpdateProgress>], void>("UpdateService.Install", (ch: Channel<UpdateProgress>) => [ch]),
+  /** Status reports the running version and the update settings. */
+  status: bind<[], UpdateStatus>("UpdateService.Status", () => []),
 } as const;
 
 /** DesktopService exposes OS-level desktop integration (login item, etc.). */

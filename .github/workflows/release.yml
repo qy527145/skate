@@ -1,0 +1,207 @@
+name: Release
+
+# 发版：macOS（Apple Silicon）与 Windows（x64）各跑一次 `mygo build`，Release
+# 里放安装包、应用自更新用的签名归档，以及各平台的 update-<target>.json。
+#
+#   macOS   → .dmg + skate-<version>-darwin-arm64.tar.gz + update-darwin-arm64.json
+#   Windows → *-setup-*.exe + skate-<version>-windows-amd64.tar.gz + update-windows-amd64.json
+#
+# 应用启动时会去 /releases/latest/download/update-<target>.json 查新版（见
+# mygo.config.ts 的 updates），下载后用 updates.publicKey 校验签名再安装。
+# 因此每个 Release 都必须同时带上两个平台的 json 与归档，否则对应平台查不到更新。
+#
+# 签名私钥放在仓库 secret MYGO_UPDATER_PRIVATE_KEY（`bun x mygo keygen` 生成的
+# mygo-update.key 的内容）。没有它 `mygo build` 只警告、不生成更新文件，下面的
+# 校验步骤会直接失败。
+#
+# 触发：
+#   - 推 `v*` tag
+#   - 手动：Actions → Release → Run workflow，tag 填 v0.1.1；填 dry-run 只构建。
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布的 tag（如 v0.1.1）；填 dry-run 只构建不发版"
+        required: true
+        default: dry-run
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: v
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(grep -oE 'version: "[^"]+"' mygo.config.ts | head -1 | cut -d'"' -f2)
+          if [ -z "$version" ]; then
+            echo "::error::mygo.config.ts 里找不到 version"
+            exit 1
+          fi
+
+          input='${{ github.event.inputs.tag }}'
+          if [ "$input" = "dry-run" ]; then
+            tag="v$version"
+            publish=false
+          elif [ -n "$input" ]; then
+            tag="$input"
+            publish=true
+          else
+            tag="$GITHUB_REF_NAME"
+            publish=true
+          fi
+
+          echo "version=$version tag=$tag publish=$publish"
+          if [ "$publish" = "true" ] && [ "${tag#v}" != "$version" ]; then
+            echo "::error::tag $tag 与 mygo.config.ts 的版本号 $version 不一致，先改版本再发"
+            exit 1
+          fi
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15 # Apple Silicon
+            target: darwin/arm64
+            dir: build/darwin-arm64
+            update: update-darwin-arm64.json
+          - os: windows-2022
+            target: windows/amd64
+            dir: build/windows-amd64
+            update: update-windows-amd64.json
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 安装 Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: 安装 Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: 缓存 Bun 依赖
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: ${{ runner.os }}-bun-
+      - name: 安装前端依赖
+        run: bun install --frozen-lockfile
+      - name: 打安装包与更新包
+        env:
+          # 没有这个 secret 时 mygo build 只警告不签名，下一步的校验会失败。
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: bun scripts/mygo.mjs build -platform ${{ matrix.target }}
+      - name: 收集产物
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/dist-artifacts"
+          mkdir -p "$stage"
+          dir='${{ matrix.dir }}'
+          # 安装包、自更新归档、更新清单与增量包；.app 目录与裸可执行文件不上传。
+          find "$dir" -maxdepth 1 -type f \
+            \( -name '*.dmg' -o -name '*-setup-*.exe' -o -name '*.tar.gz' -o -name 'update-*.json' -o -name '*.delta' \) \
+            -exec cp {} "$stage"/ \;
+          ls -l "$stage"
+          if ! ls "$stage/${{ matrix.update }}" >/dev/null 2>&1; then
+            echo "::error::缺少 ${{ matrix.update }}：确认 MYGO_UPDATER_PRIVATE_KEY 已配置，且 updates.publicKey 与私钥匹配"
+            exit 1
+          fi
+      - name: 上传中间产物
+        uses: actions/upload-artifact@v7
+        with:
+          name: artifacts-${{ matrix.os }}
+          path: ${{ runner.temp }}/dist-artifacts/*
+          if-no-files-found: error
+
+  release:
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: 取回产物
+        uses: actions/download-artifact@v8
+        with:
+          pattern: artifacts-*
+          path: dist-artifacts
+          merge-multiple: true
+      - name: 两个平台的文件缺一不可
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -l dist-artifacts
+          for pattern in '*.dmg' '*-setup-*.exe' 'update-darwin-arm64.json' 'update-windows-amd64.json' '*-darwin-arm64.tar.gz' '*-windows-amd64.tar.gz'; do
+            if ! ls dist-artifacts/$pattern >/dev/null 2>&1; then
+              echo "::error::缺少 $pattern"
+              exit 1
+            fi
+          done
+      - name: 建 Release 并上传
+        env:
+          # 仓库若把默认 GITHUB_TOKEN 限制成只读，配一个 secret RELEASE_TOKEN 即可。
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/notes.md"
+          {
+            echo "skate $VERSION"
+            echo
+            echo "## 安装包"
+            echo
+            for f in dist-artifacts/*.dmg dist-artifacts/*-setup-*.exe; do
+              [ -f "$f" ] && echo "- \`$(basename "$f")\`"
+            done
+            echo
+            echo "## 自动更新"
+            echo
+            echo "已安装的 skate 会在启动时检查这个 Release，并在下载后校验签名、自动安装。"
+          } > "$notes"
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，覆盖附件"
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "skate $VERSION" --notes-file "$notes"
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "skate $VERSION" --notes-file "$notes"
+          fi
+          gh release upload "$TAG" dist-artifacts/* --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
