@@ -31,6 +31,8 @@ import {
   actionTone,
   cloneRule,
   emptyRule,
+  newAction,
+  parseTargetURL,
   ruleStat,
   templateRules,
 } from "../lib/rewrite";
@@ -134,6 +136,8 @@ export function Rewrite() {
   const [testing, setTesting] = useState(false);
   const [preview, setPreview] = useState<RewritePreviewResult | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
+  const [quickURL, setQuickURL] = useState("");
+  const [quickError, setQuickError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -278,6 +282,26 @@ export function Rewrite() {
     }
   };
 
+  const createFromURL = () => {
+    const parsed = parseTargetURL(quickURL);
+    if (!parsed) {
+      setQuickError(t("网址格式无效，请粘贴完整的 http(s) 地址。"));
+      return;
+    }
+    const rule = emptyRule();
+    rule.name = parsed.name;
+    rule.match.hosts = { type: "exact", values: [parsed.host] };
+    rule.match.pathRegex = parsed.pathRegex;
+    const action = newAction("replaceBody");
+    if (action.type === "replaceBody") {
+      action.regex = false;
+      action.all = true;
+    }
+    rule.actions = [action];
+    setQuickError(null);
+    setEditor({ rule, isNew: true });
+  };
+
   const openNew = (rule?: RewriteRule) => {
     setEditor({ rule: cloneRule(rule ?? emptyRule()), isNew: true });
   };
@@ -323,6 +347,47 @@ export function Rewrite() {
           </>
         }
       />
+
+      <div className="mb-4 rounded-xl border border-line bg-panel/75 p-2.5 shadow-card">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="grid size-7 shrink-0 place-items-center rounded-lg border border-accent/25 bg-accent/10 text-accent">
+            <Icon name="link" className="size-3.5" />
+          </span>
+          <input
+            value={quickURL}
+            onChange={(e) => setQuickURL(e.target.value)}
+            onPaste={(e) => {
+              const text = e.clipboardData.getData("text").trim();
+              if (!text) return;
+              e.preventDefault();
+              setQuickURL(text);
+              setQuickError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                createFromURL();
+              }
+            }}
+            placeholder={t("粘贴完整网址，快速创建改写规则")}
+            aria-label={t("从网址快速创建")}
+            autoComplete="off"
+            spellCheck={false}
+            className={cn(inputCls, "h-9 min-w-48 flex-1 font-mono text-[12px]")}
+          />
+          <button type="button" onClick={createFromURL} className={primaryBtnCls}>
+            <Icon name="zap" className="size-3.5" />
+            {t("快速创建")}
+          </button>
+        </div>
+        {quickError ? (
+          <p className="mt-1.5 px-1 text-[11px] text-danger">{quickError}</p>
+        ) : (
+          <p className="mt-1.5 px-1 text-[11px] text-faint">
+            {t("自动拆成域名与路径，并预填一条「替换响应体」动作。")}
+          </p>
+        )}
+      </div>
 
       {loadError && (
         <div className="mb-4">
@@ -412,6 +477,7 @@ export function Rewrite() {
                 {status.domains.slice(0, 10).map((domain) => (
                   <span
                     key={domain}
+                    title={t("该域名下的所有路径都会被解密；路径条件只决定是否改写")}
                     className="rounded-md border border-accent/20 bg-accent/8 px-1.5 py-0.5 font-mono text-[11px] text-accent"
                   >
                     {domain}

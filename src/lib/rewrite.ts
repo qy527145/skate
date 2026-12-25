@@ -15,6 +15,74 @@ def post(req, res):
         res.body.text = res.body.text.replace('"newUI":false', '"newUI":true')
 `;
 
+export function escapeRegExp(input: string): string {
+  return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export interface ParsedTarget {
+  raw: string;
+  scheme: string;
+  host: string;
+  port: string;
+  path: string;
+  pathRegex: string;
+  hasQuery: boolean;
+  hasFragment: boolean;
+  name: string;
+}
+
+/**
+ * Parse a user-facing URL into the two values the rule model needs: the host
+ * that decides decryption scope and a path regex that decides whether the
+ * rule acts. A bare host is accepted; query strings are ignored for matching
+ * so cache-busting parameters do not defeat the rule.
+ */
+export function parseTargetURL(raw: string): ParsedTarget | null {
+  let text = raw.trim();
+  if (!text || /\s/.test(text)) return null;
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(text)) {
+    text = "https://" + text.replace(/^\/+/, "");
+  }
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (!url.hostname) return null;
+  const path = url.pathname || "/";
+  const hasQuery = url.search.length > 1;
+  const pathRegex = path === "/" && !hasQuery ? "" : `^${escapeRegExp(path)}(\\?|$)`;
+  const segments = path.split("/").filter(Boolean);
+  let name = segments.length ? segments[segments.length - 1]! : "";
+  try {
+    name = decodeURIComponent(name);
+  } catch {
+    // keep the encoded segment
+  }
+  if (!name) name = url.hostname;
+  return {
+    raw: url.toString(),
+    scheme: url.protocol.replace(":", ""),
+    host: url.hostname.toLowerCase(),
+    port: url.port,
+    path,
+    pathRegex,
+    hasQuery,
+    hasFragment: Boolean(url.hash),
+    name,
+  };
+}
+
+/** Parse only when the text looks like a complete URL, not a bare domain. */
+export function parseSingleURL(raw: string): ParsedTarget | null {
+  const text = raw.trim();
+  if (!text || /\s/.test(text)) return null;
+  if (!text.includes("://") && !text.includes("/")) return null;
+  return parseTargetURL(text);
+}
+
 export function cloneRule(rule: RewriteRule): RewriteRule {
   return JSON.parse(JSON.stringify(rule)) as RewriteRule;
 }

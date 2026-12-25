@@ -182,3 +182,11 @@ func TestPreview(t *testing.T) {
 		t.Fatalf("test = %#v", out)
 	}
 }
+
+func TestValidateRejectsFullURLHost(t *testing.T) {
+	r := baseRule()
+	r.Match.Hosts.Values = []string{"https://mediahub.example.com/tvbox/source.json"}
+	if err := r.NormalizeAndValidate(); err == nil {
+		t.Fatal("expected an error for a full URL in the host field")
+	}
+}

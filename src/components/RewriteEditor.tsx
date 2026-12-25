@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ClipboardEvent, type ReactNode } from "react";
 import { RewriteService, type RewriteAction, type RewriteRule, type TestResult } from "../mygo";
 import { Icon, type IconName } from "./Icon";
 import { Modal } from "./Modal";
@@ -17,7 +17,7 @@ import {
 } from "./ui";
 import { errorMessage } from "../lib/format";
 import { t } from "../lib/i18n";
-import { METHODS, actionIcon, actionLabel, newAction } from "../lib/rewrite";
+import { METHODS, actionIcon, actionLabel, newAction, parseSingleURL, parseTargetURL } from "../lib/rewrite";
 
 const ACTION_CHOICES: { type: string; label: string }[] = [
   { type: "removeResponseHeader", label: "删响应头" },
@@ -436,6 +436,9 @@ export function RewriteEditor({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestResult | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
+  const [quickURL, setQuickURL] = useState("");
+  const [quickError, setQuickError] = useState<string | null>(null);
+  const [quickNote, setQuickNote] = useState<string | null>(null);
 
   const patch = (p: Partial<RewriteRule>) => setForm((f) => ({ ...f, ...p }));
 
@@ -482,6 +485,70 @@ export function RewriteEditor({
       };
     };
   }, [form, hostsText, contentTypesText, statusesText]);
+
+  const parsedNote = (parsed: NonNullable<ReturnType<typeof parseTargetURL>>, keptPath: boolean) =>
+    keptPath
+      ? t("已从网址取域名 {host}；原有路径条件保持不变。", { host: parsed.host })
+      : t("已从网址填入 {host}，路径 {path}。", {
+          host: parsed.host,
+          path: parsed.pathRegex || t("该域名下全部路径"),
+        });
+
+  const applyQuickURL = (raw = quickURL) => {
+    const parsed = parseTargetURL(raw);
+    if (!parsed) {
+      setQuickError(t("网址格式无效，请粘贴完整的 http(s) 地址。"));
+      setQuickNote(null);
+      return;
+    }
+    setQuickURL(parsed.raw);
+    setHostsText(parsed.host);
+    setForm((f) => ({
+      ...f,
+      name: f.name.trim() ? f.name : parsed.name,
+      match: {
+        ...f.match,
+        hosts: { type: "exact", values: [parsed.host] },
+        pathRegex: parsed.pathRegex,
+      },
+    }));
+    const extras = [
+      parsed.port ? t("端口不参与匹配") : "",
+      parsed.hasQuery ? t("查询串不参与匹配") : "",
+      parsed.scheme === "http" ? t("明文 HTTP 无需信任 CA") : "",
+    ].filter(Boolean);
+    setQuickNote(
+      t("已解析为 {host}，路径 {path}。{extras}", {
+        host: parsed.host,
+        path: parsed.pathRegex || t("该域名下全部路径"),
+        extras: extras.join("；"),
+      }),
+    );
+    setQuickError(null);
+    setTestResult(null);
+    setTestError(null);
+  };
+
+  const absorbPastedURL = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const parsed = parseSingleURL(e.clipboardData.getData("text"));
+    if (!parsed) return;
+    e.preventDefault();
+    setHostsText(parsed.host);
+    setForm((f) => ({
+      ...f,
+      name: f.name.trim() ? f.name : parsed.name,
+      match: {
+        ...f.match,
+        hosts: { type: "exact", values: [parsed.host] },
+        pathRegex: (f.match.pathRegex ?? "").trim() ? f.match.pathRegex : parsed.pathRegex,
+      },
+    }));
+    setQuickURL(parsed.raw);
+    setQuickError(null);
+    setTestResult(null);
+    setTestError(null);
+    setQuickNote(parsedNote(parsed, Boolean((form.match.pathRegex ?? "").trim())));
+  };
 
   const runTest = async () => {
     setTesting(true);
@@ -575,6 +642,50 @@ export function RewriteEditor({
           </div>
         </div>
 
+        <section className="rounded-xl border border-accent/25 bg-accent/[0.055] p-3.5">
+          <div className="flex items-start gap-2.5">
+            <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg border border-accent/25 bg-accent/10 text-accent">
+              <Icon name="link" className="size-3.5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[12px] font-medium text-fg">{t("粘贴完整网址，自动拆好")}</p>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-faint">
+                {t("会填入域名与路径正则（覆盖当前匹配条件）；查询串默认不参与匹配，之后仍可手动调整。")}
+              </p>
+            </div>
+          </div>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            <input
+              value={quickURL}
+              onChange={(e) => setQuickURL(e.target.value)}
+              onPaste={(e) => {
+                const text = e.clipboardData.getData("text").trim();
+                if (!text) return;
+                e.preventDefault();
+                setQuickURL(text);
+                if (parseTargetURL(text)) applyQuickURL(text);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  applyQuickURL();
+                }
+              }}
+              placeholder="https://mediahub.527145.xyz/tvbox/source.json"
+              aria-label={t("快速填充网址")}
+              autoComplete="off"
+              spellCheck={false}
+              className={cn(inputCls, "h-9 min-w-48 flex-1 font-mono text-[12px]")}
+            />
+            <button type="button" onClick={() => applyQuickURL()} className={smallBtnCls}>
+              <Icon name="zap" className="size-3.5" />
+              {t("解析并填充")}
+            </button>
+          </div>
+          {quickError && <p className="mt-2 text-[12px] text-danger">{quickError}</p>}
+          {quickNote && !quickError && <p className="mt-2 text-[11px] leading-relaxed text-ok">{quickNote}</p>}
+        </section>
+
         <div className="grid gap-5 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
           <section className="min-w-0">
             <SectionTitle
@@ -596,11 +707,12 @@ export function RewriteEditor({
               </Field>
               <Field
                 label={t("域名（每行一个）")}
-                hint={t("这些域名会自动加入解密范围，不需要在设置里再开全量抓包。")}
+                hint={t("可直接粘贴完整网址，会自动拆成域名与路径。该域名下所有路径都会解密，路径条件只决定是否改写。")}
               >
                 <textarea
                   value={hostsText}
                   onChange={(e) => setHostsText(e.target.value)}
+                  onPaste={absorbPastedURL}
                   rows={3}
                   placeholder={"api.example.com\ncdn.example.com"}
                   className={cn(inputCls, "resize-y font-mono text-[12px]")}

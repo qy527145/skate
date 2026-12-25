@@ -1077,6 +1077,25 @@ const EN: Record<string, string> = {
   "阻断": "Block",
   "改请求头": "Set req. header",
   "删请求头": "Remove req. header",
+
+  // Response rewrite - quick URL fill
+  "粘贴完整网址，自动拆好": "Paste a full URL and let it fill in",
+  "会填入域名与路径正则（覆盖当前匹配条件）；查询串默认不参与匹配，之后仍可手动调整。": "Fills (and replaces) the host and path regex; query strings are ignored by default and can be adjusted afterwards.",
+  "快速填充网址": "Quick fill URL",
+  "解析并填充": "Parse and fill",
+  "网址格式无效，请粘贴完整的 http(s) 地址。": "Invalid URL. Paste a complete http(s) address.",
+  "已解析为 {host}，路径 {path}。{extras}": "Parsed {host}, path {path}. {extras}",
+  "该域名下全部路径": "every path on this host",
+  "端口不参与匹配": "ports are not matched",
+  "查询串不参与匹配": "query strings are not matched",
+  "明文 HTTP 无需信任 CA": "plain HTTP needs no CA",
+  "已从网址取域名 {host}；原有路径条件保持不变。": "Took host {host} from the URL; the existing path condition was kept.",
+  "已从网址填入 {host}，路径 {path}。": "Filled {host} and path {path} from the URL.",
+  "可直接粘贴完整网址，会自动拆成域名与路径。该域名下所有路径都会解密，路径条件只决定是否改写。": "Paste a full URL here and it is split into host and path automatically. Every path on the host is decrypted; the path condition only decides whether to rewrite.",
+  "粘贴完整网址，快速创建改写规则": "Paste a full URL to create a rewrite rule",
+  "从网址快速创建": "Create from URL",
+  "快速创建": "Create",
+  "自动拆成域名与路径，并预填一条「替换响应体」动作。": "Splits the URL into host and path, and pre-fills a Replace body action.",
 };
 
 export function translate(lang: Lang, zh: string, params?: Record<string, string | number>): string {

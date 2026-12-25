@@ -183,7 +183,7 @@ func (r *RewriteRule) NormalizeAndValidate() error {
 			continue
 		}
 		if !hostValueRE.MatchString(h) || strings.Contains(h, "..") {
-			return fmt.Errorf("域名 %q 无效：只填写域名本身，不要带协议、路径或通配符", raw)
+			return fmt.Errorf("域名 %q 无效：只填写主机名（如 example.com）；完整网址请在编辑器里用「快速填充」解析", raw)
 		}
 		if seenHost[h] {
 			continue
@@ -411,9 +411,6 @@ func boolPtr(v bool) *bool { return &v }
 func normalizeHost(raw string) string {
 	h := strings.ToLower(strings.TrimSpace(raw))
 	h = strings.TrimPrefix(h, ".")
-	if u, err := url.Parse("http://" + h); err == nil && u.Hostname() != "" {
-		h = u.Hostname()
-	}
 	return strings.TrimSuffix(h, ".")
 }
 
