@@ -50,6 +50,7 @@ function statusPill(status: RewriteStatus) {
   if (status.enabled === 0) return { tone: "neutral" as const, label: t("没有启用的规则") };
   if (!status.mitmwebFound) return { tone: "danger" as const, label: t("缺少 mitmweb") };
   if (!status.mitmwebListening) return { tone: "warn" as const, label: t("等待解密进程") };
+  if (!status.addonLoaded) return { tone: "warn" as const, label: t("等待规则加载") };
   if (!status.ca.trusted) return { tone: "warn" as const, label: t("CA 未信任") };
   if (!status.proxyRunning) return { tone: "neutral" as const, label: t("代理未运行") };
   if (status.captureActive) return { tone: "ok" as const, label: t("改写已生效") };

@@ -440,7 +440,10 @@ func (s *RewriteService) Status() RewriteStatus {
 		st.Generation = addon.Generation
 		st.AddonError = addon.Error
 		st.Mitmproxy = addon.Mitmproxy
-		st.AddonLoaded = addon.AddonVersion == st.AddonVersion
+		// The status file outlives the process. Only trust it while Skate's
+		// own mitmweb is running: an externally started mitmweb has no
+		// addon, and a stopped one would otherwise look loaded.
+		st.AddonLoaded = addon.AddonVersion == st.AddonVersion && cst.Running
 		if addon.Stats != nil {
 			st.Stats = addon.Stats
 		}
