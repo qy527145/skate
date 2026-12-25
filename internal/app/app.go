@@ -124,6 +124,9 @@ func (c *Core) Open() error {
 	if err := NewRuleSetService(c).ensureBuiltinRuleSets(); err != nil {
 		return fmt.Errorf("初始化规则集数据失败：%w", err)
 	}
+	if err := NewRewriteService(c).Bootstrap(); err != nil {
+		c.logs.app("warn", "初始化响应改写失败：%v", err)
+	}
 
 	// Restore a system proxy left behind by an unclean exit.
 	if restored, err := sys.RecoverRestores(); err == nil && restored {
@@ -275,7 +278,7 @@ func (s *SettingsService) Set(key, value string) error {
 	if key == settingKernel {
 		value = normalizeKernelSetting(value)
 	}
-	if key == settingTunMode || key == settingAllowLan || key == settingCaptureEnabled {
+	if key == settingTunMode || key == settingAllowLan || key == settingCaptureEnabled || key == settingRewriteEnabled {
 		if value == "1" {
 			value = "1"
 		} else {

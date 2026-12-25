@@ -62,6 +62,7 @@ func main() {
 	mygo.Bind(app.NewRuleTemplateService(core))
 	mygo.Bind(app.NewRuleTestService(core))
 	mygo.Bind(app.NewCaptureService(core))
+	mygo.Bind(app.NewRewriteService(core))
 	mygo.Bind(app.NewDiagnosticsService(core))
 	mygo.Bind(app.NewDataService(core))
 	mygo.Bind(app.NewUpdateService(core))

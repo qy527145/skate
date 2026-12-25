@@ -448,3 +448,69 @@ func TestCompileCaptureExcludesSingBox(t *testing.T) {
 	checkInverted(captureRule, "capture")
 	checkInverted(quicRule, "QUIC reject")
 }
+
+func TestCompileCaptureRewriteOnly(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinGlobalID)
+	opts := baseOpts()
+	opts.Capture = &CaptureConfig{
+		Port:           18080,
+		ReentryPort:    18081,
+		RewriteDomains: []string{".Ads.Example.com", "api.example.com"},
+	}
+	res, err := CompileStrategy(st, testNodes(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mihomoconfig.Parse(res.Config); err != nil {
+		t.Fatalf("mihomo rejected rewrite-only capture config: %v\n%s", err, res.Config)
+	}
+	pc := parseYAML(t, res.Config)
+	joined := strings.Join(pc.Rules, "\n")
+	for _, want := range []string{
+		"DOMAIN-SUFFIX,ads.example.com",
+		"DOMAIN-SUFFIX,api.example.com",
+		CaptureOutboundName,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("rewrite-only rules missing %q:\n%s", want, joined)
+		}
+	}
+	// Rewrite-only capture must not turn into "capture all TCP": every
+	// capture-to-mitmproxy rule has to carry a domain condition.
+	for _, line := range pc.Rules {
+		if strings.Contains(line, CaptureOutboundName) &&
+			!strings.Contains(line, "PROCESS-NAME") &&
+			!strings.Contains(line, "DOMAIN-SUFFIX") {
+			t.Fatalf("unscoped capture rule in rewrite-only mode: %q", line)
+		}
+		if strings.Contains(line, "NETWORK,UDP") && strings.Contains(line, "REJECT") &&
+			!strings.Contains(line, "DOMAIN-SUFFIX") {
+			t.Fatalf("rewrite-only QUIC reject must be scoped to rewrite hosts: %q", line)
+		}
+	}
+}
+
+func TestCompileCaptureAllTCPWithRewrite(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinGlobalID)
+	opts := baseOpts()
+	opts.Capture = &CaptureConfig{
+		Port:           18080,
+		ReentryPort:    18081,
+		AllTCP:         true,
+		RewriteDomains: []string{"ads.example.com"},
+	}
+	res, err := CompileStrategy(st, testNodes(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc := parseYAML(t, res.Config)
+	var all bool
+	for _, line := range pc.Rules {
+		if strings.Contains(line, CaptureOutboundName) && !strings.Contains(line, "DOMAIN-SUFFIX") && !strings.Contains(line, "PROCESS-NAME") {
+			all = true
+		}
+	}
+	if !all {
+		t.Fatalf("all-TCP capture rule missing:\n%s", strings.Join(pc.Rules, "\n"))
+	}
+}

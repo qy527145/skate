@@ -8,6 +8,7 @@ import { Strategies } from "./pages/Strategies";
 import { Settings } from "./pages/Settings";
 import { RuleSets } from "./pages/RuleSets";
 import { Connections } from "./pages/Connections";
+import { Rewrite } from "./pages/Rewrite";
 import { Diagnostics } from "./pages/Diagnostics";
 import { UpdateNotice } from "./components/UpdateNotice";
 import { useInitI18n, useT } from "./lib/i18n";
@@ -56,6 +57,7 @@ export function App() {
             {page === "strategies" && <Strategies onNavigate={setPage} />}
             {page === "rulesets" && <RuleSets />}
             {page === "connections" && <Connections />}
+            {page === "rewrite" && <Rewrite />}
             {page === "diagnostics" && <Diagnostics />}
             {page === "settings" && <Settings />}
           </div>

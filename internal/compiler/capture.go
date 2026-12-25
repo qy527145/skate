@@ -51,6 +51,16 @@ type CaptureConfig struct {
 	ExcludeDomains []string
 	// ExcludeCIDRs is filled by normalizeCapture from ExcludeDomains.
 	ExcludeCIDRs []string
+	// RewriteDomains lists hosts with enabled response rewrite rules. They
+	// are captured even when they fall outside the ordinary capture scope,
+	// so their responses can be rewritten. Rewrite rules are explicit user
+	// intent, so Exclude/ExcludeDomains do not filter them.
+	RewriteDomains []string
+	// AllTCP captures every TUN and mixed-port TCP flow. The app sets it when
+	// ordinary capture is on with an empty process/domain scope. It is never
+	// inferred from an empty scope alone: rewrite-only capture has no
+	// process/domain scope but must not decrypt unrelated traffic.
+	AllTCP bool
 	// Fallback omits the capture outbound and rules while still emitting
 	// the reentry listener. The runtime sets it when mitmproxy is not
 	// listening on Port, so traffic falls back to normal strategy routing
@@ -78,7 +88,7 @@ func normalizeCapture(opts Options) (*CaptureConfig, error) {
 	if c.ReentryPort == opts.MixedPort || c.ReentryPort == opts.ProbePort || c.ReentryPort == c.Port {
 		return nil, fmt.Errorf("抓包回程端口 %d 不能与其它端口相同", c.ReentryPort)
 	}
-	out := &CaptureConfig{Port: c.Port, ReentryPort: c.ReentryPort, Fallback: c.Fallback}
+	out := &CaptureConfig{Port: c.Port, ReentryPort: c.ReentryPort, Fallback: c.Fallback, AllTCP: c.AllTCP}
 	seenProc := map[string]bool{}
 	for _, raw := range c.Processes {
 		p := strings.TrimSpace(raw)
@@ -104,6 +114,19 @@ func normalizeCapture(opts Options) (*CaptureConfig, error) {
 		}
 		seenDomain[d] = true
 		out.Domains = append(out.Domains, d)
+	}
+	seenRewrite := map[string]bool{}
+	for _, raw := range c.RewriteDomains {
+		d := strings.ToLower(strings.TrimSpace(raw))
+		d = strings.TrimLeft(d, ".")
+		if d == "" || strings.ContainsAny(d, " \t,\r\n/\\*") {
+			continue
+		}
+		if seenRewrite[d] {
+			continue
+		}
+		seenRewrite[d] = true
+		out.RewriteDomains = append(out.RewriteDomains, d)
 	}
 	seenExcludeDomain := map[string]bool{}
 	seenExcludeCIDR := map[string]bool{}
@@ -240,7 +263,7 @@ func (c *CaptureConfig) singBoxExcludeRules() []map[string]any {
 // captureScopeEmpty reports whether the scope captures all TUN and mixed-port
 // TCP traffic.
 func (c *CaptureConfig) scopeEmpty() bool {
-	return len(c.Processes) == 0 && len(c.Domains) == 0
+	return len(c.Processes) == 0 && len(c.Domains) == 0 && len(c.RewriteDomains) == 0
 }
 
 // mihomoCaptureInboundRule matches traffic arriving through the TUN inbound or
@@ -271,7 +294,7 @@ func mihomoCaptureRules(c *CaptureConfig) ([]string, error) {
 		lines = append(lines, "AND,"+wrapGroup(subs, false)+","+CaptureOutboundName)
 		return nil
 	}
-	if c.scopeEmpty() {
+	if c.AllTCP || c.scopeEmpty() {
 		subs := []string{mihomoCaptureInboundRule, "NETWORK,TCP"}
 		subs = append(subs, excludes...)
 		lines = append(lines, "AND,"+wrapGroup(subs, false)+","+CaptureOutboundName)
@@ -286,10 +309,31 @@ func mihomoCaptureRules(c *CaptureConfig) ([]string, error) {
 				return nil, err
 			}
 		}
+		if len(c.RewriteDomains) > 0 {
+			inner, err := compileMatchInner(model.Match{Type: model.MatchDomainSuffix, Values: c.RewriteDomains})
+			if err != nil {
+				return nil, err
+			}
+			subs := []string{mihomoCaptureInboundRule, "NETWORK,TCP", inner}
+			lines = append(lines, "AND,"+wrapGroup(subs, false)+","+CaptureOutboundName)
+		}
 	}
-	quic := []string{mihomoCaptureInboundRule, "NETWORK,UDP", "DST-PORT,443"}
-	quic = append(quic, excludes...)
-	lines = append(lines, "AND,"+wrapGroup(quic, false)+",REJECT")
+	// QUIC only needs to be rejected where TCP fallback makes the traffic
+	// capturable. Ordinary capture keeps its existing broad reject; a
+	// rewrite-only configuration rejects QUIC just for its own hosts so
+	// unrelated apps keep using HTTP/3.
+	if c.AllTCP || len(c.Processes) > 0 || len(c.Domains) > 0 {
+		quic := []string{mihomoCaptureInboundRule, "NETWORK,UDP", "DST-PORT,443"}
+		quic = append(quic, excludes...)
+		lines = append(lines, "AND,"+wrapGroup(quic, false)+",REJECT")
+	} else if len(c.RewriteDomains) > 0 {
+		inner, err := compileMatchInner(model.Match{Type: model.MatchDomainSuffix, Values: c.RewriteDomains})
+		if err != nil {
+			return nil, err
+		}
+		quic := []string{mihomoCaptureInboundRule, "NETWORK,UDP", "DST-PORT,443", inner}
+		lines = append(lines, "AND,"+wrapGroup(quic, false)+",REJECT")
+	}
 	return lines, nil
 }
 
@@ -336,8 +380,8 @@ func singBoxCaptureRules(c *CaptureConfig) []map[string]any {
 	capture := func() map[string]any {
 		return map[string]any{"outbound": CaptureOutboundName}
 	}
-	rules := make([]map[string]any, 0, 3)
-	if c.scopeEmpty() {
+	rules := make([]map[string]any, 0, 4)
+	if c.AllTCP || c.scopeEmpty() {
 		rules = append(rules, rule(base(), capture()))
 	} else {
 		if len(c.Domains) > 0 {
@@ -350,14 +394,22 @@ func singBoxCaptureRules(c *CaptureConfig) []map[string]any {
 			cond["process_name"] = c.Processes
 			rules = append(rules, rule(cond, capture()))
 		}
+		if len(c.RewriteDomains) > 0 {
+			cond := base()
+			cond["domain_suffix"] = c.RewriteDomains
+			rules = append(rules, rule(cond, capture()))
+		}
 	}
-	rules = append(rules, rule(
-		map[string]any{
-			"inbound": singBoxCaptureInbounds,
-			"network": []string{"udp"},
-			"port":    []uint16{443},
-		},
-		map[string]any{"action": "reject"},
-	))
+	quicCond := map[string]any{
+		"inbound": singBoxCaptureInbounds,
+		"network": []string{"udp"},
+		"port":    []uint16{443},
+	}
+	// Like mihomo, rewrite-only capture rejects QUIC for its own hosts only,
+	// so unrelated apps keep using HTTP/3.
+	if !c.AllTCP && len(c.Processes) == 0 && len(c.Domains) == 0 && len(c.RewriteDomains) > 0 {
+		quicCond["domain_suffix"] = c.RewriteDomains
+	}
+	rules = append(rules, rule(quicCond, map[string]any{"action": "reject"}))
 	return rules
 }

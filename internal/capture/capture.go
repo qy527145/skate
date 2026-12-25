@@ -207,6 +207,15 @@ func (m *Manager) appendLog(line string) {
 	}
 }
 
+// StartOptions points the managed mitmweb at Skate's rewrite artifact. Empty
+// fields leave the addon unloaded, which keeps existing callers unaffected.
+type StartOptions struct {
+	AddonPath    string
+	RulesPath    string
+	StatusPath   string
+	AddonVersion string
+}
+
 // Start launches mitmweb with both of its ports chosen by skate in the
 // ephemeral range (49152-65535):
 //   - the proxy (capture) listen port is a random free port, avoiding
@@ -220,6 +229,13 @@ func (m *Manager) appendLog(line string) {
 // points at reentryPort, the local mixed listener skate creates for decrypted
 // traffic. The effective ports are reported by Status.
 func (m *Manager) Start(bin string, preferredPort, reentryPort int) error {
+	return m.StartWithOptions(bin, preferredPort, reentryPort, StartOptions{})
+}
+
+// StartWithOptions is Start plus the rewrite addon arguments. The addon path
+// is passed with -s; the rules and status paths go through the environment so
+// the script file stays independent of the installation.
+func (m *Manager) StartWithOptions(bin string, preferredPort, reentryPort int, opts StartOptions) error {
 	if bin == "" {
 		return errors.New("未找到 mitmweb，请先安装 mitmproxy（例如 brew install mitmproxy）")
 	}
@@ -271,13 +287,30 @@ func (m *Manager) Start(bin string, preferredPort, reentryPort int) error {
 	// auto-open drops the token query, so the browser lands on a bare URL
 	// and gets 403. Disable mitmweb's auto-open and open the token URL
 	// ourselves once the web port is listening.
-	cmd := exec.Command(bin,
+	args := []string{
 		"--listen-port", strconv.Itoa(actualPort),
 		"--web-port", strconv.Itoa(actualWeb),
 		"--mode", fmt.Sprintf("upstream:http://127.0.0.1:%d", reentryPort),
-		"--set", "web_password="+DefaultWebPassword,
+		"--set", "web_password=" + DefaultWebPassword,
 		"--set", "web_open_browser=false",
-	)
+	}
+	if opts.AddonPath != "" {
+		args = append(args, "--scripts", opts.AddonPath)
+	}
+	cmd := exec.Command(bin, args...)
+	if opts.RulesPath != "" || opts.StatusPath != "" {
+		env := os.Environ()
+		if opts.RulesPath != "" {
+			env = append(env, "SKATE_REWRITE_RULES="+opts.RulesPath)
+		}
+		if opts.StatusPath != "" {
+			env = append(env, "SKATE_REWRITE_STATUS="+opts.StatusPath)
+		}
+		if opts.AddonVersion != "" {
+			env = append(env, "SKATE_REWRITE_ADDON_VERSION="+opts.AddonVersion)
+		}
+		cmd.Env = env
+	}
 	setProcAttrs(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

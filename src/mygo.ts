@@ -363,6 +363,23 @@ export interface ParseError {
   Reason: string;
 }
 
+export interface Paths {
+  Dir: string;
+  Addon: string;
+  Rules: string;
+  Status: string;
+  Scripts: string;
+}
+
+export interface PreviewHit {
+  ruleId: string;
+  name: string;
+  methods?: string[];
+  needsResponse: boolean;
+  scripts: number;
+  note?: string;
+}
+
 /** PreviewResult summarizes a parse before saving. */
 export interface PreviewResult {
   format: string;
@@ -395,6 +412,92 @@ export interface ResolvedInfo {
   used?: string;
   durationMs?: number;
   error?: string;
+}
+
+export interface RewriteAction {
+  type: string;
+  name?: string;
+  value?: string;
+  pattern?: string;
+  replacement?: string;
+  regex?: boolean;
+  all?: boolean;
+  maxBodyBytes?: number;
+  status?: number;
+  body?: string;
+  headers?: Record<string, string>;
+  url?: string;
+  script?: RewriteScript;
+}
+
+export interface RewriteHostMatch {
+  type: string;
+  values: string[];
+}
+
+export interface RewriteMatch {
+  hosts: RewriteHostMatch;
+  methods?: string[];
+  pathRegex?: string;
+  contentTypes?: string[];
+  statuses?: number[];
+}
+
+export interface RewritePreviewResult {
+  url: string;
+  host: string;
+  path: string;
+  hits: PreviewHit[];
+}
+
+export interface RewriteRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  dryRun: boolean;
+  position: number;
+  match: RewriteMatch;
+  actions: RewriteAction[];
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface RewriteScript {
+  lang: string;
+  source: string;
+  phases?: string[];
+  timeoutMs?: number;
+  body?: string;
+  postOnShortCircuit?: boolean;
+}
+
+/** RewriteStatus is the rewrite page's state snapshot. */
+export interface RewriteStatus {
+  master: boolean;
+  rules: number;
+  enabled: number;
+  scripts: number;
+  domains: string[];
+  proxyRunning: boolean;
+  captureEnabled: boolean;
+  captureActive: boolean;
+  mitmwebFound: boolean;
+  mitmwebRunning: boolean;
+  mitmwebListening: boolean;
+  capturePort?: number;
+  reentryPort?: number;
+  ca: CAStatus;
+  addonPath?: string;
+  rulesPath?: string;
+  addonVersion: string;
+  addonLoaded: boolean;
+  loadedVersion?: string;
+  loadedAt?: number;
+  generation?: number;
+  addonError?: string;
+  mitmproxyVersion?: string;
+  stats: Record<string, Stat>;
+  warning?: string;
 }
 
 export interface Rule {
@@ -523,6 +626,12 @@ export interface SaveResult {
   ok: boolean;
   detail: StrategyDetail;
   error?: string;
+}
+
+export interface Stat {
+  hits: number;
+  errors: number;
+  lastHit: number;
 }
 
 export interface Status {
@@ -659,6 +768,16 @@ export interface TestProgress {
    * for serial tests so the UI can show which node is being tested.
    */
   started?: boolean;
+}
+
+export interface TestResult {
+  url: string;
+  host: string;
+  path: string;
+  matched: boolean;
+  needsMethod?: string;
+  needsResponse?: boolean;
+  reason: string;
 }
 
 /** TrafficSample is one live traffic reading. */
@@ -1102,6 +1221,70 @@ export const CaptureService = {
    * store.
    */
   uninstallCA: bind<[], Status>("CaptureService.UninstallCA", () => []),
+} as const;
+
+/**
+ * RewriteService manages response rewrite rules and their compiled artifact.
+ * Rules are the user's data; rules.json and the Python scripts are generated
+ * files consumed by the managed mitmweb process.
+ */
+export const RewriteService = {
+  /**
+   * Active reports whether the master switch is on and at least one rule is
+   * enabled.
+   */
+  active: bind<[], boolean>("RewriteService.Active", () => []),
+  /**
+   * Bootstrap prepares the artifact at application launch and starts the
+   * capture helper when rewrite rules are active.
+   */
+  bootstrap: bind<[], void>("RewriteService.Bootstrap", () => []),
+  /**
+   * Delete removes a rule and renumbers the remaining ones so the order stays a
+   * dense 1..N list.
+   */
+  delete: bind<[string], void>("RewriteService.Delete", (id: string) => [id]),
+  /**
+   * Domains returns the capture scope derived from the enabled rules. The
+   * runtime includes these hosts in the kernel capture rules even when ordinary
+   * packet capture is off.
+   */
+  domains: bind<[], string[]>("RewriteService.Domains", () => []),
+  /** Get returns one rule by ID. */
+  get: bind<[string], RewriteRule>("RewriteService.Get", (id: string) => [id]),
+  /** List returns every rewrite rule in execution order. */
+  list: bind<[], RewriteRule[]>("RewriteService.List", () => []),
+  /**
+   * Prepare writes the embedded addon, scripts and compiled rules document. It
+   * is safe to call often and is used right before mitmweb starts.
+   */
+  prepare: bind<[], Paths>("RewriteService.Prepare", () => []),
+  /** Preview lists the enabled rules that pass the host/path filter for a URL. */
+  preview: bind<[string], RewritePreviewResult>("RewriteService.Preview", (url: string) => [url]),
+  /** Reorder stores the given IDs in the given order. */
+  reorder: bind<[string[]], void>("RewriteService.Reorder", (ids: string[]) => [ids]),
+  /**
+   * Save validates and stores a rule, then rewrites the compiled document and
+   * hot reloads it. A running kernel is reloaded only so its capture scope can
+   * include the rule's hosts.
+   */
+  save: bind<[RewriteRule], RewriteRule>("RewriteService.Save", (rule: RewriteRule) => [rule]),
+  /**
+   * ScriptExample returns a small, working Python hook pair. The UI uses it as
+   * an insertable template so users never start from a blank editor.
+   */
+  scriptExample: bind<[], string>("RewriteService.ScriptExample", () => []),
+  /**
+   * SetMaster flips the master switch. Turning it off stops the managed
+   * mitmweb process when ordinary capture is off too.
+   */
+  setMaster: bind<[boolean], void>("RewriteService.SetMaster", (enabled: boolean) => [enabled]),
+  /** Status reports rule counts, capture readiness and the addon's loaded state. */
+  status: bind<[], RewriteStatus>("RewriteService.Status", () => []),
+  /** Test evaluates one draft rule against a URL without saving it. */
+  test: bind<[RewriteRule, string], TestResult>("RewriteService.Test", (rule: RewriteRule, url: string) => [rule, url]),
+  /** Toggle enables or disables one rule without touching the rest of its data. */
+  toggle: bind<[string, boolean], RewriteRule>("RewriteService.Toggle", (id: string, enabled: boolean) => [id, enabled]),
 } as const;
 
 /**

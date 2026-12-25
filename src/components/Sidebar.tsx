@@ -12,6 +12,7 @@ export type PageId =
   | "strategies"
   | "rulesets"
   | "connections"
+  | "rewrite"
   | "diagnostics"
   | "settings";
 
@@ -22,6 +23,7 @@ const items: { id: PageId; label: string; icon: IconName }[] = [
   { id: "strategies", label: "路由策略", icon: "route" },
   { id: "rulesets", label: "规则集", icon: "database" },
   { id: "connections", label: "活动连接", icon: "server" },
+  { id: "rewrite", label: "响应改写", icon: "zap" },
   { id: "diagnostics", label: "网络诊断", icon: "activity" },
   { id: "settings", label: "设置", icon: "sliders" },
 ];

@@ -261,21 +261,38 @@ func (c *Core) captureEnabledSetting() bool {
 	return c.getSetting(settingCaptureEnabled, "0") == "1"
 }
 
-// captureConfig builds the compiler capture options from settings. It
-// returns nil when capture is disabled. Capture applies to traffic entering
-// from the TUN inbound (when TUN is on) and from the mixed proxy port. The
-// capture and reentry ports are not user-configurable: the runtime allocates
-// random free ports and passes them in through captureConfigWithPorts.
+// captureConfig builds the compiler capture options from settings and the
+// enabled rewrite rules. It returns nil when neither ordinary capture nor an
+// active rewrite is configured. Ordinary capture applies to traffic entering
+// from the TUN inbound (when TUN is on) and from the mixed proxy port;
+// rewrite rules add their own host scope so they work even when ordinary
+// capture is off. The capture and reentry ports are not user-configurable:
+// the runtime allocates random free ports and passes them in through
+// captureConfigWithPorts.
 func (c *Core) captureConfig() *compiler.CaptureConfig {
-	if !c.captureEnabledSetting() {
+	captureOn := c.captureEnabledSetting()
+	rewriteDomains := NewRewriteService(c).Domains()
+	if !captureOn && len(rewriteDomains) == 0 {
 		return nil
 	}
-	return &compiler.CaptureConfig{
-		Processes:      compiler.SplitList(c.getSetting(settingCaptureProcs, "")),
-		Domains:        compiler.SplitList(c.getSetting(settingCaptureDomains, "")),
-		Exclude:        compiler.SplitList(c.getSetting(settingCaptureExclude, "")),
-		ExcludeDomains: compiler.SplitList(c.getSetting(settingCaptureExcludeDomains, "")),
+	cfg := &compiler.CaptureConfig{RewriteDomains: rewriteDomains}
+	if captureOn {
+		cfg.Processes = compiler.SplitList(c.getSetting(settingCaptureProcs, ""))
+		cfg.Domains = compiler.SplitList(c.getSetting(settingCaptureDomains, ""))
+		cfg.Exclude = compiler.SplitList(c.getSetting(settingCaptureExclude, ""))
+		cfg.ExcludeDomains = compiler.SplitList(c.getSetting(settingCaptureExcludeDomains, ""))
+		cfg.AllTCP = len(cfg.Processes) == 0 && len(cfg.Domains) == 0
 	}
+	return cfg
+}
+
+// captureNeeded reports whether the capture pipeline should be running at
+// all, either for ordinary packet capture or for active rewrite rules.
+func (c *Core) captureNeeded() bool {
+	if c.captureEnabledSetting() {
+		return true
+	}
+	return len(NewRewriteService(c).Domains()) > 0
 }
 
 // captureConfigWithPorts returns the capture configuration using the given
@@ -1757,7 +1774,7 @@ func (r *runtimeManager) watchCapture(ctx context.Context) {
 			if !running {
 				return
 			}
-			if !r.core.captureEnabledSetting() {
+			if !r.core.captureNeeded() {
 				continue
 			}
 			port, _ := r.capturePorts()

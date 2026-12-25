@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"skate/internal/capture"
+	"skate/internal/rewrite"
 )
 
 // CaptureService manages the external mitmweb process and mitmproxy CA
@@ -68,7 +69,16 @@ func (s *CaptureService) Start() (capture.Status, error) {
 	if bin == "" {
 		return s.Status(), errors.New("未找到 mitmweb，请先安装 mitmproxy（macOS 可执行 brew install mitmproxy）")
 	}
-	if err := mgr.Start(bin, port, reentry); err != nil {
+	paths, prepErr := NewRewriteService(s.core).Prepare()
+	if prepErr != nil && s.core.logs != nil {
+		s.core.logs.app("warn", "准备响应改写规则失败：%v", prepErr)
+	}
+	if err := mgr.StartWithOptions(bin, port, reentry, capture.StartOptions{
+		AddonPath:    paths.Addon,
+		RulesPath:    paths.Rules,
+		StatusPath:   paths.Status,
+		AddonVersion: rewrite.AddonVersion(),
+	}); err != nil {
 		return s.Status(), err
 	}
 	st := s.Status()
