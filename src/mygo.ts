@@ -308,6 +308,7 @@ export interface MatchInput {
   port?: number;
   network: string;
   process?: string;
+  processPath?: string;
 }
 
 export interface Node {
@@ -368,7 +369,10 @@ export interface PreviewResult {
   nodes: Node[];
   errors: ParseError[];
   info: SubscriptionInfo;
-  /** Concrete User-Agent that succeeded; saved so refreshes keep working. */
+  /**
+   * UserAgent is the concrete User-Agent that succeeded. With automatic
+   * detection the importer saves this fixed value so refreshes keep working.
+   */
   userAgent?: string;
 }
 

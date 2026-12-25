@@ -842,10 +842,12 @@ func TestCompileSingBoxIPSuffix(t *testing.T) {
 		r := raw.(map[string]any)
 		if v, ok := r["ip_cidr"].([]any); ok && len(v) > 2 && v[0] == "192.168.48.0/21" {
 			foundWild = true
-			joined := ""
-			for _, x := range v {
-				joined += x.(string) + ","
+			// 10.*.3.* expands to ~65k CIDRs; Join keeps this linear.
+			parts := make([]string, len(v))
+			for i, x := range v {
+				parts[i] = x.(string)
 			}
+			joined := strings.Join(parts, ",") + ","
 			if !strings.Contains(joined, "192.168.48.0/21,") || !strings.Contains(joined, "10.0.3.0/24,") || !strings.Contains(joined, "10.255.3.0/24,") {
 				t.Fatalf("ip_wildcard cidrs = %v", v)
 			}
@@ -894,5 +896,45 @@ func TestCompileSingBoxNestedSelectGroups(t *testing.T) {
 	}
 	if selector["default"] != "日本" {
 		t.Fatalf("sing-box nested default = %#v", selector["default"])
+	}
+}
+
+func TestCompileSingBoxProcessRulesAndFindProcess(t *testing.T) {
+	st := model.Strategy{
+		ID: "s", Name: "进程分流",
+		Groups: []model.Group{
+			{ID: "g1", Name: "代理", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
+		},
+		Rules: []model.Rule{
+			{ID: "r1", Enabled: true, Match: model.Match{Type: model.MatchProcessName, Values: []string{"Google Chrome"}}, Action: model.Action{Type: model.ActionDirect}},
+			{ID: "r2", Enabled: true, Match: model.Match{Type: model.MatchProcessPathRegex, Values: []string{`^/Applications/Google Chrome\.app/`}}, Action: model.Action{Type: model.ActionProxy, GroupID: "g1"}},
+			{ID: "r3", Enabled: true, Match: model.Match{Type: model.MatchProcessPath, Values: []string{"/usr/bin/curl"}}, Action: model.Action{Type: model.ActionReject}},
+		},
+		Final: model.Action{Type: model.ActionDirect},
+	}
+	res, err := CompileStrategy(st, testNodes(), singBoxOpts(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := parseSingBoxJSON(t, res.Config)
+	route := root["route"].(map[string]any)
+	if route["find_process"] != true {
+		t.Fatalf("find_process = %#v, want true", route["find_process"])
+	}
+	rules := route["rules"].([]any)
+	if len(rules) != 4 {
+		t.Fatalf("rules = %#v", rules)
+	}
+	name := rules[1].(map[string]any)
+	if name["process_name"] == nil || name["outbound"] != "direct" {
+		t.Fatalf("process_name rule = %#v", name)
+	}
+	regex := rules[2].(map[string]any)
+	if regex["process_path_regex"] == nil || regex["outbound"] != "代理" {
+		t.Fatalf("process_path_regex rule = %#v", regex)
+	}
+	path := rules[3].(map[string]any)
+	if path["process_path"] == nil || path["action"] != "reject" {
+		t.Fatalf("process_path rule = %#v", path)
 	}
 }

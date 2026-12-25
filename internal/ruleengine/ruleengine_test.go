@@ -165,6 +165,27 @@ func TestEvaluateMatch(t *testing.T) {
 		{"network unknown", model.Match{Type: model.MatchNetwork, Values: []string{"tcp"}}, func() ruleengine.MatchInput { in := mustInput(t, "example.com"); in.Network = ""; return in }(), nil, ruleengine.StatusSkipped},
 		{"process skipped", model.Match{Type: model.MatchProcessName, Values: []string{"curl"}}, mustInput(t, "example.com"), nil, ruleengine.StatusSkipped},
 		{"process hit", model.Match{Type: model.MatchProcessName, Values: []string{"curl"}}, func() ruleengine.MatchInput { in := mustInput(t, "example.com"); in.Process = "CURL"; return in }(), nil, ruleengine.StatusMatch},
+		{"process path skipped", model.Match{Type: model.MatchProcessPath, Values: []string{"/usr/bin/curl"}}, mustInput(t, "example.com"), nil, ruleengine.StatusSkipped},
+		{"process path hit", model.Match{Type: model.MatchProcessPath, Values: []string{"/usr/bin/curl"}}, func() ruleengine.MatchInput {
+			in := mustInput(t, "example.com")
+			in.ProcessPath = "/usr/bin/curl"
+			return in
+		}(), nil, ruleengine.StatusMatch},
+		{"process path miss", model.Match{Type: model.MatchProcessPath, Values: []string{"/usr/bin/curl"}}, func() ruleengine.MatchInput {
+			in := mustInput(t, "example.com")
+			in.ProcessPath = "/usr/bin/wget"
+			return in
+		}(), nil, ruleengine.StatusMiss},
+		{"process path regex hit", model.Match{Type: model.MatchProcessPathRegex, Values: []string{`^/Applications/Google Chrome\.app/`}}, func() ruleengine.MatchInput {
+			in := mustInput(t, "example.com")
+			in.ProcessPath = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+			return in
+		}(), nil, ruleengine.StatusMatch},
+		{"process path regex miss", model.Match{Type: model.MatchProcessPathRegex, Values: []string{`^/Applications/Google Chrome\.app/`}}, func() ruleengine.MatchInput {
+			in := mustInput(t, "example.com")
+			in.ProcessPath = "/Applications/Safari.app/Contents/MacOS/Safari"
+			return in
+		}(), nil, ruleengine.StatusMiss},
 		{"rule set without matcher", model.Match{Type: model.MatchRuleSet, Value: "x"}, mustInput(t, "example.com"), nil, ruleengine.StatusMiss},
 		{
 			"and match", model.Match{Type: model.MatchLogical, Op: "and", Rules: []model.Match{

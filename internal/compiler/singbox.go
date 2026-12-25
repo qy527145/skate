@@ -36,7 +36,6 @@ type sbCompileCtx struct {
 	groupNames map[string]string
 	ruleSets   map[string]singbox.RuleSet
 	ruleOrder  []string
-	findProc   bool
 	customSets map[string]RuleSetFile
 }
 
@@ -372,9 +371,6 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		)
 	}
 	if capture != nil {
-		if len(capture.Processes) > 0 {
-			ctx.findProc = true
-		}
 		for _, rule := range singBoxCaptureRules(capture) {
 			routeRules = append(routeRules, rule)
 		}
@@ -519,9 +515,11 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		}
 		route["rule_set"] = list
 	}
-	if ctx.findProc {
-		route["find_process"] = true
-	}
+	// Always identify the local process behind a connection: the 活动连接
+	// page groups and routes by app, which needs process info even when no
+	// process rule is configured. sing-box only searches processes when this
+	// is set (or a process rule exists).
+	route["find_process"] = true
 
 	dnsCfg := opts.DNS
 	if opts.TUN && dnsCfg == nil {
@@ -1049,8 +1047,17 @@ func (c *sbCompileCtx) simpleRules(m model.Match) ([]map[string]any, error) {
 		if err := need(); err != nil {
 			return nil, err
 		}
-		c.findProc = true
 		return []map[string]any{{"process_name": values}}, nil
+	case model.MatchProcessPath:
+		if err := need(); err != nil {
+			return nil, err
+		}
+		return []map[string]any{{"process_path": values}}, nil
+	case model.MatchProcessPathRegex:
+		if err := need(); err != nil {
+			return nil, err
+		}
+		return []map[string]any{{"process_path_regex": values}}, nil
 	case model.MatchRuleSet:
 		if value == "" {
 			return nil, errors.New("rule_set 条件缺少规则集 ID")

@@ -566,6 +566,26 @@ func validateMatch(m model.Match, base string, depth int, report reportFunc) {
 				report(fmt.Sprintf("%s.values[%d]", base, j), fmt.Sprintf("values[%d]", j), "进程名不能包含逗号")
 			}
 		}
+	case model.MatchProcessPath:
+		if len(values) == 0 {
+			report(base+".values", base+".values", "请至少填写一个进程路径")
+			return
+		}
+		for j, v := range values {
+			if strings.Contains(v, ",") {
+				report(fmt.Sprintf("%s.values[%d]", base, j), fmt.Sprintf("values[%d]", j), "进程路径不能包含逗号")
+			}
+		}
+	case model.MatchProcessPathRegex:
+		if len(values) == 0 {
+			report(base+".values", base+".values", "请至少填写一个进程路径正则")
+			return
+		}
+		for j, v := range values {
+			if _, err := CompileRegex(v); err != nil {
+				report(fmt.Sprintf("%s.values[%d]", base, j), fmt.Sprintf("values[%d]", j), "正则无效（需兼容 Go RE2 语法）："+err.Error())
+			}
+		}
 	case model.MatchRuleSet:
 		if value == "" {
 			report(base+".value", "value", "请选择规则集")

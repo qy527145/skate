@@ -202,6 +202,7 @@ type yamlConfig struct {
 	Mode               string           `yaml:"mode"`
 	LogLevel           string           `yaml:"log-level"`
 	IPv6               bool             `yaml:"ipv6"`
+	FindProcessMode    string           `yaml:"find-process-mode,omitempty"`
 	ExternalController string           `yaml:"external-controller"`
 	Secret             string           `yaml:"secret,omitempty"`
 	Profile            yamlProfile      `yaml:"profile"`
@@ -575,12 +576,16 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 		})
 	}
 	ruleProviders := buildRuleProviders(opts.RuleSets)
+	// FindProcessMode stays "always" so the 活动连接 page can show and route by
+	// app: mihomo defaults to "strict", which only looks up the process when a
+	// process rule needs it.
 	cfg := yamlConfig{
 		MixedPort:          opts.MixedPort,
 		AllowLan:           opts.AllowLan,
 		BindAddress:        bindAddress,
 		Mode:               "rule",
 		LogLevel:           opts.LogLevel,
+		FindProcessMode:    "always",
 		ExternalController: opts.Controller,
 		Secret:             opts.Secret,
 		Profile:            yamlProfile{StoreSelected: false, StoreFakeIP: false},

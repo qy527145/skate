@@ -33,6 +33,10 @@ func DescribeMatch(m model.Match) string {
 			return "网络协议"
 		case model.MatchProcessName:
 			return "进程名"
+		case model.MatchProcessPath:
+			return "进程路径"
+		case model.MatchProcessPathRegex:
+			return "进程路径匹配正则"
 		}
 		return m.Type
 	}()

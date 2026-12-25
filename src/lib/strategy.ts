@@ -55,6 +55,8 @@ export const MATCH_TYPES: MatchTypeMeta[] = [
   { type: "port_range", label: "端口段", kind: "values", placeholder: "8000-9000", hint: "形如 8000-9000，每行一个" },
   { type: "network", label: "网络协议", kind: "network" },
   { type: "process_name", label: "进程名", kind: "values", placeholder: "curl", hint: "桌面端按发起连接的进程名匹配，每行一个" },
+  { type: "process_path", label: "进程路径", kind: "values", placeholder: "/Applications/Safari.app/Contents/MacOS/Safari", hint: "按可执行文件的完整路径精确匹配，每行一个" },
+  { type: "process_path_regex", label: "进程路径正则", kind: "values", placeholder: "^/Applications/Google Chrome\\.app/", hint: "按完整路径匹配正则，可一次覆盖同一个应用目录下的所有进程，每行一条" },
   { type: "rule_set", label: "自定义规则集", kind: "value", placeholder: "规则集 ID", hint: "选择「规则集」页中创建或内置的规则集" },
   { type: "logical", label: "逻辑组合", kind: "logical" },
 ];
@@ -139,6 +141,10 @@ export function describeMatch(m: Match, depth = 0): string {
       return t("网络协议 {values}", { values: valuesText(m) });
     case "process_name":
       return t("进程名 {values}", { values: valuesText(m) });
+    case "process_path":
+      return t("进程路径 {values}", { values: valuesText(m) });
+    case "process_path_regex":
+      return t("进程路径匹配 {values}", { values: valuesText(m) });
     case "logical": {
       const op = (m.op || "and").toLowerCase();
       const opLabel = op === "and" ? t("同时满足") : op === "or" ? t("满足任一") : t("不满足");

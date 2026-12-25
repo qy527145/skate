@@ -520,3 +520,27 @@ func TestResolveGroupManualSubscription(t *testing.T) {
 		t.Fatalf("sub-only resolved = %+v", got)
 	}
 }
+
+func TestValidateProcessPathMatchTypes(t *testing.T) {
+	base, _ := Builtin(BuiltinRuleID)
+	validate := func(m model.Match) Validation {
+		s := base
+		s.Rules = append([]model.Rule{{ID: "r_process", Enabled: true, Match: m, Action: model.Action{Type: model.ActionDirect}}}, s.Rules...)
+		return Validate(s, testNodes())
+	}
+	if v := validate(model.Match{Type: model.MatchProcessPath, Values: []string{"/usr/bin/curl"}}); !v.Valid {
+		t.Fatalf("process_path invalid: %+v", v.Errors)
+	}
+	if v := validate(model.Match{Type: model.MatchProcessPathRegex, Values: []string{`^/Applications/Google Chrome\.app/`}}); !v.Valid {
+		t.Fatalf("process_path_regex invalid: %+v", v.Errors)
+	}
+	if v := validate(model.Match{Type: model.MatchProcessPath, Values: []string{"/usr/bin/curl, -x"}}); v.Valid {
+		t.Fatal("process_path with comma should be rejected")
+	}
+	if v := validate(model.Match{Type: model.MatchProcessPathRegex, Values: []string{"("}}); v.Valid {
+		t.Fatal("invalid process_path_regex should be rejected")
+	}
+	if v := validate(model.Match{Type: model.MatchProcessPath, Values: []string{}}); v.Valid {
+		t.Fatal("empty process_path should be rejected")
+	}
+}

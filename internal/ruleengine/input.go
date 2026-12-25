@@ -25,13 +25,14 @@ const (
 
 // MatchInput is the normalized description of what the user wants to test.
 type MatchInput struct {
-	Raw     string `json:"raw"`
-	Host    string `json:"host,omitempty"`
-	IP      string `json:"ip,omitempty"`
-	IPFrom  string `json:"ipFrom,omitempty"` // literal | dns
-	Port    int    `json:"port,omitempty"`
-	Network string `json:"network"`
-	Process string `json:"process,omitempty"`
+	Raw         string `json:"raw"`
+	Host        string `json:"host,omitempty"`
+	IP          string `json:"ip,omitempty"`
+	IPFrom      string `json:"ipFrom,omitempty"` // literal | dns
+	Port        int    `json:"port,omitempty"`
+	Network     string `json:"network"`
+	Process     string `json:"process,omitempty"`
+	ProcessPath string `json:"processPath,omitempty"`
 }
 
 // HostIsIP reports whether Host itself is an IP literal.

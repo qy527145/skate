@@ -70,21 +70,22 @@ var testRuleSetDir = func() string {
 }()
 
 type parsedConfig struct {
-	MixedPort   int              `yaml:"mixed-port"`
-	AllowLan    bool             `yaml:"allow-lan"`
-	BindAddress string           `yaml:"bind-address"`
-	Mode        string           `yaml:"mode"`
-	LogLevel    string           `yaml:"log-level"`
-	Controller  string           `yaml:"external-controller"`
-	Secret      string           `yaml:"secret"`
-	Profile     map[string]bool  `yaml:"profile"`
-	Proxies     []map[string]any `yaml:"proxies"`
-	Groups      []map[string]any `yaml:"proxy-groups"`
-	Rules       []string         `yaml:"rules"`
-	Listeners   []map[string]any `yaml:"listeners"`
-	Tun         map[string]any   `yaml:"tun"`
-	DNS         map[string]any   `yaml:"dns"`
-	Sniffer     map[string]any   `yaml:"sniffer"`
+	MixedPort       int              `yaml:"mixed-port"`
+	AllowLan        bool             `yaml:"allow-lan"`
+	BindAddress     string           `yaml:"bind-address"`
+	Mode            string           `yaml:"mode"`
+	LogLevel        string           `yaml:"log-level"`
+	FindProcessMode string           `yaml:"find-process-mode"`
+	Controller      string           `yaml:"external-controller"`
+	Secret          string           `yaml:"secret"`
+	Profile         map[string]bool  `yaml:"profile"`
+	Proxies         []map[string]any `yaml:"proxies"`
+	Groups          []map[string]any `yaml:"proxy-groups"`
+	Rules           []string         `yaml:"rules"`
+	Listeners       []map[string]any `yaml:"listeners"`
+	Tun             map[string]any   `yaml:"tun"`
+	DNS             map[string]any   `yaml:"dns"`
+	Sniffer         map[string]any   `yaml:"sniffer"`
 }
 
 func parseYAML(t *testing.T, cfg []byte) parsedConfig {
@@ -932,5 +933,37 @@ func TestCompileFallbackComposition(t *testing.T) {
 	}
 	if order["A 自动"] > order["合并自动"] || order["B 手动"] > order["故障转移"] {
 		t.Fatalf("group order = %v", order)
+	}
+}
+
+func TestCompileProcessModesAndRules(t *testing.T) {
+	st := model.Strategy{
+		ID: "s", Name: "进程分流",
+		Groups: []model.Group{
+			{ID: "g1", Name: "出口", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
+		},
+		Rules: []model.Rule{
+			{ID: "r1", Enabled: true, Match: model.Match{Type: model.MatchProcessName, Values: []string{"Google Chrome"}}, Action: model.Action{Type: model.ActionDirect}},
+			{ID: "r2", Enabled: true, Match: model.Match{Type: model.MatchProcessPathRegex, Values: []string{`^/Applications/Google Chrome\.app/`}}, Action: model.Action{Type: model.ActionProxy, GroupID: "g1"}},
+			{ID: "r3", Enabled: true, Match: model.Match{Type: model.MatchProcessPath, Values: []string{"/usr/bin/curl"}}, Action: model.Action{Type: model.ActionReject}},
+		},
+		Final: model.Action{Type: model.ActionDirect},
+	}
+	res, err := CompileStrategy(st, testNodes(), baseOpts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc := parseYAML(t, res.Config)
+	if pc.FindProcessMode != "always" {
+		t.Fatalf("find-process-mode = %q, want always", pc.FindProcessMode)
+	}
+	want := []string{
+		"PROCESS-NAME,Google Chrome,DIRECT",
+		`PROCESS-PATH-REGEX,^/Applications/Google Chrome\.app/,出口`,
+		"PROCESS-PATH,/usr/bin/curl,REJECT",
+		"MATCH,DIRECT",
+	}
+	if strings.Join(pc.Rules, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("rules = %v, want %v", pc.Rules, want)
 	}
 }

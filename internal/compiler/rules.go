@@ -117,6 +117,10 @@ func simpleRuleParts(m model.Match, sets map[string]RuleSetFile) ([]string, stri
 		return expansion("NETWORK", values), "", nil
 	case model.MatchProcessName:
 		return expansion("PROCESS-NAME", values), "", nil
+	case model.MatchProcessPath:
+		return expansion("PROCESS-PATH", values), "", nil
+	case model.MatchProcessPathRegex:
+		return expansion("PROCESS-PATH-REGEX", values), "", nil
 	case model.MatchRuleSet:
 		if value == "" {
 			return nil, "", fmt.Errorf("rule_set 条件缺少规则集 ID")

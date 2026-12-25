@@ -216,6 +216,30 @@ func EvaluateMatchWithGeo(m model.Match, in MatchInput, geo Geo, sets RuleSetMat
 			}
 		}
 		return MatchResult{Status: StatusMiss}
+	case model.MatchProcessPath:
+		if in.ProcessPath == "" {
+			return MatchResult{Status: StatusSkipped, Detail: "未提供进程路径"}
+		}
+		for _, v := range values {
+			if strings.EqualFold(v, in.ProcessPath) {
+				return MatchResult{Status: StatusMatch}
+			}
+		}
+		return MatchResult{Status: StatusMiss}
+	case model.MatchProcessPathRegex:
+		if in.ProcessPath == "" {
+			return MatchResult{Status: StatusSkipped, Detail: "未提供进程路径"}
+		}
+		for _, v := range values {
+			re, err := regexp.Compile(v)
+			if err != nil {
+				return MatchResult{Status: StatusMiss, Detail: "正则无效：" + err.Error()}
+			}
+			if re.MatchString(in.ProcessPath) {
+				return MatchResult{Status: StatusMatch}
+			}
+		}
+		return MatchResult{Status: StatusMiss}
 	case model.MatchRuleSet:
 		if sets == nil {
 			return MatchResult{Status: StatusMiss, Detail: "自定义规则集未加载"}
