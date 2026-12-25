@@ -1198,8 +1198,8 @@ export function Settings() {
                 />
               </Field>
               <Field
-                label={t("排除抓包域名后缀（每行一个，可选）")}
-                hint={t("这些域名及其子域名的连接不经过 mitmproxy；适合只知道被固定接口、但不想整应用豁免的情况。在活动连接里点连接行末的眼睛按钮可按域名一键排除。")}
+                label={t("排除抓包域名 / IP（每行一个，可选）")}
+                hint={t("域名按后缀匹配（含子域），IP 按单地址匹配，CIDR 如 10.0.0.0/8 按网段匹配；这些目标不经过 mitmproxy，适合只知道被固定接口、但不想整应用豁免的情况。在活动连接里点连接行末的眼睛按钮可按域名或 IP 一键排除。")}
               >
                 <textarea
                   value={form.captureExcludeDomains}

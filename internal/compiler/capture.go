@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"net"
 	"regexp"
 	"strings"
 
@@ -43,9 +44,13 @@ type CaptureConfig struct {
 	// certificate pinning keep working while capture is on. Absolute paths
 	// (POSIX or Windows) are path prefixes; anything else is a process name.
 	Exclude []string
-	// ExcludeDomains lists domain suffixes that must never be captured, for
-	// cases where the pinned endpoints are known but the app is not.
+	// ExcludeDomains lists domain suffixes and IP/CIDR ranges that must never
+	// be captured, for cases where the pinned endpoints are known but the app
+	// is not. Entries that parse as an IP or CIDR are split into ExcludeCIDRs
+	// by normalizeCapture; the rest are matched as domain suffixes.
 	ExcludeDomains []string
+	// ExcludeCIDRs is filled by normalizeCapture from ExcludeDomains.
+	ExcludeCIDRs []string
 	// Fallback omits the capture outbound and rules while still emitting
 	// the reentry listener. The runtime sets it when mitmproxy is not
 	// listening on Port, so traffic falls back to normal strategy routing
@@ -101,9 +106,35 @@ func normalizeCapture(opts Options) (*CaptureConfig, error) {
 		out.Domains = append(out.Domains, d)
 	}
 	seenExcludeDomain := map[string]bool{}
+	seenExcludeCIDR := map[string]bool{}
 	for _, raw := range c.ExcludeDomains {
-		d := strings.ToLower(strings.TrimSpace(raw))
-		d = strings.TrimLeft(d, ".")
+		e := strings.TrimSpace(raw)
+		if e == "" {
+			continue
+		}
+		// IP ranges are matched by destination address; everything else is a
+		// domain suffix. bare IPs become single-address CIDRs.
+		if _, ipnet, err := net.ParseCIDR(e); err == nil {
+			cidr := ipnet.String()
+			if !seenExcludeCIDR[cidr] {
+				seenExcludeCIDR[cidr] = true
+				out.ExcludeCIDRs = append(out.ExcludeCIDRs, cidr)
+			}
+			continue
+		}
+		if ip := net.ParseIP(e); ip != nil {
+			bits := 32
+			if ip.To4() == nil {
+				bits = 128
+			}
+			cidr := fmt.Sprintf("%s/%d", ip.String(), bits)
+			if !seenExcludeCIDR[cidr] {
+				seenExcludeCIDR[cidr] = true
+				out.ExcludeCIDRs = append(out.ExcludeCIDRs, cidr)
+			}
+			continue
+		}
+		d := strings.ToLower(strings.TrimLeft(e, "."))
 		if d == "" || strings.ContainsAny(d, " \t,\r\n/\\*") {
 			continue
 		}
@@ -171,6 +202,11 @@ func (c *CaptureConfig) mihomoExcludeRules() []string {
 	for _, d := range c.ExcludeDomains {
 		out = append(out, "NOT,((DOMAIN-SUFFIX,"+d+"))")
 	}
+	for _, cidr := range c.ExcludeCIDRs {
+		// no-resolve keeps the exclusion from triggering DNS lookups on
+		// domain-target connections; their destination IP is unknown anyway.
+		out = append(out, "NOT,((IP-CIDR,"+cidr+",no-resolve))")
+	}
 	return out
 }
 
@@ -194,6 +230,9 @@ func (c *CaptureConfig) singBoxExcludeRules() []map[string]any {
 	}
 	if len(c.ExcludeDomains) > 0 {
 		out = append(out, map[string]any{"domain_suffix": c.ExcludeDomains, "invert": true})
+	}
+	if len(c.ExcludeCIDRs) > 0 {
+		out = append(out, map[string]any{"ip_cidr": c.ExcludeCIDRs, "invert": true})
 	}
 	return out
 }

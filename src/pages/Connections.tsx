@@ -224,6 +224,48 @@ function coveringDomain(host: string, domains: string[]) {
   );
 }
 
+function ipv4ToInt(ip: string) {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  let out = 0;
+  for (const p of parts) {
+    if (!/^\d{1,3}$/.test(p)) return null;
+    const v = Number(p);
+    if (v > 255) return null;
+    out = out * 256 + v;
+  }
+  return out;
+}
+
+/** isIPEntry reports whether an exclusion entry is an IP or a CIDR. */
+function isIPEntry(entry: string) {
+  const base = entry.split("/")[0] ?? "";
+  return base !== "" && isIPAddress(base);
+}
+
+/** ipPrefix is the single-address CIDR used when excluding one IP. */
+function ipPrefix(ip: string) {
+  return `${ip}${ip.includes(":") ? "/128" : "/32"}`;
+}
+
+/** cidrCoversIP reports whether an IP or CIDR entry covers the address. */
+function cidrCoversIP(entry: string, ip: string) {
+  const [base = "", bitsRaw] = entry.split("/");
+  if (base.toLowerCase() === ip.toLowerCase()) return true;
+  if (!bitsRaw) return false;
+  const bits = Number(bitsRaw);
+  const net = ipv4ToInt(base);
+  const addr = ipv4ToInt(ip);
+  if (net === null || addr === null || !Number.isInteger(bits) || bits < 0 || bits > 32) return false;
+  const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+  return (addr & mask) === (net & mask);
+}
+
+/** coveringIPEntry returns the exclusion entry covering an IP, or "". */
+function coveringIPEntry(ip: string, entries: string[]) {
+  return entries.filter((e) => isIPEntry(e) && cidrCoversIP(e, ip))[0] ?? "";
+}
+
 /** CaptureState is the shared capture-exclusion state for list rows. */
 interface CaptureState {
   on: boolean;
@@ -234,7 +276,7 @@ interface CaptureState {
   /** Key of the row currently saving, e.g. a group key or "domain:host". */
   busy: string | null;
   onToggleGroup: (g: ProcGroup) => void;
-  onToggleDomain: (c: Connection) => void;
+  onToggleConnection: (c: Connection) => void;
 }
 
 interface ProcGroup {
@@ -459,12 +501,27 @@ function ConnectionRow({
   const rule = connRule(c);
   const elapsed = connElapsed(c);
   const host = (c.host ?? "").trim();
-  const canSkipCapture = Boolean(capture?.on) && host !== "" && !isIPAddress(host);
-  const captureExcluded = canSkipCapture && coveringDomain(host, capture!.domains) !== "";
-  const captureBusy = canSkipCapture && capture!.busy === `domain:${host}`;
-  const captureLabel = captureExcluded
-    ? t("恢复域名「{host}」的抓包", { host })
-    : t("抓包时跳过域名「{host}」", { host });
+  const hostIsIP = host !== "" && isIPAddress(host);
+  const isDomain = host !== "" && !hostIsIP;
+  // Domain connections exclude by suffix; connections that only carry an IP
+  // (raw IP targets or QUIC) exclude by destination address instead.
+  const targetIP = isDomain ? "" : hostIsIP ? host : (c.destIp ?? "").trim();
+  const canSkipCapture =
+    Boolean(capture?.on) && (isDomain || (targetIP !== "" && isIPAddress(targetIP)));
+  const busyKey = isDomain ? `domain:${host}` : `ip:${targetIP}`;
+  const captureExcluded =
+    canSkipCapture &&
+    (isDomain
+      ? coveringDomain(host, capture!.domains) !== ""
+      : coveringIPEntry(targetIP, capture!.domains) !== "");
+  const captureBusy = canSkipCapture && capture!.busy === busyKey;
+  const captureLabel = isDomain
+    ? captureExcluded
+      ? t("恢复域名「{host}」的抓包", { host })
+      : t("抓包时跳过域名「{host}」", { host })
+    : captureExcluded
+      ? t("恢复 IP「{ip}」的抓包", { ip: targetIP })
+      : t("抓包时跳过目标 IP「{ip}」", { ip: targetIP });
   const meta = [
     c.type,
     c.sourceIp ? `${c.sourceIp}${c.sourcePort ? `:${c.sourcePort}` : ""}` : undefined,
@@ -514,7 +571,7 @@ function ConnectionRow({
         {canSkipCapture && (
           <button
             type="button"
-            onClick={() => capture?.onToggleDomain(c)}
+            onClick={() => capture?.onToggleConnection(c)}
             disabled={captureBusy}
             aria-pressed={captureExcluded}
             aria-label={captureLabel}
@@ -1228,26 +1285,39 @@ export function Connections() {
     setNotice(message);
   };
 
-  // toggleDomainCapture skips capture for one host and its subdomains. It is
-  // the per-connection counterpart of the app-level toggle and helps when the
-  // pinned endpoints are known but the app itself is not.
-  const toggleDomainCapture = async (c: Connection) => {
+  // toggleConnectionCapture skips capture for one host or destination IP. It
+  // is the per-connection counterpart of the app-level toggle and helps when
+  // the pinned endpoints are known but the app itself is not.
+  const toggleConnectionCapture = async (c: Connection) => {
     if (captureBusy) return;
     const host = (c.host ?? "").trim().replace(/\.$/, "");
-    if (!host) return;
-    const busyKey = `domain:${host}`;
-    const covering = coveringDomain(host, captureExcludeDomains);
+    const hostIsIP = host !== "" && isIPAddress(host);
+    const isDomain = host !== "" && !hostIsIP;
+    const ip = hostIsIP ? host : (c.destIp ?? "").trim();
+    if (!isDomain && (ip === "" || !isIPAddress(ip))) return;
+
+    const entry = isDomain ? normHost(host) : ipPrefix(ip);
+    const busyKey = `${isDomain ? "domain" : "ip"}:${entry}`;
+    const covering = isDomain ? coveringDomain(host, captureExcludeDomains) : coveringIPEntry(ip, captureExcludeDomains);
     const excluded = covering !== "";
-    if (excluded && covering !== normHost(host)) {
-      // The host is already covered by a broader suffix; removing that suffix
-      // would re-enable capture for its siblings, so leave it to the settings
-      // page instead of guessing.
-      setNotice(t("「{host}」已随「{domain}」一起排除抓包；要恢复请在设置里移除该域名后缀。", { host, domain: covering }));
+    const sameEntry = (value: string) =>
+      isDomain
+        ? value.toLowerCase() === entry
+        : value.toLowerCase() === entry || normHost(value) === normHost(ip);
+    if (excluded && !sameEntry(covering)) {
+      // The target is covered by a broader suffix/CIDR; removing it would
+      // re-enable capture for its siblings, so leave it to the settings page.
+      setNotice(
+        isDomain
+          ? t("「{host}」已随「{domain}」一起排除抓包；要恢复请在设置里移除该域名后缀。", { host, domain: covering })
+          : t("「{ip}」已随「{cidr}」一起排除抓包；要恢复请在设置里移除该网段。", { ip, cidr: covering }),
+      );
       return;
     }
+
     const next = excluded
-      ? captureExcludeDomains.filter((d) => d.toLowerCase() !== host.toLowerCase())
-      : [...captureExcludeDomains.filter((d) => d.toLowerCase() !== host.toLowerCase()), host.toLowerCase()];
+      ? captureExcludeDomains.filter((d) => !sameEntry(d))
+      : [...captureExcludeDomains.filter((d) => !sameEntry(d)), entry];
     setCaptureBusy(busyKey);
     setError(null);
     setNotice(null);
@@ -1257,8 +1327,12 @@ export function Connections() {
       if (running) await RuntimeService.reload();
       setNotice(
         excluded
-          ? t("已恢复域名「{host}」的抓包。", { host })
-          : t("「{host}」已跳过抓包，新建立的连接不再经过 mitmproxy。", { host }),
+          ? isDomain
+            ? t("已恢复域名「{host}」的抓包。", { host })
+            : t("已恢复 IP「{ip}」的抓包。", { ip })
+          : isDomain
+            ? t("「{host}」已跳过抓包，新建立的连接不再经过 mitmproxy。", { host })
+            : t("「{ip}」已跳过抓包，新建立的连接不再经过 mitmproxy。", { ip }),
       );
     } catch (e) {
       await SettingsService.set("captureExcludeDomains", captureExcludeDomains.join("\n")).catch(() => {});
@@ -1308,7 +1382,7 @@ export function Connections() {
         domains: captureExcludeDomains,
         busy: captureBusy,
         onToggleGroup: (g) => void toggleGroupCapture(g),
-        onToggleDomain: (c) => void toggleDomainCapture(c),
+        onToggleConnection: (c) => void toggleConnectionCapture(c),
       }
     : undefined;
 
@@ -1534,7 +1608,7 @@ export function Connections() {
 
       {captureOn && (
         <p className="mt-1 px-1 text-[11px] text-pretty leading-relaxed text-faint">
-          {t("抓包已开启：证书固定（SSL pinning）的应用可能无法正常连接。按进程视图点行末的眼睛按钮可让整个应用跳过 mitmproxy；在连接视图点连接行末的眼睛则只跳过该域名，流量仍按正常路由转发。")}
+          {t("抓包已开启：证书固定（SSL pinning）的应用可能无法正常连接。按进程视图点行末的眼睛按钮可让整个应用跳过 mitmproxy；在连接视图点连接行末的眼睛则只跳过该域名或 IP，流量仍按正常路由转发。")}
         </p>
       )}
 

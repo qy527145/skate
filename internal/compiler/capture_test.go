@@ -323,7 +323,7 @@ func TestNormalizeCaptureScope(t *testing.T) {
 			Processes:      []string{" WeChat.exe ", "wechat.exe", "", "bad,name"},
 			Domains:        []string{".Example.com", "example.com", " bad domain ", "a.test"},
 			Exclude:        []string{" /Applications/Lark.app/ ", "/Applications/Lark.app", "WeChat", "wechat", "", "bad,name"},
-			ExcludeDomains: []string{" Feishu.CN ", ".open.feishu.cn", "open.feishu.cn", " bad domain "},
+			ExcludeDomains: []string{" Feishu.CN ", ".open.feishu.cn", "open.feishu.cn", " bad domain ", " 1.2.3.4 ", "10.0.0.5/8", "2001:db8::1"},
 		},
 	})
 	if err != nil {
@@ -341,6 +341,9 @@ func TestNormalizeCaptureScope(t *testing.T) {
 	if !reflect.DeepEqual(c.ExcludeDomains, []string{"feishu.cn", "open.feishu.cn"}) {
 		t.Fatalf("exclude domains = %#v", c.ExcludeDomains)
 	}
+	if !reflect.DeepEqual(c.ExcludeCIDRs, []string{"1.2.3.4/32", "10.0.0.0/8", "2001:db8::1/128"}) {
+		t.Fatalf("exclude cidrs = %#v", c.ExcludeCIDRs)
+	}
 }
 
 func TestCompileCaptureExcludesMihomo(t *testing.T) {
@@ -352,7 +355,7 @@ func TestCompileCaptureExcludesMihomo(t *testing.T) {
 		ReentryPort:    18081,
 		Processes:      []string{"WeChat.exe"},
 		Exclude:        []string{"/Applications/Lark.app/", "WeChat"},
-		ExcludeDomains: []string{"feishu.cn"},
+		ExcludeDomains: []string{"feishu.cn", "1.2.3.4"},
 	}
 	res, err := CompileStrategy(st, testNodes(), opts)
 	if err != nil {
@@ -367,6 +370,7 @@ func TestCompileCaptureExcludesMihomo(t *testing.T) {
 		`NOT,((PROCESS-PATH-REGEX,^/Applications/Lark\.app([/\\]|$)))`,
 		`NOT,((PROCESS-NAME,WeChat))`,
 		`NOT,((DOMAIN-SUFFIX,feishu.cn))`,
+		`NOT,((IP-CIDR,1.2.3.4/32,no-resolve))`,
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("rules missing %q:\n%s", want, joined)
@@ -388,7 +392,7 @@ func TestCompileCaptureExcludesSingBox(t *testing.T) {
 		Port:           18080,
 		ReentryPort:    18081,
 		Exclude:        []string{"/Applications/Lark.app/", "WeChat"},
-		ExcludeDomains: []string{"feishu.cn"},
+		ExcludeDomains: []string{"feishu.cn", "1.2.3.4"},
 	}
 	res, err := CompileStrategy(st, testNodes(), opts)
 	if err != nil {
@@ -416,7 +420,7 @@ func TestCompileCaptureExcludesSingBox(t *testing.T) {
 	checkInverted := func(rule map[string]any, label string) {
 		t.Helper()
 		subs, _ := rule["rules"].([]any)
-		var invName, invPath, invDomain bool
+		var invName, invPath, invDomain, invCIDR bool
 		for _, raw := range subs {
 			m, _ := raw.(map[string]any)
 			if m["invert"] != true {
@@ -433,8 +437,11 @@ func TestCompileCaptureExcludesSingBox(t *testing.T) {
 			if domains, ok := m["domain_suffix"].([]any); ok && len(domains) == 1 && domains[0] == "feishu.cn" {
 				invDomain = true
 			}
+			if cidrs, ok := m["ip_cidr"].([]any); ok && len(cidrs) == 1 && cidrs[0] == "1.2.3.4/32" {
+				invCIDR = true
+			}
 		}
-		if !invName || !invPath || !invDomain {
+		if !invName || !invPath || !invDomain || !invCIDR {
 			t.Fatalf("%s missing inverted exclusions: %#v", label, rule)
 		}
 	}
