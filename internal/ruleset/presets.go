@@ -50,6 +50,40 @@ func Builtin() []RuleSet {
 +.pos.baidu.com
 +.union.baidu.com
 +.api.mobads.baidu.com
++.adform.net
++.adroll.com
++.adsafeprotected.com
++.adsrvr.org
++.bidswitch.net
++.casalemedia.com
++.contextweb.com
++.crwdcntrl.net
++.demdex.net
++.everesttech.net
++.exelator.com
++.gumgum.com
++.inmobi.com
++.lijit.com
++.loopme.me
++.media.net
++.mgid.com
++.mopub.com
++.omtrdc.net
++.revcontent.com
++.sharethrough.com
++.smaato.net
++.smartadserver.com
++.spotxchange.com
++.teads.tv
++.tremorhub.com
++.tribalfusion.com
++.zedo.com
++.2o7.net
++.applovin.com
++.chartboost.com
++.ironsrc.com
++.unityads.unity3d.com
++.vungle.com
 keyword:adservice
 keyword:adclick
 keyword:adserver`
@@ -91,7 +125,107 @@ keyword:adserver`
 +.hf.co
 +.cursor.sh
 +.cursor.com
-+.windsurf.ai`
++.windsurf.ai
++.windsurf.com
++.codeium.com
++.openrouter.ai
++.together.ai
++.together.xyz
++.replicate.com
++.groq.com
++.fireworks.ai
++.cerebras.ai
++.ai21.com
++.character.ai
++.janitorai.com
++.midjourney.com
++.runwayml.com
++.stability.ai
++.elevenlabs.io
++.suno.ai
++.suno.com
++.luma.ai
++.lumalabs.ai
++.pika.art
++.ideogram.ai
++.v0.dev
++.vercel.ai
++.devin.ai
++.cognition.ai
++.meta.ai
++.sora.com
++.chat.com
++.notebooklm.google.com
++.labs.google
++.deepmind.google`
+	googleSearch := `+.google.com
++.google.cn
++.google.com.hk
++.google.com.tw
++.google.co.jp
++.google.co.kr
++.google.co.uk
++.google.de
++.google.fr
++.google.ca
++.google.com.au
++.google.co.nz
++.google.com.sg
++.google.com.my
++.google.com.ph
++.google.co.id
++.google.co.th
++.google.com.vn
++.google.co.in
++.google.com.pk
++.google.com.bd
++.google.com.mx
++.google.com.br
++.google.com.ar
++.google.cl
++.google.com.co
++.google.com.pe
++.google.com.tr
++.google.ru
++.google.it
++.google.es
++.google.nl
++.google.se
++.google.ch
++.google.at
++.google.be
++.google.dk
++.google.fi
++.google.no
++.google.pl
++.google.cz
++.google.gr
++.google.hu
++.google.ro
++.google.pt
++.google.ie
++.google.co.il
++.google.sk
++.google.bg
++.google.hr
++.google.si
++.google.lt
++.google.lv
++.google.ee
++.google.com.eg
++.google.com.sa
++.google.ae
++.google.com.ng
++.google.co.ke
++.google.co.za
++.google.com.ua
++.gstatic.com
++.googleusercontent.com
++.ggpht.com
++.googleapis.com
++.g.co
++.goo.gl
++.withgoogle.com`
 	streaming := `+.netflix.com
 +.nflxvideo.net
 +.nflximg.net
@@ -137,7 +271,18 @@ keyword:adserver`
 +.crunchyroll.com
 +.vrv.co
 +.soundcloud.com
-+.deezer.com`
++.deezer.com
++.vimeo.com
++.dailymotion.com
++.rakuten.tv
++.sling.com
++.fubo.tv
++.starz.com
++.showtime.com
++.wetv.vip
++.viki.com
++.kocowa.com
++.bbc.com`
 	devDomains := `+.github.com
 +.githubusercontent.com
 +.githubassets.com
@@ -170,7 +315,33 @@ keyword:adserver`
 +.stackexchange.com
 +.huggingface.co
 +.grafana.com
-+.cursor.sh`
++.cursor.sh
++.ghcr.io
++.gcr.io
++.quay.io
++.pkg.go.dev
++.go.dev
++.rustup.rs
++.deno.land
++.deno.com
++.nodejs.org
++.python.org
++.maven.org
++.mvnrepository.com
++.gradle.org
++.nuget.org
++.packagist.org
++.rubygems.org
++.homebrew.sh
++.brew.sh
++.jetbrains.com
++.visualstudio.com
++.code.visualstudio.com
++.vscode-cdn.net
++.marketplace.visualstudio.com
++.sourceforge.net
++.kernel.org
++.ziglang.org`
 	cnDirect := `+.baidu.com
 +.bdstatic.com
 +.qq.com
@@ -238,7 +409,56 @@ keyword:adserver`
 +.org.cn
 +.com.cn
 +.net.cn
-+.cn`
++.cn
++.deepseek.com
++.moonshot.cn
++.kimi.com
++.volcengine.com
++.volces.com
++.doubao.com
++.zhipuai.cn
++.bigmodel.cn
++.minimaxi.com
++.baichuan-ai.com
++.stepfun.com
++.tencentcloud.com
++.myqcloud.com
++.qcloud.com
++.aliyuncdn.com
++.bilivideo.com
++.biliapi.net
++.douyinvod.com
++.douyincdn.com
++.ixigua.com
++.pinduoduo.com
++.yangkeduo.com
++.pddpic.com
++.ele.me
++.meituan.net
++.amap.com
++.autonavi.com
++.xhslink.com
++.weibo.cn
++.sina.cn
++.126.net
++.jianshu.com
++.juejin.cn
++.oschina.net
++.segmentfault.com
++.tenpay.com
++.unionpay.com
++.95516.com
++.ly.com
++.qunar.com
++.suning.com
++.vip.com
++.taobaocdn.com
++.tbcdn.cn
++.alikunlun.com
++.qiniu.com
++.qiniucdn.com
++.upyun.com
++.bcebos.com`
 	cnIP := `1.0.1.0/24
 1.0.2.0/23
 1.0.8.0/21
@@ -314,8 +534,10 @@ keyword:adserver`
 	}
 	split := func(s string) []string {
 		var out []string
+		seen := map[string]bool{}
 		for _, l := range strings.Split(s, "\n") {
-			if l = strings.TrimSpace(l); l != "" {
+			if l = strings.TrimSpace(l); l != "" && !seen[l] {
+				seen[l] = true
 				out = append(out, l)
 			}
 		}
@@ -324,7 +546,8 @@ keyword:adserver`
 	return []RuleSet{
 		{ID: "builtin:ads", Name: "广告拦截", Kind: KindDomain, Builtin: true, Description: "常见广告、统计与追踪域名。", Entries: split(adDomains)},
 		{ID: "builtin:private", Name: "私有与局域域名", Kind: KindDomain, Builtin: true, Description: "local、内网、保留域名后缀。", Entries: split(privateDomains)},
-		{ID: "builtin:ai", Name: "AI 服务", Kind: KindDomain, Builtin: true, Description: "OpenAI、Claude、Gemini、Copilot 等 AI 服务域名。", Entries: split(aiDomains)},
+		{ID: "builtin:ai", Name: "AI 服务", Kind: KindDomain, Builtin: true, Description: "OpenAI、Claude、Gemini、Copilot、OpenRouter、Cursor 等 AI 服务域名。", Entries: split(aiDomains)},
+		{ID: "builtin:google", Name: "Google", Kind: KindDomain, Builtin: true, Description: "Google 搜索与常用 Google 服务域名（各国 google 站点、gstatic、googleapis 等）。", Entries: split(googleSearch)},
 		{ID: "builtin:streaming", Name: "流媒体", Kind: KindDomain, Builtin: true, Description: "Netflix、Disney+、YouTube、Spotify、TikTok 等流媒体域名。", Entries: split(streaming)},
 		{ID: "builtin:dev", Name: "开发与代码托管", Kind: KindDomain, Builtin: true, Description: "GitHub、Docker、npm、PyPI、Go 等开发服务域名。", Entries: split(devDomains)},
 		{ID: "builtin:cn_domains", Name: "中国大陆常用网站", Kind: KindDomain, Builtin: true, Description: "国内常用网站与银行、政务域名。", Entries: split(cnDirect)},

@@ -2,6 +2,7 @@ package ruleengine
 
 import (
 	"fmt"
+	"strings"
 
 	"skate/internal/model"
 	"skate/internal/node"
@@ -98,6 +99,24 @@ func ResolveExit(s model.Strategy, action model.Action, nodes []node.Node, opts 
 		return Exit{ActionType: "missing", Note: "引用的代理组不存在"}
 	}
 	lookup := func() []model.Group { return s.Groups }
+	// A rule pointing at an empty built-in region group falls back to the
+	// strategy's default exit, matching how the compiler emits it.
+	if strategy.IsBuiltinRegionGroup(root.ID) {
+		if members, err := strategy.ResolveGroup(root, nodes, lookup); err == nil && len(members) == 0 {
+			finalType := strings.ToLower(strings.TrimSpace(s.Final.Type))
+			fallbackOK := (finalType == model.ActionProxy && s.Final.GroupID != root.ID) ||
+				finalType == model.ActionDirect || finalType == model.ActionReject
+			if fallbackOK {
+				out := ResolveExit(s, s.Final, nodes, opts)
+				note := fmt.Sprintf("代理组「%s」暂无可用节点，回退默认出口", groupName(root))
+				if out.Note != "" {
+					note += "：" + out.Note
+				}
+				out.Note = note
+				return out
+			}
+		}
+	}
 
 	g := root
 	path := []string{groupName(root)}

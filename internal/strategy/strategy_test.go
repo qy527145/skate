@@ -1,6 +1,7 @@
 package strategy
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -115,9 +116,10 @@ func TestValidateLocatesErrors(t *testing.T) {
 	// Empty membership of a group the strategy routes to directly is an error.
 	s := base()
 	s.Final = model.Action{Type: model.ActionProxy, GroupID: "g_empty"}
+	emptyIdx := len(s.Groups)
 	s.Groups = append(s.Groups, model.Group{ID: "g_empty", Name: "空组", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"^不存在"}}})
 	v := Validate(s, nodes)
-	if v.Valid || !hasErr(v, "group", "groups[1].source") {
+	if v.Valid || !hasErr(v, "group", fmt.Sprintf("groups[%d].source", emptyIdx)) {
 		t.Fatalf("empty group validation = %+v", v.Errors)
 	}
 	// A source-only group (not referenced by any rule) may be empty: it is
@@ -131,20 +133,22 @@ func TestValidateLocatesErrors(t *testing.T) {
 
 	// Invalid regex.
 	s = base()
+	rxIdx := len(s.Groups)
 	s.Groups = append(s.Groups, model.Group{ID: "g_rx", Name: "正则坏组", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"["}}})
 	v = Validate(s, nodes)
-	if v.Valid || !hasErr(v, "group", "groups[1].source.includeRegex[0]") {
+	if v.Valid || !hasErr(v, "group", fmt.Sprintf("groups[%d].source.includeRegex[0]", rxIdx)) {
 		t.Fatalf("regex validation = %+v", v.Errors)
 	}
 
 	// Reserved and duplicate group names.
 	s = base()
+	resIdx := len(s.Groups)
 	s.Groups = append(s.Groups,
 		model.Group{ID: "g_res", Name: "DIRECT", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
 		model.Group{ID: "g_dup", Name: "全部节点", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
 	)
 	v = Validate(s, nodes)
-	if !hasErr(v, "group", "groups[1].name") || !hasErr(v, "group", "groups[2].name") {
+	if !hasErr(v, "group", fmt.Sprintf("groups[%d].name", resIdx)) || !hasErr(v, "group", fmt.Sprintf("groups[%d].name", resIdx+1)) {
 		t.Fatalf("name validation = %+v", v.Errors)
 	}
 
@@ -474,14 +478,14 @@ func TestBuiltinRuleOrder(t *testing.T) {
 			pos[r.Match.Value] = i
 		}
 	}
-	for _, id := range []string{"builtin:private", "builtin:ads", "builtin:ai", "builtin:streaming", "builtin:dev", "builtin:cn_domains", "builtin:cn_ip"} {
+	for _, id := range []string{"builtin:private", "builtin:ads", "builtin:ai", "builtin:google", "builtin:streaming", "builtin:dev", "builtin:cn_domains", "builtin:cn_ip"} {
 		if _, ok := pos[id]; !ok {
 			t.Fatalf("built-in rule strategy missing rule set %s", id)
 		}
 	}
 	// Proxy/reject rule sets must precede the broad CN direct rules.
 	cnFirst := pos["builtin:cn_domains"]
-	for _, id := range []string{"builtin:ads", "builtin:ai", "builtin:streaming", "builtin:dev"} {
+	for _, id := range []string{"builtin:ads", "builtin:ai", "builtin:google", "builtin:streaming", "builtin:dev"} {
 		if pos[id] > cnFirst {
 			t.Fatalf("%s at %d is shadowed by cn_domains at %d", id, pos[id], cnFirst)
 		}
@@ -489,6 +493,18 @@ func TestBuiltinRuleOrder(t *testing.T) {
 	// Private domains direct before anything that could reject/proxy them.
 	if pos["builtin:private"] > pos["builtin:ads"] {
 		t.Fatalf("private at %d after ads at %d", pos["builtin:private"], pos["builtin:ads"])
+	}
+	// AI and Google search default to the US group; linux.do defaults to HK
+	// and must be matched before any broad proxy rule that would swallow it.
+	byID := map[string]model.Rule{}
+	for _, r := range s.Rules {
+		byID[r.ID] = r
+	}
+	if byID["r_rs_ai"].Action.GroupID != BuiltinUSGroupID || byID["r_rs_google"].Action.GroupID != BuiltinUSGroupID {
+		t.Fatalf("ai/google group = %q / %q", byID["r_rs_ai"].Action.GroupID, byID["r_rs_google"].Action.GroupID)
+	}
+	if byID["r_linuxdo"].Action.GroupID != BuiltinHKGroupID {
+		t.Fatalf("linux.do group = %q", byID["r_linuxdo"].Action.GroupID)
 	}
 }
 

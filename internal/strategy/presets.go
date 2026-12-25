@@ -69,6 +69,17 @@ func RulePresets() []RulePreset {
 			RuleSets:    []string{"builtin:ai"},
 		},
 		{
+			ID: "google-proxy", Category: "google", Title: "Google 搜索走代理（优先美国）", DefaultEnabled: true,
+			Description: "引用内置规则集「Google」，匹配后优先走「美国」代理组；没有美国节点时回退默认出口。",
+			Rule:        rule("r_preset_google", model.Match{Type: model.MatchRuleSet, Value: "builtin:google"}, proxy("g_us")),
+			RuleSets:    []string{"builtin:google"},
+		},
+		{
+			ID: "linuxdo-proxy", Category: "dev", Title: "linux.do 走代理（优先香港）", DefaultEnabled: true,
+			Description: "匹配 linux.do 及其子域名，优先走「香港」代理组；没有香港节点时回退默认出口。",
+			Rule:        rule("r_preset_linuxdo", model.Match{Type: model.MatchDomainSuffix, Values: []string{"linux.do"}}, proxy("g_hk")),
+		},
+		{
 			ID: "streaming-proxy", Category: "streaming", Title: "流媒体走代理", DefaultEnabled: true,
 			Description: "引用内置规则集「流媒体」，匹配后走当前默认代理组。",
 			Rule:        rule("r_preset_streaming", model.Match{Type: model.MatchRuleSet, Value: "builtin:streaming"}, proxy("")),
@@ -120,6 +131,8 @@ func CategoryLabel(category string) string {
 		return "流媒体"
 	case "ai":
 		return "AI"
+	case "google":
+		return "Google"
 	case "cn":
 		return "国内分流"
 	case "dev":

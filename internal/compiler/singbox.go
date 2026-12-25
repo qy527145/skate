@@ -384,7 +384,7 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		if !r.Enabled {
 			continue
 		}
-		action, err := actionFor(r.Action)
+		action, err := actionFor(ruleAction(st, r.Action, previews))
 		if err != nil {
 			return nil, &ValidationError{Errors: []strategy.FieldError{{
 				Path: "rules", Section: "rule", ItemID: r.ID, Index: -1, Message: err.Error(),

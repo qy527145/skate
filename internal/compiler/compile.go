@@ -218,6 +218,26 @@ type yamlConfig struct {
 
 // CompileStrategy validates the strategy, resolves groups against the
 // enabled nodes and renders a mihomo configuration.
+// ruleAction returns the effective action of a rule. A rule that routes to a
+// built-in region group (美国 / 香港 / …) with no matching nodes falls back to
+// the strategy's default exit instead of referencing an empty outbound.
+func ruleAction(s model.Strategy, a model.Action, previews map[string][]node.Node) model.Action {
+	if !strings.EqualFold(strings.TrimSpace(a.Type), model.ActionProxy) {
+		return a
+	}
+	if len(previews[a.GroupID]) > 0 || !strategy.IsBuiltinRegionGroup(a.GroupID) {
+		return a
+	}
+	finalType := strings.ToLower(strings.TrimSpace(s.Final.Type))
+	if finalType == model.ActionProxy && s.Final.GroupID != a.GroupID {
+		return s.Final
+	}
+	if finalType == model.ActionDirect || finalType == model.ActionReject {
+		return s.Final
+	}
+	return model.Action{Type: model.ActionDirect}
+}
+
 func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result, error) {
 	if KernelOf(opts.Kernel) == KernelSingBox {
 		return compileSingBoxStrategy(s, nodes, opts)
@@ -489,7 +509,7 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 		if !r.Enabled {
 			continue
 		}
-		t, err := target(r.Action)
+		t, err := target(ruleAction(st, r.Action, previews))
 		if err != nil {
 			return nil, &ValidationError{Errors: []strategy.FieldError{{
 				Path: "rules", Section: "rule", ItemID: r.ID, Index: -1, Message: err.Error(),

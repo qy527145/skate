@@ -186,6 +186,12 @@ func Validate(s model.Strategy, nodes []node.Node) Validation {
 // match nothing and be skipped at runtime, so it only warns — unless every
 // other source is empty too, in which case the fallback has nothing to use.
 func groupDirectOrSole(s model.Strategy, g model.Group, directUsed map[string]bool) bool {
+	// Built-in region groups (香港 / 美国 / …) are allowed to be empty: the
+	// strategy still works by falling back to the default exit, so an empty
+	// region group is only a warning even when a rule routes to it.
+	if IsBuiltinRegionGroup(g.ID) {
+		return false
+	}
 	if directUsed[g.ID] {
 		return true
 	}
@@ -303,6 +309,8 @@ func checkGroup(g model.Group, nodes []node.Node, emptyIsError bool, fallbackLab
 		if mode == model.GroupModeFallback {
 			field = "options.sources"
 			msg = fmt.Sprintf("代理组「%s」的来源组都没有可用节点，请先添加来源代理组或启用节点", label)
+		} else if IsBuiltinRegionGroup(g.ID) {
+			msg = fmt.Sprintf("代理组「%s」没有匹配到任何启用的节点，引用它的规则将回退默认出口", label)
 		}
 		issue := groupIssue{path: field, field: field, message: msg}
 		if emptyIsError {

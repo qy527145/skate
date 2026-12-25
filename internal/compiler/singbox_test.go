@@ -111,8 +111,9 @@ func TestCompileSingBoxBuiltinRule(t *testing.T) {
 
 	route := root["route"].(map[string]any)
 	rules := route["rules"].([]any)
-	// probe + 7 built-in rule sets + lan + geosite + geoip.
-	if len(rules) != 1+7+1+1+1 {
+	// probe + 9 built-in rule sets/rules (private, ads, ai, google,
+	// linux.do, streaming, dev, cn domains, cn ip) + lan + geosite + geoip.
+	if len(rules) != 1+9+1+1+1 {
 		t.Fatalf("route rules = %d: %#v", len(rules), rules)
 	}
 	probeRule := rules[0].(map[string]any)
@@ -150,7 +151,10 @@ func TestCompileSingBoxBuiltinRule(t *testing.T) {
 	dev := findRule(func(r map[string]any) bool {
 		return hasSet(r) && strings.HasPrefix(r["rule_set"].([]any)[0].(string), "rs-builtindev")
 	})
-	for name, r := range map[string]map[string]any{"private": private, "ads": ads, "ai": ai, "streaming": streaming, "dev": dev} {
+	google := findRule(func(r map[string]any) bool {
+		return hasSet(r) && strings.HasPrefix(r["rule_set"].([]any)[0].(string), "rs-builtingoogle")
+	})
+	for name, r := range map[string]map[string]any{"private": private, "ads": ads, "ai": ai, "google": google, "streaming": streaming, "dev": dev} {
 		if r == nil {
 			t.Fatalf("%s rule set rule missing", name)
 		}
@@ -161,7 +165,7 @@ func TestCompileSingBoxBuiltinRule(t *testing.T) {
 	if ads["action"] != "reject" {
 		t.Fatalf("ads rule = %#v", ads)
 	}
-	for name, r := range map[string]map[string]any{"ai": ai, "streaming": streaming, "dev": dev} {
+	for name, r := range map[string]map[string]any{"ai": ai, "google": google, "streaming": streaming, "dev": dev} {
 		if r["outbound"] != "全部节点" {
 			t.Fatalf("%s rule = %#v", name, r)
 		}
@@ -187,8 +191,8 @@ func TestCompileSingBoxBuiltinRule(t *testing.T) {
 	}
 
 	ruleSets := route["rule_set"].([]any)
-	// geosite-cn, geoip-cn and the seven built-in rule sets.
-	if len(ruleSets) != 2+7 {
+	// geosite-cn, geoip-cn and the eight built-in rule sets.
+	if len(ruleSets) != 2+8 {
 		t.Fatalf("rule_set = %#v", ruleSets)
 	}
 	for _, raw := range ruleSets {
@@ -936,5 +940,60 @@ func TestCompileSingBoxProcessRulesAndFindProcess(t *testing.T) {
 	path := rules[3].(map[string]any)
 	if path["process_path"] == nil || path["action"] != "reject" {
 		t.Fatalf("process_path rule = %#v", path)
+	}
+}
+
+// TestCompileSingBoxBuiltinRuleRegionRouting verifies the region routing in
+// the default sing-box kernel: AI/Google → 美国, linux.do → 香港.
+func TestCompileSingBoxBuiltinRuleRegionRouting(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
+	nodes := []node.Node{
+		{ID: "hk1", Name: "香港 01", Protocol: node.ProtoHTTP, Server: "proxy.test", Port: 8080, Enabled: true},
+		{ID: "us1", Name: "美国 01", Protocol: node.ProtoHTTP, Server: "proxy.test", Port: 8081, Enabled: true},
+	}
+	res, err := CompileStrategy(st, nodes, singBoxOpts(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := parseSingBoxJSON(t, res.Config)
+	route := root["route"].(map[string]any)
+	rules := route["rules"].([]any)
+	findSet := func(prefix string) string {
+		for _, raw := range rules {
+			r, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			sets, ok := r["rule_set"].([]any)
+			if !ok || len(sets) == 0 {
+				continue
+			}
+			if strings.HasPrefix(sets[0].(string), prefix) {
+				out, _ := r["outbound"].(string)
+				return out
+			}
+		}
+		return ""
+	}
+	if got := findSet("rs-builtinai"); got != "美国" {
+		t.Fatalf("ai outbound = %q, want 美国", got)
+	}
+	if got := findSet("rs-builtingoogle"); got != "美国" {
+		t.Fatalf("google outbound = %q, want 美国", got)
+	}
+	linuxdo := ""
+	for _, raw := range rules {
+		r, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		ds, ok := r["domain_suffix"].([]any)
+		if !ok || len(ds) == 0 || ds[0] != "linux.do" {
+			continue
+		}
+		linuxdo, _ = r["outbound"].(string)
+	}
+	if linuxdo != "香港" {
+		t.Fatalf("linux.do outbound = %q, want 香港", linuxdo)
 	}
 }

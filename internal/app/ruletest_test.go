@@ -30,11 +30,12 @@ func TestRuleTestBuiltinChainAndExitOffline(t *testing.T) {
 	if !ev.SkippedIP {
 		t.Fatal("expected SkippedIP for LAN CIDR and GeoIP rules")
 	}
-	if len(ev.Steps) != 10 {
+	if len(ev.Steps) != 12 {
 		t.Fatalf("steps = %+v", ev.Steps)
 	}
-	// Lane IP first, then private direct, ads reject, AI/streaming/dev through
-	// 全部节点, CN domains/CN IP direct, then GeoSite/GeoIP direct.
+	// Lane IP first, then private direct, ads reject, AI/Google → 美国,
+	// linux.do → 香港, streaming/dev → 全部节点, CN domains/CN IP direct,
+	// then GeoSite/GeoIP direct.
 	if ev.Steps[0].Status != "skipped" || ev.Steps[0].Action.Type != model.ActionDirect {
 		t.Fatalf("lan step = %+v", ev.Steps[0])
 	}
@@ -44,18 +45,26 @@ func TestRuleTestBuiltinChainAndExitOffline(t *testing.T) {
 	if ev.Steps[2].Status != "miss" || ev.Steps[2].Action.Type != model.ActionReject {
 		t.Fatalf("ads rule set step = %+v", ev.Steps[2])
 	}
-	for _, i := range []int{3, 4, 5} {
-		if ev.Steps[i].Status != "miss" || ev.Steps[i].Action.GroupID != strategy.BuiltinAllGroupID {
-			t.Fatalf("proxy rule set step %d = %+v", i, ev.Steps[i])
+	for _, i := range []int{3, 4} {
+		if ev.Steps[i].Status != "miss" || ev.Steps[i].Action.GroupID != strategy.BuiltinUSGroupID {
+			t.Fatalf("US proxy step %d = %+v", i, ev.Steps[i])
 		}
 	}
+	if ev.Steps[5].Status != "miss" || ev.Steps[5].Action.GroupID != strategy.BuiltinHKGroupID {
+		t.Fatalf("HK proxy step = %+v", ev.Steps[5])
+	}
 	for _, i := range []int{6, 7} {
+		if ev.Steps[i].Status != "miss" || ev.Steps[i].Action.GroupID != strategy.BuiltinAllGroupID {
+			t.Fatalf("all-nodes proxy step %d = %+v", i, ev.Steps[i])
+		}
+	}
+	for _, i := range []int{8, 9} {
 		if ev.Steps[i].Status != "miss" || ev.Steps[i].Action.Type != model.ActionDirect {
 			t.Fatalf("direct rule set step %d = %+v", i, ev.Steps[i])
 		}
 	}
-	if ev.Steps[8].Status != "miss" || ev.Steps[9].Status != "skipped" {
-		t.Fatalf("statuses = %+v", ev.Steps[8:])
+	if ev.Steps[10].Status != "miss" || ev.Steps[11].Status != "skipped" {
+		t.Fatalf("statuses = %+v", ev.Steps[10:])
 	}
 	// The final exit is 全部节点 (select); offline with no manual selection
 	// it picks the first enabled node.
@@ -313,5 +322,52 @@ func TestRuleTestInvalidInput(t *testing.T) {
 	}
 	if _, err := svc.Test(context.Background(), RuleTestRequest{Input: "example.com", StrategyID: "missing"}); err == nil {
 		t.Fatal("expected error for missing strategy")
+	}
+}
+
+// TestRuleTestBuiltinRegions verifies the default rules route AI/Google to
+// 美国 and linux.do to 香港 when such nodes exist, and fall back to the
+// default exit when the region group is empty.
+func TestRuleTestBuiltinRegions(t *testing.T) {
+	core, ns := newRuntimeTestCore(t)
+	if _, err := ns.ImportLinks("http://127.0.0.1:1#美国 节点\nhttp://127.0.0.1:2#香港 节点\n"); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewRuleTestService(core)
+	cases := []struct {
+		input    string
+		hitRule  string
+		wantExit string
+	}{
+		{"api.openai.com", "r_rs_ai", strategy.BuiltinUSGroupID},
+		{"www.google.com", "r_rs_google", strategy.BuiltinUSGroupID},
+		{"linux.do", "r_linuxdo", strategy.BuiltinHKGroupID},
+		{"www.google.com.hk", "r_rs_google", strategy.BuiltinUSGroupID},
+	}
+	for _, c := range cases {
+		res, err := svc.Test(context.Background(), RuleTestRequest{Input: c.input})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Evaluation.HitRuleID != c.hitRule {
+			t.Errorf("%s: hit = %q, want %q", c.input, res.Evaluation.HitRuleID, c.hitRule)
+		}
+		if res.Exit.GroupID != c.wantExit {
+			t.Errorf("%s: exit group = %q, want %q (%+v)", c.input, res.Exit.GroupID, c.wantExit, res.Exit)
+		}
+	}
+
+	// Without region-named nodes the same rules fall back to 全部节点.
+	core2, _ := newRuntimeTestCore(t)
+	svc2 := NewRuleTestService(core2)
+	res, err := svc2.Test(context.Background(), RuleTestRequest{Input: "www.google.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Evaluation.HitRuleID != "r_rs_google" || res.Exit.GroupID != strategy.BuiltinAllGroupID {
+		t.Fatalf("fallback exit = %+v / %+v", res.Evaluation, res.Exit)
+	}
+	if !strings.Contains(res.Exit.Note, "回退默认出口") {
+		t.Fatalf("fallback note = %q", res.Exit.Note)
 	}
 }

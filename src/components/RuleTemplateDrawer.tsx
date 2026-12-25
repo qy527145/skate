@@ -7,12 +7,13 @@ import { describeRule, type GroupRef } from "../lib/strategy";
 import { errorMessage } from "../lib/format";
 import { t } from "../lib/i18n";
 
-const CATEGORY_ORDER = ["cn", "ads", "ai", "streaming", "dev", "lan", "custom"];
+const CATEGORY_ORDER = ["cn", "ads", "ai", "google", "streaming", "dev", "lan", "custom"];
 
 const CATEGORY_TONE: Record<string, Tone> = {
   cn: "ok",
   ads: "danger",
   ai: "accent",
+  google: "accent",
   streaming: "cyan",
   dev: "neutral",
   lan: "warn",

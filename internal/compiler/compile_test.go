@@ -51,7 +51,7 @@ func baseOpts() Options {
 func builtinRuleSetFiles() map[string]RuleSetFile {
 	out := map[string]RuleSetFile{}
 	for _, id := range []string{
-		"builtin:ads", "builtin:ai", "builtin:streaming",
+		"builtin:ads", "builtin:ai", "builtin:google", "builtin:streaming",
 		"builtin:private", "builtin:dev", "builtin:cn_domains", "builtin:cn_ip",
 	} {
 		out[id] = RuleSetFile{ID: id, Kind: "domain", Path: filepath.Join(testRuleSetDir, "builtin-"+strings.ReplaceAll(id, ":", "-")+".txt"), Loaded: []byte("+.example.com\n"), URL: "http://127.0.0.1:0/" + id}
@@ -160,12 +160,15 @@ func TestCompileBuiltinRuleStrategy(t *testing.T) {
 		t.Fatalf("select group has health-check options: %+v", pc.Groups[0])
 	}
 
-	// Rules: all seven built-in rule sets first (ads reject, AI, streaming
-	// and dev through 全部节点, private/CN domains/CN IP direct), then 6 LAN
-	// CIDRs, geosite, geoip, then MATCH on 全部节点.
+	// Rules: all built-in rule sets first (ads reject, AI/Google/streaming/
+	// dev through 全部节点 because the test nodes have no US/香港 names,
+	// linux.do similarly falls back, private/CN domains/CN IP direct), then
+	// 6 LAN CIDRs, geosite, geoip, then MATCH on 全部节点.
+	// AI/Google default to 美国 and linux.do to 香港 when such nodes exist;
+	// without them the rule falls back to the default exit.
 	// The proxy rules must precede the CN direct rules so a matching domain
 	// is not shadowed by a broad direct match.
-	if len(pc.Rules) != len(strategy.BuiltinRuleCIDRs)+10 {
+	if len(pc.Rules) != len(strategy.BuiltinRuleCIDRs)+12 {
 		t.Fatalf("rules = %d: %v", len(pc.Rules), pc.Rules)
 	}
 	for i, cidr := range strategy.BuiltinRuleCIDRs {
@@ -177,6 +180,8 @@ func TestCompileBuiltinRuleStrategy(t *testing.T) {
 		"RULE-SET,builtin:private,DIRECT",
 		"RULE-SET,builtin:ads,REJECT",
 		"RULE-SET,builtin:ai,全部节点",
+		"RULE-SET,builtin:google,全部节点",
+		"DOMAIN-SUFFIX,linux.do,全部节点",
 		"RULE-SET,builtin:streaming,全部节点",
 		"RULE-SET,builtin:dev,全部节点",
 		"RULE-SET,builtin:cn_domains,DIRECT",
@@ -204,7 +209,7 @@ func TestCompileBuiltinRuleStrategy(t *testing.T) {
 
 	// Compiled rule mapping keeps one entry per line pointing at the rule.
 	if res.Rules[0].RuleID != "r_lan" || res.Rules[6].RuleID != "r_rs_private" ||
-		res.Rules[13].RuleID != "r_geosite_cn" || res.Rules[14].RuleID != "r_geoip_cn" {
+		res.Rules[15].RuleID != "r_geosite_cn" || res.Rules[16].RuleID != "r_geoip_cn" {
 		t.Fatalf("rule mapping = %+v", res.Rules)
 	}
 
@@ -968,5 +973,49 @@ func TestCompileProcessModesAndRules(t *testing.T) {
 	}
 	if strings.Join(pc.Rules, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("rules = %v, want %v", pc.Rules, want)
+	}
+}
+
+// TestCompileBuiltinRuleRegionRouting: with 美国/香港 nodes present, the
+// built-in rule strategy routes AI and Google to 美国 and linux.do to 香港
+// instead of falling back to 全部节点.
+func TestCompileBuiltinRuleRegionRouting(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
+	nodes := []node.Node{
+		{ID: "hk1", Name: "香港 01", Protocol: node.ProtoHTTP, Server: "proxy.test", Port: 8080, Enabled: true},
+		{ID: "us1", Name: "美国 01", Protocol: node.ProtoHTTP, Server: "proxy.test", Port: 8081, Enabled: true},
+	}
+	res, err := CompileStrategy(st, nodes, baseOpts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc := parseYAML(t, res.Config)
+	find := func(prefix string) string {
+		for _, r := range pc.Rules {
+			if strings.HasPrefix(r, prefix) {
+				return r
+			}
+		}
+		return ""
+	}
+	for _, c := range []struct{ prefix, target string }{
+		{"RULE-SET,builtin:ai,", "美国"},
+		{"RULE-SET,builtin:google,", "美国"},
+		{"DOMAIN-SUFFIX,linux.do,", "香港"},
+	} {
+		if got := find(c.prefix); got != c.prefix+c.target {
+			t.Fatalf("rule %q = %q, want target %q", c.prefix, got, c.target)
+		}
+	}
+	groupNames := map[string]bool{}
+	for _, g := range pc.Groups {
+		if name, _ := g["name"].(string); name != "" {
+			groupNames[name] = true
+		}
+	}
+	for _, name := range []string{"全部节点", "美国", "香港"} {
+		if !groupNames[name] {
+			t.Fatalf("missing group %q in %+v", name, groupNames)
+		}
 	}
 }

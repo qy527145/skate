@@ -80,14 +80,23 @@ func Builtin(id string) (model.Strategy, bool) {
 }
 
 func builtinRuleStrategy() model.Strategy {
+	groups := []model.Group{
+		{ID: BuiltinAllGroupID, Name: "全部节点", Source: allNodesSource(), Mode: DefaultGroupMode},
+	}
+	// Carry the region groups referenced by the default rules so the
+	// built-in strategy is self-contained when used without hydration. The
+	// app layer hydrates from the group library anyway.
+	for _, id := range []string{BuiltinHKGroupID, BuiltinUSGroupID} {
+		if g, ok := BuiltinGroup(id); ok {
+			groups = append(groups, g)
+		}
+	}
 	return model.Strategy{
 		ID:          BuiltinRuleID,
 		Name:        "规则",
-		Description: "局域网与私有域名直连，广告拦截，AI 服务、流媒体与开发服务走「全部节点」，国内地址直连，其余流量使用「全部节点」。",
+		Description: "局域网与私有域名直连，广告拦截，AI 与 Google 搜索走「美国」，linux.do 走「香港」，流媒体与开发服务走「全部节点」，国内地址直连，其余流量使用「全部节点」。",
 		Builtin:     true,
-		Groups: []model.Group{
-			{ID: BuiltinAllGroupID, Name: "全部节点", Source: allNodesSource(), Mode: DefaultGroupMode},
-		},
+		Groups:      groups,
 		// Rule order matters: a direct rule that matches first shadows
 		// everything after it. Specific intents (reject ads, AI/streaming
 		// through the proxy) must come before the broad CN direct rules,
@@ -119,7 +128,19 @@ func builtinRuleStrategy() model.Strategy {
 				ID:      "r_rs_ai",
 				Enabled: true,
 				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:ai"},
-				Action:  model.Action{Type: model.ActionProxy, GroupID: BuiltinAllGroupID},
+				Action:  model.Action{Type: model.ActionProxy, GroupID: BuiltinUSGroupID},
+			},
+			{
+				ID:      "r_rs_google",
+				Enabled: true,
+				Match:   model.Match{Type: model.MatchRuleSet, Value: "builtin:google"},
+				Action:  model.Action{Type: model.ActionProxy, GroupID: BuiltinUSGroupID},
+			},
+			{
+				ID:      "r_linuxdo",
+				Enabled: true,
+				Match:   model.Match{Type: model.MatchDomainSuffix, Values: []string{"linux.do"}},
+				Action:  model.Action{Type: model.ActionProxy, GroupID: BuiltinHKGroupID},
 			},
 			{
 				ID:      "r_rs_streaming",
@@ -189,4 +210,17 @@ func builtinDirectStrategy() model.Strategy {
 		Rules:       []model.Rule{},
 		Final:       model.Action{Type: model.ActionDirect},
 	}
+}
+
+// IsBuiltinRegionGroup reports whether id is one of the built-in region
+// groups (香港 / 美国 etc.), excluding the catch-all 全部节点 group. These
+// groups may legitimately match no node when a subscription has no node from
+// that region; rules that route to an empty region group fall back to the
+// strategy's default exit instead of making the strategy invalid.
+func IsBuiltinRegionGroup(id string) bool {
+	if id == "" || id == BuiltinAllGroupID {
+		return false
+	}
+	_, ok := BuiltinGroup(id)
+	return ok
 }

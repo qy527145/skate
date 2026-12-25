@@ -33,19 +33,31 @@ func TestStrategiesSeededAndListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Strategies reference groups from the independent library; the groups
-	// actually reached from rules or final are hydrated. The built-in rule
-	// strategy only reaches 全部节点 (a manual-select group).
+	// actually reached from rules or final are hydrated: 全部节点, 香港 and
+	// 美国. The test nodes have no 香港/美国 names, so those two are empty
+	// warnings (rules fall back to the default exit).
 	if !d.Validation.Valid {
 		t.Fatalf("detail validation = %+v", d.Validation)
 	}
-	if len(d.Validation.Groups) != 1 || d.Validation.Groups[0].GroupID != strategy.BuiltinAllGroupID {
+	wantGroups := []string{strategy.BuiltinAllGroupID, strategy.BuiltinHKGroupID, strategy.BuiltinUSGroupID}
+	if len(d.Validation.Groups) != len(wantGroups) {
 		t.Fatalf("group previews = %+v", d.Validation.Groups)
+	}
+	for i, id := range wantGroups {
+		if d.Validation.Groups[i].GroupID != id {
+			t.Fatalf("preview[%d] = %+v, want %s", i, d.Validation.Groups[i], id)
+		}
 	}
 	if n := len(d.Validation.Groups[0].Nodes); n != 2 {
 		t.Fatalf("all-nodes preview nodes = %d", n)
 	}
-	if len(d.Strategy.Groups) != 1 || d.Strategy.Groups[0].ID != strategy.BuiltinAllGroupID || d.Strategy.Groups[0].Mode != model.GroupModeSelect {
+	if len(d.Strategy.Groups) != len(wantGroups) {
 		t.Fatalf("hydrated groups = %+v", d.Strategy.Groups)
+	}
+	for i, id := range wantGroups {
+		if d.Strategy.Groups[i].ID != id || d.Strategy.Groups[i].Mode != model.GroupModeSelect {
+			t.Fatalf("hydrated group[%d] = %+v", i, d.Strategy.Groups[i])
+		}
 	}
 	// Reopening does not duplicate builtins and keeps the active choice.
 	if _, err := svc.SetActive(strategy.BuiltinGlobalID); err != nil {

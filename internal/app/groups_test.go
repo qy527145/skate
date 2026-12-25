@@ -60,10 +60,13 @@ func TestGroupsSeededAndListed(t *testing.T) {
 	if !d.Validation.Valid || len(d.Validation.Warnings) != 1 {
 		t.Fatalf("empty region group should warn, not fail: %+v", d.Validation)
 	}
-	// Region presets are no longer referenced by the built-in rule strategy
-	// or by another group.
-	if len(byID[strategy.BuiltinHKGroupID].UsedBy) != 0 {
-		t.Fatalf("hk group usedBy = %+v", byID[strategy.BuiltinHKGroupID].UsedBy)
+	// Region presets are referenced by the built-in rule strategy (AI/Google
+	// → 美国, linux.do → 香港).
+	for _, id := range []string{strategy.BuiltinHKGroupID, strategy.BuiltinUSGroupID} {
+		used := byID[id].UsedBy
+		if len(used) != 1 || used[0].StrategyID != strategy.BuiltinRuleID {
+			t.Fatalf("%s group usedBy = %+v", id, used)
+		}
 	}
 }
 
