@@ -12,10 +12,22 @@ import {
 } from "../mygo";
 import { Card, PageHeader } from "../components/Card";
 import { EmptyState } from "../components/EmptyState";
-import { Icon } from "../components/Icon";
+import { Icon, type IconName } from "../components/Icon";
 import { Modal } from "../components/Modal";
 import { useConfirm } from "../components/Confirm";
-import { Alert, Segmented, Select, Spinner, cn, inputCls, primaryBtnCls, smallBtnCls } from "../components/ui";
+import {
+  Alert,
+  Badge,
+  Segmented,
+  Select,
+  Spinner,
+  cn,
+  ghostBtnCls,
+  inputCls,
+  primaryBtnCls,
+  smallBtnCls,
+  type Tone,
+} from "../components/ui";
 import { useRuntime } from "../stores/useRuntime";
 import { errorMessage, formatBytes } from "../lib/format";
 import { localID } from "../lib/strategy";
@@ -23,8 +35,26 @@ import { useT } from "../lib/i18n";
 
 const MAX_ROWS = 200;
 const VIEW_KEY = "skate.connections.view";
+const SORT_KEY = "skate.connections.sort";
 
+type TFn = (zh: string, params?: Record<string, string | number>) => string;
 type ViewMode = "conns" | "processes";
+type ActionType = "direct" | "reject" | "proxy";
+type SortKey = "traffic" | "duration" | "conns" | "name" | "outbound";
+
+const CONN_SORTS: { id: SortKey; label: string }[] = [
+  { id: "traffic", label: "流量" },
+  { id: "duration", label: "时长" },
+  { id: "name", label: "主机" },
+  { id: "outbound", label: "出口" },
+];
+
+const GROUP_SORTS: { id: SortKey; label: string }[] = [
+  { id: "conns", label: "连接数" },
+  { id: "traffic", label: "流量" },
+  { id: "name", label: "名称" },
+  { id: "outbound", label: "出口" },
+];
 
 function connAddress(c: Connection) {
   const host = c.host || c.destIp || "—";
@@ -40,6 +70,26 @@ function connRule(c: Connection) {
 function connChain(c: Connection) {
   const chains = c.chains ?? [];
   return chains.length > 0 ? [...chains].reverse().join(" → ") : "—";
+}
+
+/** connNode returns the final outbound the connection went through. */
+function connNode(c: Connection) {
+  return c.chains?.[0] ?? "";
+}
+
+function connElapsed(c: Connection) {
+  if (!c.start) return 0;
+  const start = Date.parse(c.start);
+  return Number.isFinite(start) ? Math.max(0, Date.now() - start) : 0;
+}
+
+function formatElapsed(ms: number, t: TFn) {
+  const secs = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(secs / 3600);
+  const mins = Math.floor((secs % 3600) / 60);
+  if (hours > 0) return t("{h} 时 {m} 分", { h: hours, m: mins });
+  if (mins > 0) return t("{m} 分 {s} 秒", { m: mins, s: secs % 60 });
+  return t("{s} 秒", { s: secs });
 }
 
 function connSearchText(c: Connection) {
@@ -86,6 +136,24 @@ function escapeRegex(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function isIPAddress(host: string) {
+  if (host.includes(":")) return true;
+  const parts = host.split(".");
+  return (
+    parts.length === 4 &&
+    parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255)
+  );
+}
+
+/** processIdentity maps a connection to its app/process grouping key. */
+function processIdentity(path?: string) {
+  const bundle = appBundle(path);
+  if (bundle) return { key: `app:${bundle.root}`, kind: "app" as const, name: bundle.name, appRoot: bundle.root };
+  const base = processBase(path);
+  if (base) return { key: `proc:${base.toLowerCase()}`, kind: "process" as const, name: base, appRoot: undefined };
+  return { key: "unknown", kind: "unknown" as const, name: "", appRoot: undefined };
+}
+
 interface ProcGroup {
   key: string;
   kind: "app" | "process" | "unknown";
@@ -119,16 +187,15 @@ function groupByProcess(list: Connection[], unknownLabel: string): ProcGroup[] {
   const ruleCounts = new Map<string, Map<string, number>>();
 
   for (const c of list) {
-    const bundle = appBundle(c.processPath);
+    const id = processIdentity(c.processPath);
     const base = processBase(c.processPath);
-    const key = bundle ? `app:${bundle.root}` : base ? `proc:${base.toLowerCase()}` : "unknown";
-    let g = map.get(key);
+    let g = map.get(id.key);
     if (!g) {
       g = {
-        key,
-        kind: bundle ? "app" : base ? "process" : "unknown",
-        name: bundle ? bundle.name : base || unknownLabel,
-        appRoot: bundle?.root,
+        key: id.key,
+        kind: id.kind,
+        name: id.kind === "unknown" ? unknownLabel : id.name,
+        appRoot: id.appRoot,
         paths: [],
         processNames: [],
         conns: [],
@@ -137,9 +204,9 @@ function groupByProcess(list: Connection[], unknownLabel: string): ProcGroup[] {
         chains: [],
         rule: "—",
       };
-      map.set(key, g);
-      chainCounts.set(key, new Map());
-      ruleCounts.set(key, new Map());
+      map.set(id.key, g);
+      chainCounts.set(id.key, new Map());
+      ruleCounts.set(id.key, new Map());
     }
     g.conns.push(c);
     g.upload += c.upload ?? 0;
@@ -147,10 +214,10 @@ function groupByProcess(list: Connection[], unknownLabel: string): ProcGroup[] {
     if (c.processPath && !g.paths.includes(c.processPath)) g.paths.push(c.processPath);
     if (base && !g.processNames.includes(base)) g.processNames.push(base);
     const chain = connChain(c);
-    const chainMap = chainCounts.get(key)!;
+    const chainMap = chainCounts.get(id.key)!;
     chainMap.set(chain, (chainMap.get(chain) ?? 0) + 1);
     const rule = connRule(c);
-    const ruleMap = ruleCounts.get(key)!;
+    const ruleMap = ruleCounts.get(id.key)!;
     ruleMap.set(rule, (ruleMap.get(rule) ?? 0) + 1);
   }
 
@@ -168,14 +235,69 @@ function groupByProcess(list: Connection[], unknownLabel: string): ProcGroup[] {
   return out;
 }
 
-function groupPathLabel(g: ProcGroup, t: (s: string, vars?: Record<string, string | number>) => string) {
+function groupPathLabel(g: ProcGroup, t: TFn) {
   if (g.kind === "unknown") return t("内核没有识别到发起连接的进程");
   if (g.kind === "app") return g.appRoot ?? "";
   if (g.paths.length > 1) return t("{path} 等 {n} 个可执行文件", { path: g.paths[0] ?? "", n: g.paths.length });
   return g.paths[0] ?? g.name;
 }
 
-function ProcessChip({ path, onPick }: { path?: string; onPick?: (name: string) => void }) {
+function sortConnections(list: Connection[], key: SortKey) {
+  const out = [...list];
+  switch (key) {
+    case "duration":
+      out.sort((a, b) => connElapsed(b) - connElapsed(a));
+      break;
+    case "name":
+      out.sort((a, b) => (a.host || a.destIp || "").localeCompare(b.host || b.destIp || ""));
+      break;
+    case "outbound":
+      out.sort((a, b) => connNode(a).localeCompare(connNode(b)));
+      break;
+    default:
+      out.sort((a, b) => (b.upload + b.download) - (a.upload + a.download));
+  }
+  return out;
+}
+
+function sortGroups(list: ProcGroup[], key: SortKey) {
+  const out = [...list];
+  switch (key) {
+    case "traffic":
+      out.sort((a, b) => (b.upload + b.download) - (a.upload + a.download) || b.conns.length - a.conns.length);
+      break;
+    case "name":
+      out.sort((a, b) => a.name.localeCompare(b.name));
+      break;
+    case "outbound":
+      out.sort((a, b) => (a.chains[0] ?? "").localeCompare(b.chains[0] ?? ""));
+      break;
+    default:
+      out.sort((a, b) => b.conns.length - a.conns.length || a.name.localeCompare(b.name));
+  }
+  return out;
+}
+
+function readView(): ViewMode {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "processes" ? "processes" : "conns";
+  } catch {
+    return "conns";
+  }
+}
+
+function readSort(view: ViewMode): SortKey {
+  const allowed = view === "conns" ? CONN_SORTS : GROUP_SORTS;
+  const fallback = view === "conns" ? "traffic" : "conns";
+  try {
+    const raw = localStorage.getItem(`${SORT_KEY}.${view}`);
+    return allowed.some((o) => o.id === raw) ? (raw as SortKey) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function ProcessChip({ path, onPick }: { path?: string; onPick?: () => void }) {
   const { t } = useT();
   const name = processBase(path);
   if (!name) return null;
@@ -194,11 +316,16 @@ function ProcessChip({ path, onPick }: { path?: string; onPick?: (name: string) 
       </span>
     );
   }
+  const bundle = appBundle(path);
   return (
     <button
       type="button"
-      title={t("点击按进程「{name}」筛选", { name })}
-      onClick={() => onPick(name)}
+      title={
+        bundle
+          ? t("点击按应用「{name}」筛选", { name: bundle.name })
+          : t("点击按进程「{name}」筛选", { name })
+      }
+      onClick={onPick}
       className={cn(cls, "transition-colors hover:border-accent/45 hover:text-fg")}
     >
       {inner}
@@ -206,14 +333,55 @@ function ProcessChip({ path, onPick }: { path?: string; onPick?: (name: string) 
   );
 }
 
-function ConnectionRow({ c, onPickProcess }: { c: Connection; onPickProcess?: (name: string) => void }) {
+/** ChainSummary prints one aggregated chain with the node emphasized. */
+function ChainSummary({ chains }: { chains: string[] }) {
+  if (chains.length === 0) return <span className="text-faint">—</span>;
+  const [top = "", ...rest] = chains;
+  const parts = top.split(" → ");
+  const node = parts.pop() ?? top;
+  return (
+    <span className="block min-w-0 truncate" title={chains.join("\n")}>
+      {parts.length > 0 && <span className="text-faint">{parts.join(" → ")} → </span>}
+      <span className="text-fg">{node}</span>
+      {rest.length > 0 && <span className="text-faint"> +{rest.length}</span>}
+    </span>
+  );
+}
+
+/** ChainCell prints the outbound hops with the final node emphasized. */
+function ChainCell({ chains }: { chains?: string[] }) {
+  if (!chains || chains.length === 0) return <span className="text-faint">—</span>;
+  const node = chains[0] ?? "";
+  const groups = chains.slice(1).reverse();
+  return (
+    <span className="block min-w-0 truncate" title={[...chains].reverse().join(" → ")}>
+      {groups.length > 0 && <span className="text-faint">{groups.join(" → ")} → </span>}
+      <span className="text-fg">{node}</span>
+    </span>
+  );
+}
+
+function ConnectionRow({
+  c,
+  onPickProcess,
+  onSplit,
+}: {
+  c: Connection;
+  onPickProcess?: (key: string) => void;
+  onSplit: () => void;
+}) {
+  const { t } = useT();
   const rule = connRule(c);
-  const chain = connChain(c);
-  const meta = [c.type, c.sourceIp ? `${c.sourceIp}${c.sourcePort ? `:${c.sourcePort}` : ""}` : undefined]
+  const elapsed = connElapsed(c);
+  const meta = [
+    c.type,
+    c.sourceIp ? `${c.sourceIp}${c.sourcePort ? `:${c.sourcePort}` : ""}` : undefined,
+    elapsed > 0 ? formatElapsed(elapsed, t) : undefined,
+  ]
     .filter(Boolean)
     .join(" · ");
   return (
-    <li className="grid gap-1.5 px-4 py-2.5 text-[12px] transition-colors hover:bg-panel-2/40 md:grid-cols-[minmax(0,1.6fr)_minmax(0,1.1fr)_minmax(0,1fr)_auto] md:items-center md:gap-4">
+    <li className="grid gap-1.5 px-4 py-2.5 text-[12px] transition-colors hover:bg-panel-2/40 md:grid-cols-[minmax(0,1.6fr)_minmax(0,1.1fr)_minmax(0,1fr)_auto_auto] md:items-center md:gap-4">
       <div className="min-w-0">
         <div className="flex items-center gap-1.5">
           <span className="shrink-0 rounded border border-line bg-panel-2/60 px-1 py-0.5 font-mono text-[10px] uppercase text-muted">
@@ -223,7 +391,10 @@ function ConnectionRow({ c, onPickProcess }: { c: Connection; onPickProcess?: (n
         </div>
         {(c.processPath || meta) && (
           <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-faint">
-            <ProcessChip path={c.processPath} onPick={onPickProcess} />
+            <ProcessChip
+              path={c.processPath}
+              onPick={onPickProcess ? () => onPickProcess(processIdentity(c.processPath).key) : undefined}
+            />
             {meta && <span className="truncate">{meta}</span>}
           </div>
         )}
@@ -231,46 +402,146 @@ function ConnectionRow({ c, onPickProcess }: { c: Connection; onPickProcess?: (n
       <div className="min-w-0 truncate text-muted" title={rule}>
         {rule}
       </div>
-      <div className="min-w-0 truncate font-mono text-[11px] text-muted" title={chain}>
-        {chain}
+      <div className="min-w-0 font-mono text-[11px]">
+        <ChainCell chains={c.chains} />
       </div>
-      <div className="shrink-0 font-mono text-[11px] whitespace-nowrap text-muted tabular-nums md:text-right">
+      <div className="shrink-0 text-right font-mono text-[11px] whitespace-nowrap text-muted tabular-nums">
         ↑ {formatBytes(c.upload ?? 0)} · ↓ {formatBytes(c.download ?? 0)}
       </div>
+      <span className="justify-self-start md:justify-self-end">
+        <button
+          type="button"
+          onClick={onSplit}
+          title={t("为这条连接添加分流规则")}
+          aria-label={t("为这条连接添加分流规则")}
+          className={cn(smallBtnCls, "h-7 px-2 text-[12px]")}
+        >
+          <Icon name="route" className="size-3.5" />
+          <span className="hidden sm:inline">{t("分流")}</span>
+        </button>
+      </span>
     </li>
   );
 }
 
 interface ScopeOption {
   id: string;
+  icon: IconName;
   label: string;
   hint?: string;
+  /** mihomo rule type shown in the preview, e.g. PROCESS-NAME. */
+  ruleType: string;
+  ruleValue: string;
   match: Match;
-  line: string;
 }
 
-function scopeOptions(g: ProcGroup, t: (s: string, vars?: Record<string, string | number>) => string): ScopeOption[] {
+interface SplitTarget {
+  name: string;
+  scopes: ScopeOption[];
+}
+
+function groupScopes(g: ProcGroup, t: TFn): ScopeOption[] {
   const out: ScopeOption[] = [];
   if (g.kind === "app" && g.appRoot) {
     const re = `^${escapeRegex(g.appRoot)}/`;
     out.push({
       id: "app",
-      label: t("整个应用"),
+      icon: "folder",
+      label: t("整个应用「{name}」", { name: g.name }),
       hint: g.appRoot,
+      ruleType: "PROCESS-PATH-REGEX",
+      ruleValue: re,
       match: { type: "process_path_regex", values: [re] },
-      line: `PROCESS-PATH-REGEX,${re}`,
     });
   }
   for (const name of g.processNames) {
     out.push({
       id: `proc:${name}`,
+      icon: "cpu",
       label: t("仅进程 {name}", { name }),
       hint: name,
+      ruleType: "PROCESS-NAME",
+      ruleValue: name,
       match: { type: "process_name", values: [name] },
-      line: `PROCESS-NAME,${name}`,
     });
   }
   return out;
+}
+
+/** connectionScopes offers everything a single connection can be routed by. */
+function connectionScopes(c: Connection, t: TFn): ScopeOption[] {
+  const out: ScopeOption[] = [];
+  const bundle = appBundle(c.processPath);
+  const base = processBase(c.processPath);
+  if (bundle) {
+    const re = `^${escapeRegex(bundle.root)}/`;
+    out.push({
+      id: "app",
+      icon: "folder",
+      label: t("整个应用「{name}」", { name: bundle.name }),
+      hint: bundle.root,
+      ruleType: "PROCESS-PATH-REGEX",
+      ruleValue: re,
+      match: { type: "process_path_regex", values: [re] },
+    });
+  }
+  if (base) {
+    out.push({
+      id: "proc",
+      icon: "cpu",
+      label: t("仅进程 {name}", { name: base }),
+      hint: base,
+      ruleType: "PROCESS-NAME",
+      ruleValue: base,
+      match: { type: "process_name", values: [base] },
+    });
+  }
+  const host = (c.host ?? "").trim();
+  if (host && !isIPAddress(host)) {
+    out.push({
+      id: "host",
+      icon: "globe",
+      label: t("域名 {host}", { host }),
+      hint: t("同时匹配所有子域名"),
+      ruleType: "DOMAIN-SUFFIX",
+      ruleValue: host,
+      match: { type: "domain_suffix", values: [host] },
+    });
+  }
+  if (c.destIp) {
+    const cidr = `${c.destIp}${c.destIp.includes(":") ? "/128" : "/32"}`;
+    out.push({
+      id: "ip",
+      icon: "server",
+      label: t("目标 IP {ip}", { ip: c.destIp }),
+      hint: cidr,
+      ruleType: "IP-CIDR",
+      ruleValue: cidr,
+      match: { type: "ip_cidr", values: [cidr] },
+    });
+  }
+  if (c.destPort) {
+    out.push({
+      id: "port",
+      icon: "link",
+      label: t("目标端口 {port}", { port: c.destPort }),
+      hint: connAddress(c),
+      ruleType: "DST-PORT",
+      ruleValue: c.destPort,
+      match: { type: "port", values: [c.destPort] },
+    });
+  }
+  return out;
+}
+
+function connectionSubject(c: Connection, t: TFn) {
+  const bundle = appBundle(c.processPath);
+  if (bundle) return bundle.name;
+  const base = processBase(c.processPath);
+  if (base) return base;
+  if (c.host) return c.host;
+  if (c.destIp) return `${c.destIp}${c.destPort ? `:${c.destPort}` : ""}`;
+  return t("这条连接");
 }
 
 function sameMatch(a: Match, b: Match) {
@@ -279,31 +550,32 @@ function sameMatch(a: Match, b: Match) {
   return norm(a) === norm(b) && (a.value ?? "").trim() === (b.value ?? "").trim();
 }
 
-/** SplitDialog adds a process/app rule to the active routing strategy. */
+const ACTION_TONE: Record<ActionType, Tone> = {
+  direct: "ok",
+  reject: "danger",
+  proxy: "accent",
+};
+
+/** SplitDialog adds a process/app/host rule to the active routing strategy. */
 function SplitDialog({
-  group,
+  target,
   onClose,
   onDone,
 }: {
-  group: ProcGroup;
+  target: SplitTarget;
   onClose: () => void;
   onDone: (message: string) => void;
 }) {
   const { t } = useT();
   const [load, setLoad] = useState<{ groups: GroupSummary[]; strategy: Strategy } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [scopeID, setScopeID] = useState("");
-  const [actionType, setActionType] = useState<"direct" | "reject" | "proxy">("direct");
+  const [scopeID, setScopeID] = useState(target.scopes[0]?.id ?? "");
+  const [actionType, setActionType] = useState<ActionType>("direct");
   const [groupId, setGroupId] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const scopes = useMemo(() => scopeOptions(group, t), [group, t]);
-  const scope = scopes.find((s) => s.id === scopeID) ?? scopes[0];
-
-  useEffect(() => {
-    setScopeID(scopes[0]?.id ?? "");
-  }, [scopes]);
+  const scope = target.scopes.find((s) => s.id === scopeID) ?? target.scopes[0];
 
   useEffect(() => {
     let stopped = false;
@@ -326,14 +598,21 @@ function SplitDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const target =
+  const targetName =
     actionType === "direct"
       ? "DIRECT"
       : actionType === "reject"
         ? "REJECT"
         : (load?.groups.find((g) => g.id === groupId)?.name ?? "");
 
-  const preview = scope ? `${scope.line},${target || t("代理组")}` : "";
+  const actions: { id: ActionType; label: string; icon: IconName }[] = [
+    { id: "direct", label: t("直连"), icon: "link" },
+    { id: "reject", label: t("拒绝"), icon: "stop" },
+    { id: "proxy", label: t("代理组"), icon: "route" },
+  ];
+
+  const missingGroup = actionType === "proxy" && !groupId;
+  const canApply = Boolean(load && scope) && !missingGroup && !saving;
 
   const apply = async () => {
     if (!load || !scope) return;
@@ -353,7 +632,7 @@ function SplitDialog({
       const next: Strategy = { ...load.strategy, rules: [rule, ...kept] };
       const res = await StrategiesService.save(next);
       if (!res.ok) throw new Error(res.error ?? t("保存失败，请稍后重试"));
-      const base = t("已为「{name}」添加分流规则，新连接立即生效。", { name: group.name });
+      const base = t("已为「{name}」添加分流规则，新连接立即生效。", { name: target.name });
       onDone(replaced > 0 ? `${base} ${t("已替换 {n} 条同条件规则。", { n: replaced })}` : base);
     } catch (e) {
       setError(errorMessage(e));
@@ -364,7 +643,7 @@ function SplitDialog({
 
   return (
     <Modal
-      title={t("为「{name}」分流", { name: group.name })}
+      title={t("为「{name}」分流", { name: target.name })}
       onClose={onClose}
       size="sm"
       footer={
@@ -372,27 +651,22 @@ function SplitDialog({
           <button type="button" onClick={onClose} className={smallBtnCls}>
             {t("取消")}
           </button>
-          <button
-            type="button"
-            onClick={() => void apply()}
-            disabled={saving || !load || !scope}
-            className={primaryBtnCls}
-          >
+          <button type="button" onClick={() => void apply()} disabled={!canApply} className={primaryBtnCls}>
             {saving ? <Spinner className="size-3.5" /> : <Icon name="plus" className="size-3.5" />}
             {t("添加规则")}
           </button>
         </>
       }
     >
-      <div className="space-y-4">
-        <p className="text-[12px] leading-relaxed text-muted">
-          {t("把这一类流量固定交给指定出口。规则会加到当前路由策略顶部，保存后立即热重载内核。")}
+      <div className="space-y-5">
+        <p className="text-pretty text-[12px] leading-relaxed text-muted">
+          {t("把匹配到的流量固定到指定出口。规则会插到当前路由策略顶部，保存后立即生效。")}
         </p>
 
-        <div>
-          <p className="mb-1.5 text-[12px] font-medium text-muted">{t("匹配范围")}</p>
+        <section>
+          <h3 className="mb-2 text-[12px] font-medium text-fg">{t("匹配范围")}</h3>
           <div role="radiogroup" aria-label={t("匹配范围")} className="space-y-1.5">
-            {scopes.map((s) => {
+            {target.scopes.map((s) => {
               const active = scope?.id === s.id;
               return (
                 <button
@@ -402,51 +676,72 @@ function SplitDialog({
                   aria-checked={active}
                   onClick={() => setScopeID(s.id)}
                   className={cn(
-                    "flex w-full min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-left transition-colors",
+                    "flex w-full min-w-0 items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-panel",
                     active
                       ? "border-accent/50 bg-accent/8"
-                      : "border-line-strong bg-panel-2/40 hover:border-accent/35",
+                      : "border-line-strong bg-panel-2/30 hover:border-accent/30 hover:bg-panel-2/60",
                   )}
                 >
                   <span
                     className={cn(
-                      "grid size-3.5 shrink-0 place-items-center rounded-full border",
+                      "grid size-7 shrink-0 place-items-center rounded-lg border",
+                      active ? "border-accent/35 bg-accent/10 text-accent" : "border-line bg-panel-2 text-muted",
+                    )}
+                  >
+                    <Icon name={s.icon} className="size-3.5" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] text-fg">{s.label}</span>
+                    {s.hint && (
+                      <span className="mt-0.5 block truncate font-mono text-[11px] text-faint" title={s.hint}>
+                        {s.hint}
+                      </span>
+                    )}
+                  </span>
+                  <span
+                    className={cn(
+                      "grid size-4 shrink-0 place-items-center rounded-full border",
                       active ? "border-accent" : "border-line-strong",
                     )}
                   >
                     {active && <span className="size-1.5 rounded-full bg-accent" />}
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13px] text-fg">{s.label}</span>
-                    {s.hint && (
-                      <span className="block truncate font-mono text-[11px] text-faint" title={s.hint}>
-                        {s.hint}
-                      </span>
-                    )}
-                  </span>
                 </button>
               );
             })}
           </div>
-        </div>
+        </section>
 
-        <div>
-          <p className="mb-1.5 text-[12px] font-medium text-muted">{t("去向")}</p>
-          <Segmented
-            value={actionType}
-            onChange={setActionType}
-            fill
-            ariaLabel={t("去向")}
-            options={[
-              { id: "direct", label: t("直连") },
-              { id: "reject", label: t("拒绝") },
-              { id: "proxy", label: t("代理组") },
-            ]}
-          />
+        <section>
+          <h3 className="mb-2 text-[12px] font-medium text-fg">{t("去向")}</h3>
+          <div role="group" aria-label={t("去向")} className="grid grid-cols-3 gap-1.5">
+            {actions.map((a) => {
+              const active = actionType === a.id;
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setActionType(a.id)}
+                  className={cn(
+                    "flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-lg border text-[12px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-panel",
+                    active
+                      ? a.id === "reject"
+                        ? "border-danger/45 bg-danger/10 text-danger"
+                        : "border-accent/50 bg-accent/10 text-fg"
+                      : "border-line-strong bg-panel-2/30 text-muted hover:border-accent/30 hover:text-fg",
+                  )}
+                >
+                  <Icon name={a.icon} className="size-3.5 shrink-0" />
+                  {a.label}
+                </button>
+              );
+            })}
+          </div>
           {actionType === "proxy" && (
             <div className="mt-2">
               {load && load.groups.length > 0 ? (
-                <Select value={groupId} onChange={(e) => setGroupId(e.target.value)} aria-label={t("代理组")}>
+                <Select value={groupId} onChange={(e) => setGroupId(e.target.value)} aria-label={t("代理组")} className="w-full">
                   {load.groups.map((g) => (
                     <option key={g.id} value={g.id}>
                       {g.name}
@@ -454,19 +749,35 @@ function SplitDialog({
                   ))}
                 </Select>
               ) : (
-                <p className="text-[11px] text-faint">{t("当前没有可用的代理组。")}</p>
+                <p className="text-[11px] text-faint">
+                  {load ? t("当前没有可用的代理组。") : t("正在读取代理组…")}
+                </p>
               )}
             </div>
           )}
-        </div>
+        </section>
 
-        <div className="rounded-lg border border-line bg-panel-2/40 px-3 py-2">
-          <p className="text-[11px] text-faint">
-            {load
-              ? t("将添加到路由策略「{name}」顶部，优先于其它规则：", { name: load.strategy.name })
-              : t("正在读取当前路由策略…")}
-          </p>
-          <code className="mt-1 block break-all font-mono text-[11px] text-muted">{preview}</code>
+        <div className="rounded-xl border border-line bg-panel-2/40 px-3 py-2.5">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="shrink-0 text-[11px] font-medium text-muted">{t("规则预览")}</span>
+            <span className="min-w-0 truncate text-[11px] text-faint">
+              {load
+                ? t("加到「{name}」顶部", { name: load.strategy.name })
+                : t("正在读取当前策略…")}
+            </span>
+          </div>
+          <div className="mt-1.5 flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 rounded-md border border-line bg-bg/60 px-1.5 py-0.5 font-mono text-[10px] text-muted">
+              {scope?.ruleType ?? "—"}
+            </span>
+            <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-fg" title={scope?.ruleValue}>
+              {scope?.ruleValue ?? ""}
+            </code>
+            <Icon name="chevronRight" className="size-3 shrink-0 text-faint" />
+            <Badge tone={ACTION_TONE[actionType]} className="shrink-0 font-mono">
+              {targetName || t("代理组")}
+            </Badge>
+          </div>
         </div>
 
         {(error || loadError) && (
@@ -491,17 +802,16 @@ function ProcessGroupRow({
   expanded,
   onToggle,
   onSplit,
+  onSplitConn,
 }: {
   group: ProcGroup;
   expanded: boolean;
   onToggle: () => void;
   onSplit: () => void;
+  onSplitConn: (c: Connection) => void;
 }) {
   const { t } = useT();
   const pathLabel = groupPathLabel(group, t);
-  const topChain = group.chains[0];
-  const chains =
-    topChain && group.chains.length > 1 ? `${topChain} +${group.chains.length - 1}` : (topChain ?? "—");
   return (
     <li>
       <div className="grid gap-1.5 px-4 py-2.5 text-[12px] transition-colors hover:bg-panel-2/40 md:grid-cols-[minmax(0,1.7fr)_auto_minmax(0,1.1fr)_auto_auto] md:items-center md:gap-4">
@@ -519,8 +829,8 @@ function ProcessGroupRow({
         <span className="font-mono text-[11px] whitespace-nowrap text-muted tabular-nums md:text-right">
           {group.conns.length}
         </span>
-        <span className="truncate font-mono text-[11px] text-muted" title={chains}>
-          {chains}
+        <span className="min-w-0 font-mono text-[11px]">
+          <ChainSummary chains={group.chains} />
         </span>
         <span className="font-mono text-[11px] whitespace-nowrap text-muted tabular-nums md:text-right">
           ↑ {formatBytes(group.upload)} · ↓ {formatBytes(group.download)}
@@ -551,20 +861,12 @@ function ProcessGroupRow({
       {expanded && (
         <ul className="divide-y divide-line/60 border-t border-line/70 bg-panel-2/15">
           {group.conns.slice(0, MAX_ROWS).map((c) => (
-            <ConnectionRow key={c.id} c={c} />
+            <ConnectionRow key={c.id} c={c} onSplit={() => onSplitConn(c)} />
           ))}
         </ul>
       )}
     </li>
   );
-}
-
-function readView(): ViewMode {
-  try {
-    return localStorage.getItem(VIEW_KEY) === "processes" ? "processes" : "conns";
-  } catch {
-    return "conns";
-  }
 }
 
 export function Connections() {
@@ -575,12 +877,16 @@ export function Connections() {
   const [snapshot, setSnapshot] = useState<ConnectionsSnapshot | null>(null);
   const [query, setQuery] = useState("");
   const [view, setView] = useState<ViewMode>(readView);
+  const [procFilter, setProcFilter] = useState("");
+  const [outFilter, setOutFilter] = useState("");
+  const [connSort, setConnSort] = useState<SortKey>(() => readSort("conns"));
+  const [groupSort, setGroupSort] = useState<SortKey>(() => readSort("processes"));
   const [refreshing, setRefreshing] = useState(false);
   const [closing, setClosing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
-  const [splitTarget, setSplitTarget] = useState<ProcGroup | null>(null);
+  const [splitTarget, setSplitTarget] = useState<SplitTarget | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -607,6 +913,22 @@ export function Connections() {
   }, [view]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(`${SORT_KEY}.conns`, connSort);
+    } catch {
+      // Sorting still works without persistence.
+    }
+  }, [connSort]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(`${SORT_KEY}.processes`, groupSort);
+    } catch {
+      // Sorting still works without persistence.
+    }
+  }, [groupSort]);
+
+  useEffect(() => {
     if (!running) {
       setSnapshot(null);
       return;
@@ -630,22 +952,58 @@ export function Connections() {
 
   const list = snapshot?.connections ?? [];
 
+  const processFacets = useMemo(
+    () =>
+      groupByProcess(list, t("未知进程")).map((g) => ({
+        id: g.key,
+        label: g.name,
+        count: g.conns.length,
+      })),
+    [list, t],
+  );
+
+  const outboundFacets = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of list) {
+      const node = connNode(c);
+      if (node) counts.set(node, (counts.get(node) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([name, count]) => ({ id: name, label: name, count }));
+  }, [list]);
+
   const filtered = useMemo(() => {
     const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    if (tokens.length === 0) return list;
-    return list.filter((c) => {
-      const hay = connSearchText(c);
-      return tokens.every((tok) => hay.includes(tok));
-    });
-  }, [list, query]);
+    let rows = list;
+    if (procFilter) rows = rows.filter((c) => processIdentity(c.processPath).key === procFilter);
+    if (outFilter) rows = rows.filter((c) => connNode(c) === outFilter);
+    if (tokens.length > 0) {
+      rows = rows.filter((c) => {
+        const hay = connSearchText(c);
+        return tokens.every((tok) => hay.includes(tok));
+      });
+    }
+    return sortConnections(rows, connSort);
+  }, [list, query, procFilter, outFilter, connSort]);
 
-  const groups = useMemo(() => groupByProcess(filtered, t("未知进程")), [filtered, t]);
+  const groups = useMemo(
+    () => sortGroups(groupByProcess(filtered, t("未知进程")), groupSort),
+    [filtered, groupSort, t],
+  );
 
   const shown = filtered.slice(0, MAX_ROWS);
   const shownGroups = groups.slice(0, MAX_ROWS);
 
-  const pickProcess = useCallback((name: string) => {
-    setQuery(name);
+  const hasFilters = query.trim() !== "" || procFilter !== "" || outFilter !== "";
+  const clearFilters = () => {
+    setQuery("");
+    setProcFilter("");
+    setOutFilter("");
+  };
+
+  const pickProcess = useCallback((key: string) => {
+    setProcFilter((prev) => (prev === key ? "" : key));
   }, []);
 
   const toggleGroup = useCallback((key: string) => {
@@ -679,6 +1037,16 @@ export function Connections() {
     } finally {
       setClosing(false);
     }
+  };
+
+  const openGroupSplit = (g: ProcGroup) => {
+    setNotice(null);
+    setSplitTarget({ name: g.name, scopes: groupScopes(g, t) });
+  };
+
+  const openConnSplit = (c: Connection) => {
+    setNotice(null);
+    setSplitTarget({ name: connectionSubject(c, t), scopes: connectionScopes(c, t) });
   };
 
   const splitDone = (message: string) => {
@@ -751,7 +1119,7 @@ export function Connections() {
             ]}
           />
           <span className="text-[12px] text-muted tabular-nums">
-            {query.trim()
+            {hasFilters
               ? t("匹配 {n} 条", { n: filtered.length })
               : view === "processes"
                 ? t("共 {n} 个进程 · {m} 条连接", { n: groups.length, m: list.length })
@@ -763,6 +1131,64 @@ export function Connections() {
               {t("刷新")}
             </button>
           </div>
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <label className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 text-[11px] text-faint">{t("进程")}</span>
+            <Select
+              value={procFilter}
+              onChange={(e) => setProcFilter(e.target.value)}
+              aria-label={t("按进程筛选")}
+              className="w-44 [&_select]:h-8 [&_select]:text-[12px]"
+            >
+              <option value="">{t("全部进程")}</option>
+              {processFacets.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.label} · {f.count}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <label className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 text-[11px] text-faint">{t("出口")}</span>
+            <Select
+              value={outFilter}
+              onChange={(e) => setOutFilter(e.target.value)}
+              aria-label={t("按出口筛选")}
+              className="w-44 [&_select]:h-8 [&_select]:text-[12px]"
+            >
+              <option value="">{t("全部出口")}</option>
+              {outboundFacets.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.label} · {f.count}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <label className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 text-[11px] text-faint">{t("排序")}</span>
+            <Select
+              value={view === "conns" ? connSort : groupSort}
+              onChange={(e) =>
+                view === "conns" ? setConnSort(e.target.value as SortKey) : setGroupSort(e.target.value as SortKey)
+              }
+              aria-label={t("排序")}
+              className="w-32 [&_select]:h-8 [&_select]:text-[12px]"
+            >
+              {(view === "conns" ? CONN_SORTS : GROUP_SORTS).map((s) => (
+                <option key={s.id} value={s.id}>
+                  {t(s.label)}
+                </option>
+              ))}
+            </Select>
+          </label>
+          {hasFilters && (
+            <button type="button" onClick={clearFilters} className={cn(ghostBtnCls, "h-7 px-2 text-[12px]")}>
+              <Icon name="x" className="size-3" />
+              {t("清除筛选")}
+            </button>
+          )}
         </div>
       </div>
 
@@ -777,9 +1203,12 @@ export function Connections() {
           {t("暂无活动连接。")}
         </p>
       ) : filtered.length === 0 ? (
-        <p className="rounded-[var(--radius-card)] border border-dashed border-line px-4 py-10 text-center text-[13px] text-muted">
-          {t("没有符合搜索条件的连接。")}
-        </p>
+        <div className="rounded-[var(--radius-card)] border border-dashed border-line px-4 py-10 text-center">
+          <p className="text-[13px] text-muted">{t("没有符合筛选条件的连接。")}</p>
+          <button type="button" onClick={clearFilters} className={cn(smallBtnCls, "mt-3")}>
+            {t("清除筛选")}
+          </button>
+        </div>
       ) : view === "processes" ? (
         <Card bodyClassName="p-0">
           <div className="hidden gap-4 border-b border-line px-4 py-2 text-[11px] font-medium text-faint md:grid md:grid-cols-[minmax(0,1.7fr)_auto_minmax(0,1.1fr)_auto_auto]">
@@ -796,10 +1225,8 @@ export function Connections() {
                 group={g}
                 expanded={expandedGroups.includes(g.key)}
                 onToggle={() => toggleGroup(g.key)}
-                onSplit={() => {
-                  setNotice(null);
-                  setSplitTarget(g);
-                }}
+                onSplit={() => openGroupSplit(g)}
+                onSplitConn={openConnSplit}
               />
             ))}
           </ul>
@@ -811,15 +1238,16 @@ export function Connections() {
         </Card>
       ) : (
         <Card bodyClassName="p-0">
-          <div className="hidden gap-4 border-b border-line px-4 py-2 text-[11px] font-medium text-faint md:grid md:grid-cols-[minmax(0,1.6fr)_minmax(0,1.1fr)_minmax(0,1fr)_auto]">
+          <div className="hidden gap-4 border-b border-line px-4 py-2 text-[11px] font-medium text-faint md:grid md:grid-cols-[minmax(0,1.6fr)_minmax(0,1.1fr)_minmax(0,1fr)_auto_auto]">
             <span>{t("主机")}</span>
             <span>{t("规则")}</span>
             <span>{t("出站链路")}</span>
             <span className="text-right">{t("流量")}</span>
+            <span />
           </div>
           <ul className="divide-y divide-line">
             {shown.map((c) => (
-              <ConnectionRow key={c.id} c={c} onPickProcess={pickProcess} />
+              <ConnectionRow key={c.id} c={c} onPickProcess={pickProcess} onSplit={() => openConnSplit(c)} />
             ))}
           </ul>
           {filtered.length > shown.length && (
@@ -830,11 +1258,11 @@ export function Connections() {
         </Card>
       )}
 
-      <p className="mt-3 px-1 text-[11px] leading-relaxed text-faint">
-        {t("搜索支持多个关键词（空格分隔，同时匹配）；可按主机、IP、端口、规则、出站链路或进程名定位。切到「按进程」可以把同一个应用（macOS 按 .app 归类）的流量一键分流，规则会加到当前路由策略顶部并立即生效。")}
+      <p className="mt-3 px-1 text-[11px] text-pretty leading-relaxed text-faint">
+        {t("搜索支持多个关键词（空格分隔，同时匹配）；可以按进程与出口筛选，按流量、时长或出口排序。切到「按进程」可按应用一键分流，行末的「分流」则能直接为这条连接添加规则——规则会加到当前路由策略顶部并立即生效。")}
       </p>
 
-      {splitTarget && <SplitDialog group={splitTarget} onClose={() => setSplitTarget(null)} onDone={splitDone} />}
+      {splitTarget && <SplitDialog target={splitTarget} onClose={() => setSplitTarget(null)} onDone={splitDone} />}
     </div>
   );
 }

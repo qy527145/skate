@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
@@ -195,4 +197,32 @@ func TestOptionalQUICOutboundAvailable(t *testing.T) {
 		t.Fatalf("optional outbound unavailable (missing build tag?): %v", err)
 	}
 	_ = inst.Close()
+}
+
+// TestConnectionsNormalizesChains verifies sing-box chains are reordered to
+// match mihomo: the final outbound comes first and the UI can read chains[0].
+func TestConnectionsNormalizesChains(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{
+			"uploadTotal": 1,
+			"downloadTotal": 2,
+			"connections": [
+				{"id": "c1", "chains": ["代理组", "节点 A"], "metadata": {"network": "tcp"}},
+				{"id": "c2", "chains": ["Direct"], "metadata": {"network": "tcp"}}
+			]
+		}`)
+	}))
+	defer srv.Close()
+	rt := &Runtime{Client: clashapi.New(srv.Listener.Addr().String(), "")}
+	snap, err := rt.Connections(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := snap.Connections[0].Chains; len(got) != 2 || got[0] != "节点 A" || got[1] != "代理组" {
+		t.Fatalf("chains = %v, want node first", got)
+	}
+	if got := snap.Connections[1].Chains; len(got) != 1 || got[0] != "Direct" {
+		t.Fatalf("single-hop chains = %v, want unchanged", got)
+	}
 }

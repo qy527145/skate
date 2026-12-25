@@ -308,6 +308,29 @@ func (r *Runtime) Logs(ctx context.Context, level string) (<-chan clashapi.LogEn
 	return r.Client.Logs(ctx, level)
 }
 
+// Connections returns the kernel snapshot with connection chains reordered so
+// the final outbound comes first. sing-box records chains outermost-group
+// first ([group, node]) while mihomo records them node first ([node, group]);
+// the UI reads chains[0] as the node the traffic actually used.
+func (r *Runtime) Connections(ctx context.Context) (clashapi.ConnectionsSnapshot, error) {
+	snap, err := r.Client.Connections(ctx)
+	if err != nil {
+		return snap, err
+	}
+	for i := range snap.Connections {
+		chains := snap.Connections[i].Chains
+		if len(chains) < 2 {
+			continue
+		}
+		nodeFirst := make([]string, len(chains))
+		for j, name := range chains {
+			nodeFirst[len(chains)-1-j] = name
+		}
+		snap.Connections[i].Chains = nodeFirst
+	}
+	return snap, nil
+}
+
 // LastGoodConfig returns the last successfully applied config.
 func (r *Runtime) LastGoodConfig() []byte {
 	r.mu.Lock()
