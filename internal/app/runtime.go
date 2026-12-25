@@ -31,23 +31,24 @@ import (
 )
 
 const (
-	settingMixedPort      = "mixedPort"
-	settingSystemProxy    = "systemProxy"
-	settingDelayURL       = "delayTestUrl"
-	settingSpeedURL       = "speedTestUrl"
-	settingLogLevel       = "logLevel"
-	settingDNSPreset      = "dnsPreset"
-	settingDNSNameservers = "dnsNameservers"
-	settingDNSFallback    = "dnsFallback"
-	settingKernel         = "kernel"
-	settingTunMode        = "tunMode"
-	settingAllowLan       = "allowLan"
-	settingAutoStart      = "autoStartProxy"
-	settingCaptureEnabled = "captureEnabled"
-	settingCaptureProcs   = "captureProcesses"
-	settingCaptureDomains = "captureDomains"
-	settingCaptureExclude = "captureExclude"
-	settingCaptureMitmweb = "captureMitmwebPath"
+	settingMixedPort             = "mixedPort"
+	settingSystemProxy           = "systemProxy"
+	settingDelayURL              = "delayTestUrl"
+	settingSpeedURL              = "speedTestUrl"
+	settingLogLevel              = "logLevel"
+	settingDNSPreset             = "dnsPreset"
+	settingDNSNameservers        = "dnsNameservers"
+	settingDNSFallback           = "dnsFallback"
+	settingKernel                = "kernel"
+	settingTunMode               = "tunMode"
+	settingAllowLan              = "allowLan"
+	settingAutoStart             = "autoStartProxy"
+	settingCaptureEnabled        = "captureEnabled"
+	settingCaptureProcs          = "captureProcesses"
+	settingCaptureDomains        = "captureDomains"
+	settingCaptureExclude        = "captureExclude"
+	settingCaptureExcludeDomains = "captureExcludeDomains"
+	settingCaptureMitmweb        = "captureMitmwebPath"
 
 	backendEmbedded = "embedded"
 	backendHelper   = "helper"
@@ -270,9 +271,10 @@ func (c *Core) captureConfig() *compiler.CaptureConfig {
 		return nil
 	}
 	return &compiler.CaptureConfig{
-		Processes: compiler.SplitList(c.getSetting(settingCaptureProcs, "")),
-		Domains:   compiler.SplitList(c.getSetting(settingCaptureDomains, "")),
-		Exclude:   compiler.SplitList(c.getSetting(settingCaptureExclude, "")),
+		Processes:      compiler.SplitList(c.getSetting(settingCaptureProcs, "")),
+		Domains:        compiler.SplitList(c.getSetting(settingCaptureDomains, "")),
+		Exclude:        compiler.SplitList(c.getSetting(settingCaptureExclude, "")),
+		ExcludeDomains: compiler.SplitList(c.getSetting(settingCaptureExcludeDomains, "")),
 	}
 }
 

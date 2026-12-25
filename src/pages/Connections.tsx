@@ -204,6 +204,39 @@ function withoutExcludes(g: ProcGroup, entries: string[]) {
   });
 }
 
+/** normHost lowercases a host and drops a trailing root dot. */
+function normHost(host: string) {
+  return host.trim().replace(/\.$/, "").toLowerCase();
+}
+
+/**
+ * coveringDomain returns the most specific exclusion entry that covers the
+ * host (the host itself or one of its parent suffixes), or "" when none does.
+ */
+function coveringDomain(host: string, domains: string[]) {
+  const h = normHost(host);
+  if (h === "") return "";
+  return (
+    domains
+      .map((d) => d.toLowerCase())
+      .filter((d) => h === d || h.endsWith(`.${d}`))
+      .sort((a, b) => b.length - a.length)[0] ?? ""
+  );
+}
+
+/** CaptureState is the shared capture-exclusion state for list rows. */
+interface CaptureState {
+  on: boolean;
+  /** captureExclude entries: process names and executable path prefixes. */
+  excludes: string[];
+  /** captureExcludeDomains entries: domain suffixes. */
+  domains: string[];
+  /** Key of the row currently saving, e.g. a group key or "domain:host". */
+  busy: string | null;
+  onToggleGroup: (g: ProcGroup) => void;
+  onToggleDomain: (c: Connection) => void;
+}
+
 interface ProcGroup {
   key: string;
   kind: "app" | "process" | "unknown";
@@ -415,14 +448,23 @@ function ConnectionRow({
   c,
   onPickProcess,
   onSplit,
+  capture,
 }: {
   c: Connection;
   onPickProcess?: (key: string) => void;
   onSplit: () => void;
+  capture?: CaptureState;
 }) {
   const { t } = useT();
   const rule = connRule(c);
   const elapsed = connElapsed(c);
+  const host = (c.host ?? "").trim();
+  const canSkipCapture = Boolean(capture?.on) && host !== "" && !isIPAddress(host);
+  const captureExcluded = canSkipCapture && coveringDomain(host, capture!.domains) !== "";
+  const captureBusy = canSkipCapture && capture!.busy === `domain:${host}`;
+  const captureLabel = captureExcluded
+    ? t("恢复域名「{host}」的抓包", { host })
+    : t("抓包时跳过域名「{host}」", { host });
   const meta = [
     c.type,
     c.sourceIp ? `${c.sourceIp}${c.sourcePort ? `:${c.sourcePort}` : ""}` : undefined,
@@ -458,7 +500,7 @@ function ConnectionRow({
       <div className="shrink-0 text-right font-mono text-[11px] whitespace-nowrap text-muted tabular-nums">
         ↑ {formatBytes(c.upload ?? 0)} · ↓ {formatBytes(c.download ?? 0)}
       </div>
-      <span className="justify-self-start md:justify-self-end">
+      <span className="flex items-center gap-1 justify-self-start md:justify-self-end">
         <button
           type="button"
           onClick={onSplit}
@@ -469,6 +511,28 @@ function ConnectionRow({
           <Icon name="route" className="size-3.5" />
           <span className="hidden sm:inline">{t("分流")}</span>
         </button>
+        {canSkipCapture && (
+          <button
+            type="button"
+            onClick={() => capture?.onToggleDomain(c)}
+            disabled={captureBusy}
+            aria-pressed={captureExcluded}
+            aria-label={captureLabel}
+            title={captureLabel}
+            className={cn(
+              "grid size-7 place-items-center rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+              captureExcluded
+                ? "border-warn/40 bg-warn/10 text-warn hover:bg-warn/15"
+                : "border-transparent text-muted hover:bg-panel-2 hover:text-fg",
+            )}
+          >
+            {captureBusy ? (
+              <Spinner className="size-3.5" />
+            ) : (
+              <Icon name={captureExcluded ? "eyeOff" : "eye"} className="size-3.5" />
+            )}
+          </button>
+        )}
       </span>
     </li>
   );
@@ -853,23 +917,19 @@ function ProcessGroupRow({
   onToggle,
   onSplit,
   onSplitConn,
-  captureOn,
-  captureExcluded,
-  captureBusy,
-  onToggleCapture,
+  capture,
 }: {
   group: ProcGroup;
   expanded: boolean;
   onToggle: () => void;
   onSplit: () => void;
   onSplitConn: (c: Connection) => void;
-  captureOn: boolean;
-  captureExcluded: boolean;
-  captureBusy: boolean;
-  onToggleCapture: () => void;
+  capture?: CaptureState;
 }) {
   const { t } = useT();
   const pathLabel = groupPathLabel(group, t);
+  const captureExcluded = capture ? groupExcluded(group, capture.excludes) : false;
+  const captureBusy = capture?.busy === group.key;
   const captureLabel =
     group.kind === "unknown"
       ? t("内核没有识别到这个进程，无法排除抓包")
@@ -910,10 +970,10 @@ function ProcessGroupRow({
             <Icon name="route" className="size-3.5" />
             {t("分流")}
           </button>
-          {captureOn && (
+          {capture && (
             <button
               type="button"
-              onClick={onToggleCapture}
+              onClick={() => capture.onToggleGroup(group)}
               disabled={group.kind === "unknown" || captureBusy}
               aria-pressed={captureExcluded}
               aria-label={captureLabel}
@@ -947,7 +1007,7 @@ function ProcessGroupRow({
       {expanded && (
         <ul className="divide-y divide-line/60 border-t border-line/70 bg-panel-2/15">
           {group.conns.slice(0, MAX_ROWS).map((c) => (
-            <ConnectionRow key={c.id} c={c} onSplit={() => onSplitConn(c)} />
+            <ConnectionRow key={c.id} c={c} onSplit={() => onSplitConn(c)} capture={capture} />
           ))}
         </ul>
       )}
@@ -974,6 +1034,7 @@ export function Connections() {
   const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
   const [splitTarget, setSplitTarget] = useState<SplitTarget | null>(null);
   const [captureExcludes, setCaptureExcludes] = useState<string[]>([]);
+  const [captureExcludeDomains, setCaptureExcludeDomains] = useState<string[]>([]);
   const [captureBusy, setCaptureBusy] = useState<string | null>(null);
   const captureOn = runtime.status?.captureEnabled ?? false;
 
@@ -1043,6 +1104,7 @@ export function Connections() {
     try {
       const all = await SettingsService.all();
       setCaptureExcludes(parseCaptureExclude(all.captureExclude ?? ""));
+      setCaptureExcludeDomains(parseCaptureExclude(all.captureExcludeDomains ?? ""));
     } catch {
       // Capture exclusion is optional here; the toggle just stays as-is.
     }
@@ -1053,6 +1115,7 @@ export function Connections() {
   useEffect(() => {
     if (!captureOn) {
       setCaptureExcludes([]);
+      setCaptureExcludeDomains([]);
       return;
     }
     void loadCaptureExcludes();
@@ -1165,6 +1228,46 @@ export function Connections() {
     setNotice(message);
   };
 
+  // toggleDomainCapture skips capture for one host and its subdomains. It is
+  // the per-connection counterpart of the app-level toggle and helps when the
+  // pinned endpoints are known but the app itself is not.
+  const toggleDomainCapture = async (c: Connection) => {
+    if (captureBusy) return;
+    const host = (c.host ?? "").trim().replace(/\.$/, "");
+    if (!host) return;
+    const busyKey = `domain:${host}`;
+    const covering = coveringDomain(host, captureExcludeDomains);
+    const excluded = covering !== "";
+    if (excluded && covering !== normHost(host)) {
+      // The host is already covered by a broader suffix; removing that suffix
+      // would re-enable capture for its siblings, so leave it to the settings
+      // page instead of guessing.
+      setNotice(t("「{host}」已随「{domain}」一起排除抓包；要恢复请在设置里移除该域名后缀。", { host, domain: covering }));
+      return;
+    }
+    const next = excluded
+      ? captureExcludeDomains.filter((d) => d.toLowerCase() !== host.toLowerCase())
+      : [...captureExcludeDomains.filter((d) => d.toLowerCase() !== host.toLowerCase()), host.toLowerCase()];
+    setCaptureBusy(busyKey);
+    setError(null);
+    setNotice(null);
+    try {
+      await SettingsService.set("captureExcludeDomains", next.join("\n"));
+      setCaptureExcludeDomains(next);
+      if (running) await RuntimeService.reload();
+      setNotice(
+        excluded
+          ? t("已恢复域名「{host}」的抓包。", { host })
+          : t("「{host}」已跳过抓包，新建立的连接不再经过 mitmproxy。", { host }),
+      );
+    } catch (e) {
+      await SettingsService.set("captureExcludeDomains", captureExcludeDomains.join("\n")).catch(() => {});
+      setError(errorMessage(e));
+    } finally {
+      setCaptureBusy(null);
+    }
+  };
+
   // toggleGroupCapture adds or removes an app/process from the capture
   // exclusion list. Excluded traffic skips mitmproxy but keeps normal routing,
   // which keeps certificate-pinned apps working while capture is on.
@@ -1197,6 +1300,17 @@ export function Connections() {
       setCaptureBusy(null);
     }
   };
+
+  const captureState: CaptureState | undefined = captureOn
+    ? {
+        on: true,
+        excludes: captureExcludes,
+        domains: captureExcludeDomains,
+        busy: captureBusy,
+        onToggleGroup: (g) => void toggleGroupCapture(g),
+        onToggleDomain: (c) => void toggleDomainCapture(c),
+      }
+    : undefined;
 
   return (
     <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
@@ -1271,7 +1385,7 @@ export function Connections() {
           </span>
           <div className="ml-auto flex items-center gap-1.5">
             {captureOn && (
-              <Badge tone="warn" dot title={t("抓包已开启，按进程视图可以把应用排除在抓包之外")}>
+              <Badge tone="warn" dot title={t("抓包已开启，可在行末用眼睛按钮把应用或域名排除在抓包之外")}>
                 {t("抓包中")}
               </Badge>
             )}
@@ -1376,10 +1490,7 @@ export function Connections() {
                 onToggle={() => toggleGroup(g.key)}
                 onSplit={() => openGroupSplit(g)}
                 onSplitConn={openConnSplit}
-                captureOn={captureOn}
-                captureExcluded={groupExcluded(g, captureExcludes)}
-                captureBusy={captureBusy === g.key}
-                onToggleCapture={() => void toggleGroupCapture(g)}
+                capture={captureState}
               />
             ))}
           </ul>
@@ -1400,7 +1511,13 @@ export function Connections() {
           </div>
           <ul className="divide-y divide-line">
             {shown.map((c) => (
-              <ConnectionRow key={c.id} c={c} onPickProcess={pickProcess} onSplit={() => openConnSplit(c)} />
+              <ConnectionRow
+                key={c.id}
+                c={c}
+                onPickProcess={pickProcess}
+                onSplit={() => openConnSplit(c)}
+                capture={captureState}
+              />
             ))}
           </ul>
           {filtered.length > shown.length && (
@@ -1417,7 +1534,7 @@ export function Connections() {
 
       {captureOn && (
         <p className="mt-1 px-1 text-[11px] text-pretty leading-relaxed text-faint">
-          {t("抓包已开启：证书固定（SSL pinning）的应用可能无法正常连接。切到「按进程」，点行末的眼睛按钮就能让该应用跳过 mitmproxy，流量仍按正常路由转发。")}
+          {t("抓包已开启：证书固定（SSL pinning）的应用可能无法正常连接。按进程视图点行末的眼睛按钮可让整个应用跳过 mitmproxy；在连接视图点连接行末的眼睛则只跳过该域名，流量仍按正常路由转发。")}
         </p>
       )}
 

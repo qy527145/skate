@@ -318,11 +318,12 @@ func TestNormalizeCaptureScope(t *testing.T) {
 		MixedPort: 7890,
 		ProbePort: 7891,
 		Capture: &CaptureConfig{
-			Port:        8080,
-			ReentryPort: 18081,
-			Processes:   []string{" WeChat.exe ", "wechat.exe", "", "bad,name"},
-			Domains:     []string{".Example.com", "example.com", " bad domain ", "a.test"},
-			Exclude:     []string{" /Applications/Lark.app/ ", "/Applications/Lark.app", "WeChat", "wechat", "", "bad,name"},
+			Port:           8080,
+			ReentryPort:    18081,
+			Processes:      []string{" WeChat.exe ", "wechat.exe", "", "bad,name"},
+			Domains:        []string{".Example.com", "example.com", " bad domain ", "a.test"},
+			Exclude:        []string{" /Applications/Lark.app/ ", "/Applications/Lark.app", "WeChat", "wechat", "", "bad,name"},
+			ExcludeDomains: []string{" Feishu.CN ", ".open.feishu.cn", "open.feishu.cn", " bad domain "},
 		},
 	})
 	if err != nil {
@@ -337,6 +338,9 @@ func TestNormalizeCaptureScope(t *testing.T) {
 	if !reflect.DeepEqual(c.Exclude, []string{"/Applications/Lark.app", "WeChat"}) {
 		t.Fatalf("exclude = %#v", c.Exclude)
 	}
+	if !reflect.DeepEqual(c.ExcludeDomains, []string{"feishu.cn", "open.feishu.cn"}) {
+		t.Fatalf("exclude domains = %#v", c.ExcludeDomains)
+	}
 }
 
 func TestCompileCaptureExcludesMihomo(t *testing.T) {
@@ -344,10 +348,11 @@ func TestCompileCaptureExcludesMihomo(t *testing.T) {
 	opts := baseOpts()
 	opts.TUN = true
 	opts.Capture = &CaptureConfig{
-		Port:        18080,
-		ReentryPort: 18081,
-		Processes:   []string{"WeChat.exe"},
-		Exclude:     []string{"/Applications/Lark.app/", "WeChat"},
+		Port:           18080,
+		ReentryPort:    18081,
+		Processes:      []string{"WeChat.exe"},
+		Exclude:        []string{"/Applications/Lark.app/", "WeChat"},
+		ExcludeDomains: []string{"feishu.cn"},
 	}
 	res, err := CompileStrategy(st, testNodes(), opts)
 	if err != nil {
@@ -361,6 +366,7 @@ func TestCompileCaptureExcludesMihomo(t *testing.T) {
 	for _, want := range []string{
 		`NOT,((PROCESS-PATH-REGEX,^/Applications/Lark\.app([/\\]|$)))`,
 		`NOT,((PROCESS-NAME,WeChat))`,
+		`NOT,((DOMAIN-SUFFIX,feishu.cn))`,
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("rules missing %q:\n%s", want, joined)
@@ -379,9 +385,10 @@ func TestCompileCaptureExcludesSingBox(t *testing.T) {
 	opts := singBoxOpts(t)
 	opts.TUN = true
 	opts.Capture = &CaptureConfig{
-		Port:        18080,
-		ReentryPort: 18081,
-		Exclude:     []string{"/Applications/Lark.app/", "WeChat"},
+		Port:           18080,
+		ReentryPort:    18081,
+		Exclude:        []string{"/Applications/Lark.app/", "WeChat"},
+		ExcludeDomains: []string{"feishu.cn"},
 	}
 	res, err := CompileStrategy(st, testNodes(), opts)
 	if err != nil {
@@ -409,7 +416,7 @@ func TestCompileCaptureExcludesSingBox(t *testing.T) {
 	checkInverted := func(rule map[string]any, label string) {
 		t.Helper()
 		subs, _ := rule["rules"].([]any)
-		var invName, invPath bool
+		var invName, invPath, invDomain bool
 		for _, raw := range subs {
 			m, _ := raw.(map[string]any)
 			if m["invert"] != true {
@@ -423,8 +430,11 @@ func TestCompileCaptureExcludesSingBox(t *testing.T) {
 					invPath = true
 				}
 			}
+			if domains, ok := m["domain_suffix"].([]any); ok && len(domains) == 1 && domains[0] == "feishu.cn" {
+				invDomain = true
+			}
 		}
-		if !invName || !invPath {
+		if !invName || !invPath || !invDomain {
 			t.Fatalf("%s missing inverted exclusions: %#v", label, rule)
 		}
 	}

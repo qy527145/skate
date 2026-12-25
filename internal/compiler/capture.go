@@ -43,6 +43,9 @@ type CaptureConfig struct {
 	// certificate pinning keep working while capture is on. Absolute paths
 	// (POSIX or Windows) are path prefixes; anything else is a process name.
 	Exclude []string
+	// ExcludeDomains lists domain suffixes that must never be captured, for
+	// cases where the pinned endpoints are known but the app is not.
+	ExcludeDomains []string
 	// Fallback omits the capture outbound and rules while still emitting
 	// the reentry listener. The runtime sets it when mitmproxy is not
 	// listening on Port, so traffic falls back to normal strategy routing
@@ -96,6 +99,19 @@ func normalizeCapture(opts Options) (*CaptureConfig, error) {
 		}
 		seenDomain[d] = true
 		out.Domains = append(out.Domains, d)
+	}
+	seenExcludeDomain := map[string]bool{}
+	for _, raw := range c.ExcludeDomains {
+		d := strings.ToLower(strings.TrimSpace(raw))
+		d = strings.TrimLeft(d, ".")
+		if d == "" || strings.ContainsAny(d, " \t,\r\n/\\*") {
+			continue
+		}
+		if seenExcludeDomain[d] {
+			continue
+		}
+		seenExcludeDomain[d] = true
+		out.ExcludeDomains = append(out.ExcludeDomains, d)
 	}
 	seenExclude := map[string]bool{}
 	for _, raw := range c.Exclude {
@@ -152,6 +168,9 @@ func (c *CaptureConfig) mihomoExcludeRules() []string {
 			out = append(out, "NOT,((PROCESS-NAME,"+e+"))")
 		}
 	}
+	for _, d := range c.ExcludeDomains {
+		out = append(out, "NOT,((DOMAIN-SUFFIX,"+d+"))")
+	}
 	return out
 }
 
@@ -166,12 +185,15 @@ func (c *CaptureConfig) singBoxExcludeRules() []map[string]any {
 			names = append(names, e)
 		}
 	}
-	out := make([]map[string]any, 0, 2)
+	out := make([]map[string]any, 0, 3)
 	if len(names) > 0 {
 		out = append(out, map[string]any{"process_name": names, "invert": true})
 	}
 	if len(paths) > 0 {
 		out = append(out, map[string]any{"process_path_regex": paths, "invert": true})
+	}
+	if len(c.ExcludeDomains) > 0 {
+		out = append(out, map[string]any{"domain_suffix": c.ExcludeDomains, "invert": true})
 	}
 	return out
 }

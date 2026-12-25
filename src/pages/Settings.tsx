@@ -58,6 +58,7 @@ interface SettingsForm {
   captureProcesses: string;
   captureDomains: string;
   captureExclude: string;
+  captureExcludeDomains: string;
 }
 
 function formFromSettings(all: Record<string, string>): SettingsForm {
@@ -80,6 +81,7 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
     captureProcesses: all.captureProcesses || "",
     captureDomains: all.captureDomains || "",
     captureExclude: all.captureExclude || "",
+    captureExcludeDomains: all.captureExcludeDomains || "",
   };
 }
 
@@ -201,7 +203,13 @@ export function Settings() {
   const [logExport, setLogExport] = useState<string | null>(null);
   const [mitmwebPath, setMitmwebPath] = useState("");
   const [savedDNS, setSavedDNS] = useState({ preset: "system", nameservers: "", fallback: "" });
-  const [savedCapture, setSavedCapture] = useState({ processes: "", domains: "", exclude: "", mitmwebPath: "" });
+  const [savedCapture, setSavedCapture] = useState({
+    processes: "",
+    domains: "",
+    exclude: "",
+    excludeDomains: "",
+    mitmwebPath: "",
+  });
 
   const updateStatus = useUpdateStore((s) => s.status);
   const updatePhase = useUpdateStore((s) => s.phase);
@@ -238,6 +246,7 @@ export function Settings() {
         processes: nextForm.captureProcesses.trim(),
         domains: nextForm.captureDomains.trim(),
         exclude: nextForm.captureExclude.trim(),
+        excludeDomains: nextForm.captureExcludeDomains.trim(),
         mitmwebPath: (all.captureMitmwebPath || "").trim(),
       });
       if (all.language === "en" || all.language === "zh") setLang(all.language);
@@ -577,17 +586,35 @@ export function Settings() {
     }
   };
 
-  const applyCaptureFilters = async (processes: string, domains: string, exclude: string) => {
+  // saveCaptureFilters persists the four capture scope/exclusion lists and
+  // hot reloads the kernel so changes apply to new connections immediately.
+  const saveCaptureFilters = () => {
+    void applyCaptureFilters({
+      processes: form.captureProcesses,
+      domains: form.captureDomains,
+      exclude: form.captureExclude,
+      excludeDomains: form.captureExcludeDomains,
+    });
+  };
+
+  const applyCaptureFilters = async (values: {
+    processes: string;
+    domains: string;
+    exclude: string;
+    excludeDomains: string;
+  }) => {
     const next = {
       ...savedCapture,
-      processes: processes.trim(),
-      domains: domains.trim(),
-      exclude: exclude.trim(),
+      processes: values.processes.trim(),
+      domains: values.domains.trim(),
+      exclude: values.exclude.trim(),
+      excludeDomains: values.excludeDomains.trim(),
     };
     if (
       next.processes === savedCapture.processes &&
       next.domains === savedCapture.domains &&
-      next.exclude === savedCapture.exclude
+      next.exclude === savedCapture.exclude &&
+      next.excludeDomains === savedCapture.excludeDomains
     ) {
       return;
     }
@@ -599,6 +626,7 @@ export function Settings() {
       await SettingsService.set("captureProcesses", next.processes);
       await SettingsService.set("captureDomains", next.domains);
       await SettingsService.set("captureExclude", next.exclude);
+      await SettingsService.set("captureExcludeDomains", next.excludeDomains);
       if (running) {
         const st = await RuntimeService.reload();
         setStatus(st);
@@ -611,6 +639,7 @@ export function Settings() {
       await SettingsService.set("captureProcesses", savedCapture.processes).catch(() => {});
       await SettingsService.set("captureDomains", savedCapture.domains).catch(() => {});
       await SettingsService.set("captureExclude", savedCapture.exclude).catch(() => {});
+      await SettingsService.set("captureExcludeDomains", savedCapture.excludeDomains).catch(() => {});
       setError(errorMessage(e));
     } finally {
       setBusy(null);
@@ -1132,9 +1161,7 @@ export function Settings() {
                   value={form.captureProcesses}
                   disabled={busy === "capture"}
                   onChange={(e) => setForm((f) => ({ ...f, captureProcesses: e.target.value }))}
-                  onBlur={() =>
-                    void applyCaptureFilters(form.captureProcesses, form.captureDomains, form.captureExclude)
-                  }
+                  onBlur={saveCaptureFilters}
                   rows={3}
                   placeholder={"WeChat.exe\nchrome.exe"}
                   className={cn(inputCls, "resize-y font-mono text-[12px]")}
@@ -1148,29 +1175,39 @@ export function Settings() {
                   value={form.captureDomains}
                   disabled={busy === "capture"}
                   onChange={(e) => setForm((f) => ({ ...f, captureDomains: e.target.value }))}
-                  onBlur={() =>
-                    void applyCaptureFilters(form.captureProcesses, form.captureDomains, form.captureExclude)
-                  }
+                  onBlur={saveCaptureFilters}
                   rows={3}
                   placeholder={"example.com\napi.example.com"}
                   className={cn(inputCls, "resize-y font-mono text-[12px]")}
                 />
               </Field>
             </div>
-            <div className="mt-4">
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <Field
                 label={t("排除抓包（每行一个进程名或应用路径，可选）")}
-                hint={t("命中的应用不经过 mitmproxy，按正常路由转发，适合带有证书固定（SSL pinning）的应用；绝对路径（以 / 或盘符开头，如 /Applications/Lark.app/）按前缀匹配，否则按进程名匹配。也可以在「活动连接 · 按进程」页点眼睛按钮一键排除。")}
+                hint={t("命中的应用不经过 mitmproxy，按正常路由转发，适合带有证书固定（SSL pinning）的应用；绝对路径（以 / 或盘符开头，如 /Applications/Lark.app/）按前缀匹配，否则按进程名匹配。也可以在活动连接页点眼睛按钮一键排除。")}
               >
                 <textarea
                   value={form.captureExclude}
                   disabled={busy === "capture"}
                   onChange={(e) => setForm((f) => ({ ...f, captureExclude: e.target.value }))}
-                  onBlur={() =>
-                    void applyCaptureFilters(form.captureProcesses, form.captureDomains, form.captureExclude)
-                  }
+                  onBlur={saveCaptureFilters}
                   rows={3}
                   placeholder={"/Applications/Lark.app/\nWeChat"}
+                  className={cn(inputCls, "resize-y font-mono text-[12px]")}
+                />
+              </Field>
+              <Field
+                label={t("排除抓包域名后缀（每行一个，可选）")}
+                hint={t("这些域名及其子域名的连接不经过 mitmproxy；适合只知道被固定接口、但不想整应用豁免的情况。在活动连接里点连接行末的眼睛按钮可按域名一键排除。")}
+              >
+                <textarea
+                  value={form.captureExcludeDomains}
+                  disabled={busy === "capture"}
+                  onChange={(e) => setForm((f) => ({ ...f, captureExcludeDomains: e.target.value }))}
+                  onBlur={saveCaptureFilters}
+                  rows={3}
+                  placeholder={"feishu.cn\nopen.feishu.cn"}
                   className={cn(inputCls, "resize-y font-mono text-[12px]")}
                 />
               </Field>

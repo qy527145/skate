@@ -20,10 +20,11 @@ func TestCaptureSettings(t *testing.T) {
 	}
 	ss := NewSettingsService(core)
 	for k, v := range map[string]string{
-		settingCaptureEnabled: "1",
-		settingCaptureProcs:   "WeChat.exe\nchrome.exe",
-		settingCaptureDomains: ".Example.com, api.test;api.test",
-		settingCaptureExclude: "/Applications/Lark.app/\nWeChat",
+		settingCaptureEnabled:        "1",
+		settingCaptureProcs:          "WeChat.exe\nchrome.exe",
+		settingCaptureDomains:        ".Example.com, api.test;api.test",
+		settingCaptureExclude:        "/Applications/Lark.app/\nWeChat",
+		settingCaptureExcludeDomains: "Feishu.cn\n.open.feishu.cn",
 	} {
 		if err := ss.Set(k, v); err != nil {
 			t.Fatalf("set %s: %v", k, err)
@@ -47,6 +48,9 @@ func TestCaptureSettings(t *testing.T) {
 	}
 	if !reflect.DeepEqual(cfg.Exclude, []string{"/Applications/Lark.app/", "WeChat"}) {
 		t.Fatalf("exclude = %#v", cfg.Exclude)
+	}
+	if !reflect.DeepEqual(cfg.ExcludeDomains, []string{"Feishu.cn", ".open.feishu.cn"}) {
+		t.Fatalf("exclude domains = %#v", cfg.ExcludeDomains)
 	}
 
 	// The runtime allocates random ephemeral ports for capture and reentry.
