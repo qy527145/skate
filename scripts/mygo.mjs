@@ -10,10 +10,23 @@ import {
   SINGBOX_BASE_TAGS,
   SINGBOX_CGO_TAGS,
   mergeTags,
+  platformArg,
   targetsDarwin,
 } from "./singbox-tags.mjs";
 
 const args = process.argv.slice(2);
+
+// `mygo build` 默认目标是 darwin/arm64，不随宿主系统变化；没显式指定
+// -platform 时按当前操作系统补齐，让 `bun run build` 打本机平台的包。
+function hostPlatform() {
+  const arch = { x64: "amd64", arm64: "arm64", ia32: "386" }[process.arch] ?? process.arch;
+  const os = { darwin: "darwin", win32: "windows", linux: "linux" }[process.platform] ?? process.platform;
+  return `${os}/${arch}`;
+}
+if (args[0] === "build" && platformArg(args) === "") {
+  args.push("-platform", hostPlatform());
+}
+
 const darwin = targetsDarwin(args);
 let cgo = process.env.CGO_ENABLED;
 if (cgo === undefined || cgo === "") {

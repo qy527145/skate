@@ -7,6 +7,8 @@
     "dev:ios": "bun scripts/mygo.mjs dev -platform ios",
     "dev:android": "bun scripts/mygo.mjs dev -platform android",
     "build": "bun scripts/mygo.mjs build",
+    "build:mac": "bun scripts/mygo.mjs build -platform darwin/arm64",
+    "build:win": "bun scripts/mygo.mjs build -platform windows/amd64",
     "generate": "bun scripts/mygo.mjs generate",
     "dev:web": "vite",
     "build:web": "tsc --noEmit && vite build",
