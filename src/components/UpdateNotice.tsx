@@ -2,7 +2,7 @@ import { formatBytes } from "../lib/format";
 import { useT } from "../lib/i18n";
 import { updatePercent, useUpdateStore } from "../lib/update";
 import { Icon } from "./Icon";
-import { cn, primaryBtnCls, smallBtnCls } from "./ui";
+import { primarySmallBtnCls, smallBtnCls } from "./ui";
 
 /**
  * Floating notice for an available update. The same state drives the About
@@ -81,7 +81,7 @@ export function UpdateNotice() {
             <button type="button" onClick={dismiss} className={smallBtnCls}>
               {t("稍后")}
             </button>
-            <button type="button" onClick={() => void install()} className={cn(primaryBtnCls, smallBtnCls)}>
+            <button type="button" onClick={() => void install()} className={primarySmallBtnCls}>
               {t("重试")}
             </button>
           </>
@@ -94,7 +94,7 @@ export function UpdateNotice() {
               type="button"
               onClick={() => void install()}
               disabled={busy || phase !== "available"}
-              className={cn(primaryBtnCls, smallBtnCls)}
+              className={primarySmallBtnCls}
             >
               {phase === "available" ? t("立即更新") : t("更新中…")}
             </button>

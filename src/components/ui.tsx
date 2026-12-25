@@ -11,10 +11,9 @@ export const inputCls =
 export const btnBase =
   "inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg text-[13px] font-medium transition-[background-color,border-color,color,box-shadow,transform,opacity] duration-150 ease-out active:scale-[0.97] disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-bg";
 
-export const primaryBtnCls = cn(
-  btnBase,
-  "h-8 px-3.5 bg-accent text-white shadow-[0_1px_0_rgba(255,255,255,0.18)_inset] hover:brightness-110",
-);
+const primaryBtnCore = "bg-accent text-white shadow-[0_1px_0_rgba(255,255,255,0.18)_inset] hover:brightness-110";
+export const primaryBtnCls = cn(btnBase, "h-8 px-3.5", primaryBtnCore);
+export const primarySmallBtnCls = cn(btnBase, "h-8 px-3", primaryBtnCore);
 export const smallBtnCls = cn(
   btnBase,
   "h-8 px-3 border border-line-strong bg-panel text-fg hover:border-accent/45 hover:bg-panel-2",
