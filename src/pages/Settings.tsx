@@ -76,7 +76,7 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
     dnsFallback: all.dnsFallback || "",
     subscriptionUserAgent: all.subscriptionUserAgent || "clash.meta",
     subscriptionRefreshMinutes: all.subscriptionRefreshMinutes || "0",
-    kernel: all.kernel === "sing-box" ? "sing-box" : "mihomo",
+    kernel: all.kernel === "mihomo" ? "mihomo" : "sing-box",
     captureEnabled: all.captureEnabled === "1",
     captureProcesses: all.captureProcesses || "",
     captureDomains: all.captureDomains || "",
@@ -913,8 +913,8 @@ export function Settings() {
                   disabled={busy === "kernel"}
                   onChange={(e) => void changeKernel(e.target.value)}
                 >
-                  <option value="mihomo">{t("mihomo（默认）")}</option>
-                  <option value="sing-box">sing-box</option>
+                  <option value="sing-box">{t("sing-box（默认）")}</option>
+                  <option value="mihomo">{t("mihomo（备选）")}</option>
                 </Select>
               </Field>
               <Field label={t("界面语言")}>
@@ -1413,7 +1413,7 @@ export function Settings() {
               </dd>
               <dt className="text-muted">{t("内核")}</dt>
               <dd className="font-mono text-[12px] text-fg">
-                {status?.kernel || "mihomo"}
+                {status?.kernel || "sing-box"}
                 {status?.kernelVersion ? ` · ${status.kernelVersion}` : ""}
               </dd>
               <dt className="text-muted">{t("数据目录")}</dt>

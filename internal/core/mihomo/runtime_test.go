@@ -1,6 +1,7 @@
 package mihomo
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -120,5 +121,146 @@ rules:
 	if err == nil {
 		c.Close()
 		t.Fatal("mixed port still listening after stop")
+	}
+}
+
+// A hot config reload (used by TUN toggles and settings changes) must keep
+// connections that were already established through the mixed port working.
+func TestReloadKeepsEstablishedConnection(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "hello from origin")
+	}))
+	defer origin.Close()
+
+	ctrlPort := freePort(t)
+	mixedPort := freePort(t)
+	secret := "test-secret"
+	cfg := fmt.Sprintf(`mixed-port: %d
+allow-lan: false
+mode: rule
+log-level: warning
+external-controller: 127.0.0.1:%d
+secret: %s
+rules:
+  - MATCH,DIRECT
+`, mixedPort, ctrlPort, secret)
+	rt, err := New(Options{
+		HomeDir:        t.TempDir(),
+		ControllerAddr: fmt.Sprintf("127.0.0.1:%d", ctrlPort),
+		Secret:         secret,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Start([]byte(cfg)); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	t.Cleanup(func() { _ = rt.Stop() })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := rt.WaitReady(ctx); err != nil {
+		t.Fatalf("not ready: %v", err)
+	}
+
+	host := strings.TrimPrefix(origin.URL, "http://")
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", mixedPort), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial mixed port: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	br := bufio.NewReader(conn)
+	fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", host, host)
+	connectResp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		t.Fatalf("CONNECT response: %v", err)
+	}
+	_ = connectResp.Body.Close()
+	if connectResp.StatusCode != http.StatusOK {
+		t.Fatalf("CONNECT status = %s", connectResp.Status)
+	}
+	send := func() string {
+		t.Helper()
+		fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: %s\r\nConnection: keep-alive\r\n\r\n", host)
+		resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodGet})
+		if err != nil {
+			t.Fatalf("tunneled response: %v", err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return string(body)
+	}
+	if got := send(); got != "hello from origin" {
+		t.Fatalf("before reload = %q", got)
+	}
+
+	// Reload with a config that would reject new connections to the origin.
+	rejectCfg := strings.Replace(cfg, "  - MATCH,DIRECT", "  - IP-CIDR,127.0.0.1/32,REJECT\n  - MATCH,DIRECT", 1)
+	if err := rt.Reload([]byte(rejectCfg)); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if got := send(); got != "hello from origin" {
+		t.Fatalf("established tunnel broke after reload: %q", got)
+	}
+}
+
+// Hot reloads must not recreate the REST controller, otherwise the live
+// traffic/log streams the UI relies on are closed on every settings change.
+func TestReloadKeepsControllerStreamAlive(t *testing.T) {
+	ctrlPort := freePort(t)
+	mixedPort := freePort(t)
+	secret := "test-secret"
+	cfg := fmt.Sprintf(`mixed-port: %d
+allow-lan: false
+mode: rule
+log-level: warning
+external-controller: 127.0.0.1:%d
+secret: %s
+rules:
+  - MATCH,DIRECT
+`, mixedPort, ctrlPort, secret)
+	rt, err := New(Options{
+		HomeDir:        t.TempDir(),
+		ControllerAddr: fmt.Sprintf("127.0.0.1:%d", ctrlPort),
+		Secret:         secret,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Start([]byte(cfg)); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	t.Cleanup(func() { _ = rt.Stop() })
+	readyCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := rt.WaitReady(readyCtx); err != nil {
+		t.Fatalf("not ready: %v", err)
+	}
+
+	streamCtx, cancelStream := context.WithCancel(context.Background())
+	defer cancelStream()
+	stream, err := rt.Traffic(streamCtx)
+	if err != nil {
+		t.Fatalf("open traffic stream: %v", err)
+	}
+	select {
+	case _, ok := <-stream:
+		if !ok {
+			t.Fatal("traffic stream closed before reload")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no traffic sample before reload")
+	}
+
+	if err := rt.Reload([]byte(cfg)); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	select {
+	case _, ok := <-stream:
+		if !ok {
+			t.Fatal("traffic stream closed by reload")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no traffic sample after reload")
 	}
 }

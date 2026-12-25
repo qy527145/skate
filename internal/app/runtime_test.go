@@ -1,6 +1,7 @@
 package app
 
 import (
+	"skate/internal/compiler"
 	"skate/internal/strategy"
 
 	"bufio"
@@ -97,6 +98,11 @@ func newRuntimeTestCore(t *testing.T) (*Core, *NodesService) {
 		t.Fatalf("import: %v", err)
 	}
 	if err := core.setSetting(settingMixedPort, fmt.Sprint(freePortForTest(t))); err != nil {
+		t.Fatal(err)
+	}
+	// Existing runtime tests exercise the mihomo kernel; the default kernel
+	// is covered separately.
+	if err := core.setSetting(settingKernel, compiler.KernelMihomo); err != nil {
 		t.Fatal(err)
 	}
 	if err := core.setSetting(settingSpeedURL, "http://speed.test/big"); err != nil {

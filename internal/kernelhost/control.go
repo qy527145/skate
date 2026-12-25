@@ -14,11 +14,15 @@ type controlRequest struct {
 	ConfigPath       string `json:"configPath,omitempty"`
 	ControllerAddr   string `json:"controllerAddr,omitempty"`
 	ControllerSecret string `json:"controllerSecret,omitempty"`
+	Kernel           string `json:"kernel,omitempty"`
+	HomeDir          string `json:"homeDir,omitempty"`
+	Port             int    `json:"port,omitempty"`
 }
 
 type controlResponse struct {
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
+	OK     bool   `json:"ok"`
+	Error  string `json:"error,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // SendControl sends one command to a running kernel helper.
@@ -27,29 +31,49 @@ func SendControl(addr, secret, cmd, configPath string, timeout time.Duration) er
 }
 
 func sendControlRequest(addr string, req controlRequest, timeout time.Duration) error {
+	_, err := sendControlRequestWithResponse(addr, req, timeout)
+	return err
+}
+
+func sendControlRequestWithResponse(addr string, req controlRequest, timeout time.Duration) (controlResponse, error) {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
+	var resp controlResponse
 	conn, err := net.DialTimeout("tcp", addr, timeout)
 	if err != nil {
-		return fmt.Errorf("连接内核失败：%w", err)
+		return resp, fmt.Errorf("连接内核失败：%w", err)
 	}
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	if err := json.NewEncoder(conn).Encode(req); err != nil {
-		return fmt.Errorf("向内核发送命令失败：%w", err)
+		return resp, fmt.Errorf("向内核发送命令失败：%w", err)
 	}
-	var resp controlResponse
 	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
-		return fmt.Errorf("读取内核响应失败：%w", err)
+		return resp, fmt.Errorf("读取内核响应失败：%w", err)
 	}
 	if !resp.OK {
 		if resp.Error != "" {
-			return errors.New(resp.Error)
+			return resp, errors.New(resp.Error)
 		}
-		return errors.New("内核拒绝了请求")
+		return resp, errors.New("内核拒绝了请求")
 	}
-	return nil
+	return resp, nil
+}
+
+// CheckPort asks the helper whether port can be bound on loopback, returning
+// the reason it is unavailable or "" when it is free. The probe runs inside
+// the elevated helper so it shares the kernel's uid: on macOS SO_REUSEADDR /
+// SO_REUSEPORT port sharing is restricted to sockets owned by the same user,
+// and an unprivileged probe in the UI process cannot rebind a port that still
+// holds TIME_WAIT connections from a root helper's kernel.
+func CheckPort(addr, secret string, port int, timeout time.Duration) (string, error) {
+	resp, err := sendControlRequestWithResponse(addr, controlRequest{
+		Secret: secret,
+		Cmd:    "check-port",
+		Port:   port,
+	}, timeout)
+	return resp.Reason, err
 }
 
 // Ping checks that a kernel helper is accepting control commands.
@@ -60,6 +84,19 @@ func Ping(addr, secret string, timeout time.Duration) error {
 // Reload asks the kernel helper to apply a config file.
 func Reload(addr, secret, configPath string) error {
 	return SendControl(addr, secret, "reload", configPath, 60*time.Second)
+}
+
+// ReloadKernel asks the kernel helper to apply configPath using kernel and
+// homeDir. A resident helper can switch between mihomo and sing-box in place
+// without another authorization prompt.
+func ReloadKernel(addr, secret, configPath, kernel, homeDir string) error {
+	return sendControlRequest(addr, controlRequest{
+		Secret:     secret,
+		Cmd:        "reload",
+		ConfigPath: configPath,
+		Kernel:     kernel,
+		HomeDir:    homeDir,
+	}, 60*time.Second)
 }
 
 // Stop asks the kernel helper to stop and exit.

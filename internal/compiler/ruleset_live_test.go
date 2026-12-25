@@ -41,6 +41,7 @@ func TestMihomoFileRuleSetLoads(t *testing.T) {
 	mixed := freeTCPPort(t)
 	probe := freeTCPPort(t)
 	opts := Options{
+		Kernel:    KernelMihomo,
 		MixedPort: mixed, ProbePort: probe,
 		Controller: "127.0.0.1:" + strconv.Itoa(ctrl), Secret: "s",
 		TestURL:  "http://test.local/204",

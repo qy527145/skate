@@ -197,7 +197,7 @@ func (s *DiagnosticsService) checkPorts(st RuntimeStatus) DiagnosticCheck {
 			return chk
 		}
 	} else {
-		if reason := mihomo.PortUnavailableReason(mixedPort); reason != "" {
+		if reason := c.rtm.portUnavailableReason(mixedPort); reason != "" {
 			chk.Status = "warn"
 			chk.Summary = fmt.Sprintf("混合端口 %d 已被占用", mixedPort)
 			chk.Detail = reason + "。可在设置中更换混合端口。"

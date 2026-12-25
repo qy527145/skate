@@ -21,13 +21,18 @@ const (
 	KernelSingBox = "sing-box"
 )
 
-// KernelOf normalizes a kernel setting; unknown/empty means mihomo.
+// DefaultKernel is the kernel used when no valid kernel setting is stored.
+const DefaultKernel = KernelSingBox
+
+// KernelOf normalizes a kernel setting; unknown/empty means DefaultKernel.
 func KernelOf(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case KernelSingBox, "singbox", "sing_box":
 		return KernelSingBox
-	default:
+	case KernelMihomo, "clash", "clash.meta", "meta":
 		return KernelMihomo
+	default:
+		return DefaultKernel
 	}
 }
 

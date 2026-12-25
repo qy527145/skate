@@ -18,6 +18,7 @@ import (
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub"
+	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/hub/route"
 )
 
@@ -30,6 +31,7 @@ type Runtime struct {
 	secret      string
 	client      *http.Client
 	running     bool
+	routeReady  bool
 	lastGoodCfg []byte
 }
 
@@ -93,7 +95,17 @@ func (r *Runtime) applyLocked(cfg []byte) error {
 	if err != nil {
 		return fmt.Errorf("mihomo: parse config: %w", err)
 	}
-	hub.ApplyConfig(parsed)
+	if r.routeReady {
+		// Apply directly instead of hub.ApplyConfig, which would recreate the
+		// REST controller: the controller address and secret never change for
+		// a Runtime, and closing it on every hot reload drops the live traffic
+		// and log streams (and logs "External controller serve error").
+		// Existing proxied connections likewise keep their old proxy objects.
+		executor.ApplyConfig(parsed, true)
+	} else {
+		hub.ApplyConfig(parsed)
+		r.routeReady = true
+	}
 	r.running = true
 	r.lastGoodCfg = append(r.lastGoodCfg[:0], cfg...)
 	return nil
@@ -113,6 +125,7 @@ func (r *Runtime) Stop() error {
 		return fmt.Errorf("mihomo: parse empty config: %w", err)
 	}
 	hub.ApplyConfig(parsed)
+	r.routeReady = false
 	r.running = false
 	return nil
 }

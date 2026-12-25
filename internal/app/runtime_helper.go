@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"skate/internal/assets"
 	"skate/internal/compiler"
 	"skate/internal/core/clashapi"
 	"skate/internal/core/mihomo"
@@ -65,6 +66,17 @@ type helperRuntime struct {
 	delayMu sync.Mutex
 }
 
+func helperSpecPath(dataDir, kernel string) string {
+	return filepath.Join(dataDir, "helper", "kernel-"+kernel+"-spec.json")
+}
+
+func otherKernel(kernel string) string {
+	if kernel == compiler.KernelSingBox {
+		return compiler.KernelMihomo
+	}
+	return compiler.KernelSingBox
+}
+
 func newHelperRuntime(kernel, homeDir, controllerAddr, secret, dataDir string) (*helperRuntime, error) {
 	if controllerAddr == "" {
 		return nil, errors.New("缺少控制器地址")
@@ -81,7 +93,7 @@ func newHelperRuntime(kernel, homeDir, controllerAddr, secret, dataDir string) (
 	if kernel == compiler.KernelSingBox {
 		ext = ".json"
 	}
-	specPath := filepath.Join(dir, "kernel-"+kernel+"-spec.json")
+	specPath := helperSpecPath(dataDir, kernel)
 	h := &helperRuntime{
 		Client:         clashapi.New(controllerAddr, secret),
 		kernel:         kernel,
@@ -98,9 +110,9 @@ func newHelperRuntime(kernel, homeDir, controllerAddr, secret, dataDir string) (
 	}
 	// Prefer adopting a resident helper left by a previous app session (even
 	// after a forced quit) so TUN can restart without asking for the admin
-	// password again. It survives until reboot or an explicit stop.
-	if old, ok := readExistingSpec(specPath, kernel); ok &&
-		kernelhost.Ping(old.ControlAddr, old.ControlSecret, 300*time.Millisecond) == nil {
+	// password again. A resident helper left for the other kernel is reused
+	// too: it can switch kernels in place on the next reload command.
+	if old, ok := findResidentHelper(dataDir, kernel); ok {
 		h.controlAddr = old.ControlAddr
 		h.controlSecret = old.ControlSecret
 		if err := h.writeSpecLocked(); err != nil {
@@ -111,6 +123,7 @@ func newHelperRuntime(kernel, homeDir, controllerAddr, secret, dataDir string) (
 	// A dead/unresponsive helper recorded in the spec may still hold sockets;
 	// ask it to stop before launching a fresh one.
 	terminateStaleHelper(specPath)
+	terminateStaleHelper(helperSpecPath(dataDir, otherKernel(kernel)))
 	controlPort, err := mihomo.ManagedPort()
 	if err != nil {
 		return nil, err
@@ -133,6 +146,32 @@ func readExistingSpec(specPath, kernel string) (kernelhost.Spec, bool) {
 		return kernelhost.Spec{}, false
 	}
 	return old, true
+}
+
+// findResidentHelper returns a live resident helper, preferring the spec
+// recorded for kernel. A helper left for the other kernel is reused as well
+// because a resident helper can switch kernels in place.
+func findResidentHelper(dataDir, kernel string) (kernelhost.Spec, bool) {
+	if dataDir == "" {
+		return kernelhost.Spec{}, false
+	}
+	for _, k := range []string{kernel, otherKernel(kernel)} {
+		old, ok := readExistingSpec(helperSpecPath(dataDir, k), k)
+		if !ok {
+			continue
+		}
+		if kernelhost.Ping(old.ControlAddr, old.ControlSecret, 300*time.Millisecond) == nil {
+			return old, true
+		}
+	}
+	return kernelhost.Spec{}, false
+}
+
+// residentHelperAlive reports whether an already-authorized helper from a
+// previous app session (for either kernel) is still running.
+func residentHelperAlive(dataDir, kernel string) bool {
+	_, ok := findResidentHelper(dataDir, kernel)
+	return ok
 }
 
 func (h *helperRuntime) buildSpecLocked() kernelhost.Spec {
@@ -321,7 +360,7 @@ func (h *helperRuntime) reloadLocked(cfg []byte) error {
 	if err := writeFileAtomic(h.configPath, cfg, 0o600); err != nil {
 		return fmt.Errorf("写入内核配置失败：%w", err)
 	}
-	if err := kernelhost.Reload(h.controlAddr, h.controlSecret, h.configPath); err != nil {
+	if err := kernelhost.ReloadKernel(h.controlAddr, h.controlSecret, h.configPath, h.kernel, h.homeDir); err != nil {
 		if len(oldCfg) > 0 {
 			_ = writeFileAtomic(h.configPath, oldCfg, 0o600)
 		}
@@ -357,7 +396,20 @@ func (h *helperRuntime) Stop() error {
 	if err := h.waitControlUpLocked(h.proc); err != nil {
 		return err
 	}
-	return kernelhost.StopKernel(h.controlAddr, h.controlSecret)
+	if err := kernelhost.StopKernel(h.controlAddr, h.controlSecret); err != nil {
+		return err
+	}
+	// After stopping the kernel the helper re-execs into idle mode. Wait for
+	// the new process to answer ping so the next command (port probe or
+	// reload) does not hit the brief window before the old listener closes.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if kernelhost.Ping(h.controlAddr, h.controlSecret, 200*time.Millisecond) == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return nil
 }
 
 // StopStaleKernel stops a kernel that is still running inside the helper even
@@ -398,6 +450,63 @@ func (h *helperRuntime) StopStaleKernel() error {
 	h.probePort = 0
 	h.lastGoodCfg = nil
 	return err
+}
+
+// CheckPort reports why port cannot be bound on loopback, or "" when it is
+// free, probing inside the elevated helper. The kernel binds its listeners as
+// root and root kernels can leave TIME_WAIT connections on the mixed port for
+// up to 2*MSL; on macOS port sharing only works between sockets owned by the
+// same user, so a probe in the unprivileged UI process would wrongly report
+// those as "another program is listening".
+func (h *helperRuntime) CheckPort(port int) (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.proc != nil && h.proc.Exited() {
+		return "", errors.New("内核未运行")
+	}
+	if h.controlAddr == "" {
+		return "", errors.New("内核未运行")
+	}
+	if h.proc == nil {
+		// Adopted resident helper: only reachable while it answers ping.
+		if kernelhost.Ping(h.controlAddr, h.controlSecret, 300*time.Millisecond) != nil {
+			return "", errors.New("内核未运行")
+		}
+	} else if err := h.waitControlUpLocked(h.proc); err != nil {
+		return "", err
+	}
+	return kernelhost.CheckPort(h.controlAddr, h.controlSecret, port, 2*time.Second)
+}
+
+// SetKernel retargets a reused helper runtime at another kernel. The helper
+// process stays authorized; the next reload command switches the kernel
+// running inside it.
+func (h *helperRuntime) SetKernel(kernel string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.kernel == kernel {
+		return nil
+	}
+	home := filepath.Join(h.dataDir, kernel)
+	if kernel == compiler.KernelSingBox {
+		if err := os.MkdirAll(home, 0o700); err != nil {
+			return err
+		}
+	} else if _, err := assets.Ensure(home); err != nil {
+		return err
+	}
+	dir := filepath.Join(h.dataDir, "helper")
+	ext := ".yaml"
+	if kernel == compiler.KernelSingBox {
+		ext = ".json"
+	}
+	h.kernel = kernel
+	h.homeDir = home
+	h.configPath = filepath.Join(dir, "kernel-"+kernel+ext)
+	h.specPath = helperSpecPath(h.dataDir, kernel)
+	h.logPath = filepath.Join(dir, "kernel-"+kernel+"-helper.log")
+	_ = h.writeSpecLocked()
+	return nil
 }
 
 // Terminate stops the kernel and exits the helper process. Used when the

@@ -35,6 +35,7 @@ func testNodes() []node.Node {
 
 func baseOpts() Options {
 	return Options{
+		Kernel:     KernelMihomo,
 		MixedPort:  17890,
 		ProbePort:  17891,
 		Controller: "127.0.0.1:19090",
@@ -422,10 +423,10 @@ func TestCompileValidationErrorsForBadOptions(t *testing.T) {
 		name string
 		opts Options
 	}{
-		{"no controller", Options{MixedPort: 7890, ProbePort: 7891}},
-		{"bad mixed port", Options{MixedPort: 0, ProbePort: 7891, Controller: "127.0.0.1:1"}},
-		{"same ports", Options{MixedPort: 7890, ProbePort: 7890, Controller: "127.0.0.1:1"}},
-		{"bad probe port", Options{MixedPort: 7890, ProbePort: 70000, Controller: "127.0.0.1:1"}},
+		{"no controller", Options{Kernel: KernelMihomo, MixedPort: 7890, ProbePort: 7891}},
+		{"bad mixed port", Options{Kernel: KernelMihomo, MixedPort: 0, ProbePort: 7891, Controller: "127.0.0.1:1"}},
+		{"same ports", Options{Kernel: KernelMihomo, MixedPort: 7890, ProbePort: 7890, Controller: "127.0.0.1:1"}},
+		{"bad probe port", Options{Kernel: KernelMihomo, MixedPort: 7890, ProbePort: 70000, Controller: "127.0.0.1:1"}},
 	}
 	for _, tc := range cases {
 		if _, err := CompileStrategy(st, testNodes(), tc.opts); err == nil {
@@ -444,7 +445,7 @@ func TestCompileValidationErrorsForBadOptions(t *testing.T) {
 
 func TestCompileProbeOnly(t *testing.T) {
 	nodes := testNodes() // includes disabled node: probe-only accepts explicit nodes
-	res, err := CompileProbeOnly(nodes, Options{ProbePort: 17892, Controller: "127.0.0.1:19091", Secret: "x"})
+	res, err := CompileProbeOnly(nodes, Options{Kernel: KernelMihomo, ProbePort: 17892, Controller: "127.0.0.1:19091", Secret: "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -471,7 +472,7 @@ func TestCompileProbeOnly(t *testing.T) {
 	if _, ok := res.KernelNames["n3"]; !ok {
 		t.Fatalf("disabled node missing from probe plan: %+v", res.KernelNames)
 	}
-	if _, err := CompileProbeOnly(nil, Options{ProbePort: 1, Controller: "127.0.0.1:1"}); err == nil {
+	if _, err := CompileProbeOnly(nil, Options{Kernel: KernelMihomo, ProbePort: 1, Controller: "127.0.0.1:1"}); err == nil {
 		t.Fatal("expected error for empty nodes")
 	}
 }
@@ -639,7 +640,7 @@ func TestRuntimeCompiledRuleStrategyRoutesCorrectly(t *testing.T) {
 		Final: model.Action{Type: model.ActionProxy, GroupID: "g1"},
 	}
 	mixed, probe, ctrl := 17910, 17911, "127.0.0.1:19110"
-	res, err := CompileStrategy(st, nodes, Options{MixedPort: mixed, ProbePort: probe, Controller: ctrl, Secret: "sec", TestURL: "http://test.local/204"})
+	res, err := CompileStrategy(st, nodes, Options{Kernel: KernelMihomo, MixedPort: mixed, ProbePort: probe, Controller: ctrl, Secret: "sec", TestURL: "http://test.local/204"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -744,7 +745,7 @@ func TestRuntimeProbeOnlyCompiledConfig(t *testing.T) {
 		{ID: "n2", Name: "节点 B", Protocol: node.ProtoHTTP, Server: hostB, Port: portB, Enabled: false},
 	}
 	probe, ctrl := 17931, "127.0.0.1:19130"
-	res, err := CompileProbeOnly(nodes, Options{ProbePort: probe, Controller: ctrl, Secret: "sec"})
+	res, err := CompileProbeOnly(nodes, Options{Kernel: KernelMihomo, ProbePort: probe, Controller: ctrl, Secret: "sec"})
 	if err != nil {
 		t.Fatal(err)
 	}

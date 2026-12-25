@@ -134,6 +134,193 @@ func TestHelperRuntimeLifecycle(t *testing.T) {
 	}
 }
 
+// The mixed-port probe must run inside the helper so it shares the kernel's
+// uid: leftover TIME_WAIT connections from a stopped root kernel block an
+// unprivileged probe on macOS even though the root kernel can rebind.
+func TestHelperCheckPort(t *testing.T) {
+	tmp := t.TempDir()
+	controller := fmt.Sprintf("127.0.0.1:%d", freePortForTest(t))
+	h, err := newHelperRuntime(compiler.KernelMihomo, filepath.Join(tmp, compiler.KernelMihomo), controller, "secret", tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.launch = testHelperLauncher(t)
+	h.launchTimeout = 20 * time.Second
+	cfg := testHelperConfig(t, compiler.KernelMihomo, controller, "secret", freePortForTest(t))
+	if err := h.Start(cfg); err != nil {
+		t.Fatalf("start helper: %v\nlog=%s", err, kernelhost.TailLog(h.logPath, 2000))
+	}
+	t.Cleanup(func() { _ = h.Terminate() })
+	readyCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	err = h.WaitReady(readyCtx)
+	cancel()
+	if err != nil {
+		t.Fatalf("wait ready: %v", err)
+	}
+	free := freePortForTest(t)
+	if reason, err := h.CheckPort(free); err != nil || reason != "" {
+		t.Fatalf("CheckPort(%d) = %q, %v; want available", free, reason, err)
+	}
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	busyPort := busy.Addr().(*net.TCPAddr).Port
+	if reason, err := h.CheckPort(busyPort); err != nil || reason == "" {
+		t.Fatalf("CheckPort(%d) = %q, %v; want unavailable", busyPort, reason, err)
+	}
+	_ = busy.Close()
+	if err := h.Stop(); err != nil {
+		t.Fatalf("stop helper: %v", err)
+	}
+	// Stop re-execs the helper into idle mode; it must keep answering probes
+	// so the next start can reuse it.
+	if reason, err := h.CheckPort(free); err != nil || reason != "" {
+		t.Fatalf("CheckPort after stop = %q, %v; want available", reason, err)
+	}
+}
+
+// A resident helper left by a previous session is reused even with TUN off,
+// so a later TUN toggle is an in-place reload that keeps connections alive
+// instead of switching kernels.
+func TestTunOffStartReusesResidentHelper(t *testing.T) {
+	if IsElevated() {
+		t.Skip("running as root; embedded backend is used")
+	}
+	core, _ := newRuntimeTestCore(t)
+	oldLauncher := helperLauncher
+	helperLauncher = testHelperLauncher(t)
+	t.Cleanup(func() { helperLauncher = oldLauncher })
+
+	controller := fmt.Sprintf("127.0.0.1:%d", freePortForTest(t))
+	hOld, err := newHelperRuntime(compiler.KernelMihomo, filepath.Join(core.dataDir, "mihomo"), controller, "old-secret", core.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hOld.launch = testHelperLauncher(t)
+	hOld.launchTimeout = 20 * time.Second
+	cfg := testHelperConfig(t, compiler.KernelMihomo, controller, "old-secret", freePortForTest(t))
+	if err := hOld.Start(cfg); err != nil {
+		t.Fatalf("start previous-session helper: %v", err)
+	}
+	t.Cleanup(func() { _ = hOld.Terminate() })
+	readyCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	err = hOld.WaitReady(readyCtx)
+	cancel()
+	if err != nil {
+		t.Fatalf("wait ready: %v", err)
+	}
+	if err := hOld.Stop(); err != nil {
+		t.Fatalf("stop previous-session kernel: %v", err)
+	}
+	if !residentHelperAlive(core.dataDir, compiler.KernelMihomo) {
+		t.Fatal("resident helper should be detected from its spec")
+	}
+
+	svc := NewRuntimeService(core)
+	t.Cleanup(func() {
+		core.rtm.opMu.Lock()
+		terminateRuntime(core.rtm.runtimePtr())
+		core.rtm.opMu.Unlock()
+	})
+	st, err := svc.Start(strategy.BuiltinGlobalID, false)
+	if err != nil {
+		t.Fatalf("start with resident helper: %v", err)
+	}
+	core.rtm.mu.Lock()
+	rt := core.rtm.rt
+	backend := core.rtm.rtBackend
+	core.rtm.mu.Unlock()
+	h, ok := rt.(*helperRuntime)
+	if !ok || backend != backendHelper {
+		t.Fatalf("runtime = %T backend = %q, want resident helper", rt, backend)
+	}
+	if h.controlAddr != hOld.controlAddr {
+		t.Fatalf("did not adopt resident helper: control %q vs %q", h.controlAddr, hOld.controlAddr)
+	}
+	if body, err := requestThroughProxy(st.MixedPort, "http://target.invalid/"); err != nil || body != "via A" {
+		t.Fatalf("through helper mixed port = %q, %v", body, err)
+	}
+}
+
+// Switching kernels while the elevated helper is running must reuse the same
+// authorized helper process (switching kernels in place) instead of launching
+// another elevated process and prompting for a password again.
+func TestKernelSwitchReusesResidentHelper(t *testing.T) {
+	requireSingBox(t)
+	if IsElevated() {
+		t.Skip("running as root; embedded backend is used")
+	}
+	core, _ := newRuntimeTestCore(t)
+	launches := 0
+	baseLauncher := testHelperLauncher(t)
+	oldLauncher := helperLauncher
+	helperLauncher = func(exe, specPath string) (*kernelhost.Process, error) {
+		launches++
+		return baseLauncher(exe, specPath)
+	}
+	t.Cleanup(func() { helperLauncher = oldLauncher })
+	svc := NewRuntimeService(core)
+	t.Cleanup(func() {
+		core.rtm.opMu.Lock()
+		terminateRuntime(core.rtm.runtimePtr())
+		core.rtm.opMu.Unlock()
+	})
+	st, err := svc.Start(strategy.BuiltinGlobalID, false)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	mixedPort := st.MixedPort
+	r := core.rtm
+	r.opMu.Lock()
+	r.mu.Lock()
+	plan := r.plan
+	sid := r.strategyID
+	r.mu.Unlock()
+	if err := r.switchRuntimeLocked(sid, plan, compiler.KernelMihomo, backendEmbedded, compiler.KernelMihomo, backendHelper); err != nil {
+		r.opMu.Unlock()
+		t.Fatalf("switch to helper: %v", err)
+	}
+	hBefore, ok := r.runtimePtr().(*helperRuntime)
+	r.opMu.Unlock()
+	if !ok {
+		t.Fatalf("runtime = %T, want *helperRuntime", r.runtimePtr())
+	}
+	ctrlBefore := hBefore.controlAddr
+	if launches != 1 {
+		t.Fatalf("helper launches = %d, want 1", launches)
+	}
+
+	switchKernel := func(kernel string) {
+		t.Helper()
+		if err := core.setSetting(settingKernel, kernel); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Reload(); err != nil {
+			t.Fatalf("switch to %s: %v\nlog=%s", kernel, err, kernelhost.TailLog(hBefore.logPath, 2000))
+		}
+		st := svc.Status()
+		if !st.Running || st.Kernel != kernel || st.MixedPort != mixedPort {
+			t.Fatalf("status after switching to %s = %+v", kernel, st)
+		}
+		h, ok := r.runtimePtr().(*helperRuntime)
+		if !ok {
+			t.Fatalf("runtime after switching to %s = %T, want *helperRuntime", kernel, r.runtimePtr())
+		}
+		if h.controlAddr != ctrlBefore {
+			t.Fatalf("helper changed on %s switch: %q -> %q", kernel, ctrlBefore, h.controlAddr)
+		}
+		if launches != 1 {
+			t.Fatalf("helper launches after %s switch = %d, want 1", kernel, launches)
+		}
+		if body, err := requestThroughProxy(mixedPort, "http://target.invalid/"); err != nil || body != "via A" {
+			t.Fatalf("proxy through %s = %q, %v", kernel, body, err)
+		}
+	}
+	switchKernel(compiler.KernelSingBox)
+	switchKernel(compiler.KernelMihomo)
+}
+
 func TestHelperRuntimeReportsStartError(t *testing.T) {
 	tmp := t.TempDir()
 	controller := fmt.Sprintf("127.0.0.1:%d", freePortForTest(t))

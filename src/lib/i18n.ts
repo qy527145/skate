@@ -258,7 +258,8 @@ const EN: Record<string, string> = {
   "界面语言": "Language",
   "保存基础设置": "Save general settings",
   "代理内核": "Proxy core",
-  "mihomo（默认）": "mihomo (default)",
+  "sing-box（默认）": "sing-box (default)",
+  "mihomo（备选）": "mihomo (alternative)",
   "sing-box 不支持负载均衡代理组，故障转移将按自动测优运行；切换内核会重启运行中的代理。":
     "sing-box does not support load-balance groups and approximates fallback with URL testing; switching cores restarts a running proxy.",
   "基础设置已保存，已切换到 {kernel} 内核": "General settings saved; switched to the {kernel} core",

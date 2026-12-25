@@ -34,19 +34,48 @@ const helperIdleEnv = "SKATE_HELPER_IDLE"
 
 type hostState struct {
 	spec     Spec
+	kernel   string
+	homeDir  string
 	rt       hostRuntime
 	running  bool
 	dnsMu    sync.Mutex
 	dnsRelay *systemDNSRelay
 }
 
-func (s *hostState) reload(cfg []byte) error {
+// reload applies cfg. A non-empty kernel/homeDir switches the helper to that
+// kernel and data directory in place (stopping the previous kernel first), so
+// an already-authorized resident helper can serve either kernel without
+// launching another elevated process.
+func (s *hostState) reload(cfg []byte, kernel, homeDir string) error {
+	if kernel == "" {
+		kernel = s.kernel
+	}
+	if homeDir == "" {
+		homeDir = s.homeDir
+	}
+	if s.kernel == "" {
+		s.kernel = kernel
+	}
+	if s.homeDir == "" {
+		s.homeDir = homeDir
+	}
+	if s.rt != nil && (kernel != s.kernel || homeDir != s.homeDir) {
+		if err := s.rt.Stop(); err != nil {
+			return err
+		}
+		s.rt = nil
+		s.running = false
+		s.kernel = kernel
+		s.homeDir = homeDir
+	}
 	if s.rt == nil {
-		rt, err := newHostRuntime(s.spec)
+		rt, err := newHostRuntime(kernel, homeDir, s.spec)
 		if err != nil {
 			return err
 		}
 		s.rt = rt
+		s.kernel = kernel
+		s.homeDir = homeDir
 	}
 	if s.running {
 		if err := s.rt.Reload(cfg); err != nil {
@@ -58,7 +87,7 @@ func (s *hostState) reload(cfg []byte) error {
 		}
 		s.running = true
 	}
-	chownTree(s.spec.HomeDir, s.spec.ParentUID, s.spec.ParentGID)
+	chownTree(s.homeDir, s.spec.ParentUID, s.spec.ParentGID)
 	return nil
 }
 
@@ -131,7 +160,7 @@ func Run(specPath string) error {
 	restoreSystemDNSBackup(spec)
 	idle := os.Getenv(helperIdleEnv) == "1"
 	persist := hasArg(os.Args, PersistentFlag)
-	state := &hostState{spec: spec}
+	state := &hostState{spec: spec, kernel: spec.Kernel, homeDir: spec.HomeDir}
 	if idle {
 		log.Printf("skate kernel helper 空闲待命：kernel=%s pid=%d parent=%d", spec.Kernel, os.Getpid(), spec.ParentPID)
 	} else {
@@ -141,7 +170,7 @@ func Run(specPath string) error {
 			log.Printf("读取内核配置失败：%v", err)
 			return fmt.Errorf("读取内核配置失败：%w", err)
 		}
-		if err := state.reload(cfg); err != nil {
+		if err := state.reload(cfg, spec.Kernel, spec.HomeDir); err != nil {
 			log.Printf("启动内核失败：%v", err)
 			return fmt.Errorf("启动内核失败：%w", err)
 		}
@@ -173,7 +202,7 @@ func Run(specPath string) error {
 			cmdMu.Lock()
 			state.close()
 			state.disableSystemDNS()
-			chownTree(spec.HomeDir, spec.ParentUID, spec.ParentGID)
+			chownTree(state.homeDir, spec.ParentUID, spec.ParentGID)
 			cmdMu.Unlock()
 			close(cleanupDone)
 		}()
@@ -236,17 +265,17 @@ func Run(specPath string) error {
 	}
 }
 
-func newHostRuntime(spec Spec) (hostRuntime, error) {
-	switch spec.Kernel {
+func newHostRuntime(kernel, homeDir string, spec Spec) (hostRuntime, error) {
+	switch compiler.KernelOf(kernel) {
 	case compiler.KernelSingBox:
 		return singbox.New(singbox.Options{
-			HomeDir:        spec.HomeDir,
+			HomeDir:        homeDir,
 			ControllerAddr: spec.ControllerAddr,
 			Secret:         spec.Secret,
 		})
 	default:
 		return mihomo.New(mihomo.Options{
-			HomeDir:        spec.HomeDir,
+			HomeDir:        homeDir,
 			ControllerAddr: spec.ControllerAddr,
 			Secret:         spec.Secret,
 		})
@@ -289,7 +318,7 @@ func serveControl(ln net.Listener, state *hostState, spec Spec, stopCh chan<- st
 					writeControlResponse(c, fmt.Errorf("读取内核配置失败：%w", err))
 					return
 				}
-				if err := state.reload(cfg); err != nil {
+				if err := state.reload(cfg, req.Kernel, req.HomeDir); err != nil {
 					log.Printf("热加载内核配置失败：%v", err)
 					writeControlResponse(c, err)
 					return
@@ -299,6 +328,11 @@ func serveControl(ln net.Listener, state *hostState, spec Spec, stopCh chan<- st
 			case "flush-dns":
 				flushSystemDNSCache()
 				writeControlResponse(c, nil)
+			case "check-port":
+				// Probe from the helper's own uid so a port left with TIME_WAIT
+				// connections by the previous root kernel is recognised as
+				// reusable, matching what the kernel itself can bind.
+				writeControlReason(c, mihomo.PortUnavailableReason(req.Port))
 			case "system-dns-on":
 				err := state.enableSystemDNS(req.ControllerAddr, req.ControllerSecret)
 				if err != nil {
@@ -314,11 +348,19 @@ func serveControl(ln net.Listener, state *hostState, spec Spec, stopCh chan<- st
 				if err != nil {
 					log.Printf("停止内核失败：%v", err)
 				}
-				writeControlResponse(c, err)
 				// Only switch to idle mode when a kernel was actually running;
 				// a stop-kernel sent to an already idle helper (for example to
 				// clear a kernel left by a killed previous app session) must
 				// not drop the control listener it is serving this request on.
+				if err == nil && wasRunning {
+					// Stop accepting new commands before replying: the next
+					// client command must not land on this process in the
+					// window before it re-execs, otherwise it is reset when
+					// exec closes the accepted connection. The current
+					// connection still delivers the stop response.
+					_ = ln.Close()
+				}
+				writeControlResponse(c, err)
 				if err == nil && wasRunning {
 					select {
 					case reexecCh <- struct{}{}:
@@ -365,6 +407,10 @@ func writeControlResponse(conn net.Conn, err error) {
 		resp.Error = err.Error()
 	}
 	_ = json.NewEncoder(conn).Encode(resp)
+}
+
+func writeControlReason(conn net.Conn, reason string) {
+	_ = json.NewEncoder(conn).Encode(controlResponse{OK: true, Reason: reason})
 }
 
 func watchParent(specPath string, initialPID int, gone chan<- struct{}) {

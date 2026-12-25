@@ -33,7 +33,7 @@ type Options struct {
 	// Selections maps group ID to the selected node ID for select groups.
 	// The selected node is placed first so the kernel selects it by default.
 	Selections map[string]string
-	// Kernel selects the target kernel: "mihomo" (default) or "sing-box".
+	// Kernel selects the target kernel: "sing-box" (default) or "mihomo".
 	Kernel string
 	// TUN enables a TUN inbound that captures all system traffic.
 	TUN bool

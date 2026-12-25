@@ -2,10 +2,10 @@
 
 skate 当前内嵌两个代理内核，均以纯 Go 静态链接进应用进程：
 
-- **mihomo 1.19.x**（默认内核，沿用 M2 起的适配与规则测试）；
-- **sing-box 1.14.9**（M6 新增，通过 `option.Options` + `box.New` 内嵌）。
+- **sing-box 1.14.9**（默认内核，通过 `option.Options` + `box.New` 内嵌）；
+- **mihomo 1.19.x**（备选内核，沿用 M2 起的适配与规则测试）。
 
-在 **设置 → 基础 → 代理内核** 切换。运行中切换会保持混合端口与探针端口，重编译当前策略并重启内核；新内核启动失败时恢复原内核与原策略。代理停止时切换，下次启动生效。
+在 **设置 → 基础 → 代理内核** 切换（默认 sing-box，mihomo 备选）。运行中切换会保持混合端口与探针端口，重编译当前策略并重启内核；新内核启动失败时恢复原内核与原策略。代理停止时切换，下次启动生效。TUN 辅助进程已授权时，切换内核会在同一提权 helper 进程内完成，不再重复弹窗授权。
 
 ## 实现结构
 
@@ -65,7 +65,7 @@ sing-box 的可选能力通过 Go 构建标记开启，标记列表维护在 `sc
 
 - 设置中的 `tunMode` 控制是否在编译时加入 TUN 入站。mihomo 使用 `tun.enable`、`auto-route`、`auto-detect-interface` 与 `dns-hijack`；sing-box 使用 `tun` 入站（`auto_route`/`strict_route`/`auto_detect_interface`）。
 - macOS 非 root 进程无法创建 utun。启用 TUN 且当前进程不是 root 时，应用通过 `osascript ... with administrator privileges` 启动同可执行文件的隐藏辅助模式（`--skate-kernel-helper <spec>`）；Linux 使用 `pkexec`；其他平台会返回明确的不支持提示。
-- 辅助进程以 root 运行内核并通过 Clash API 提供控制面；应用用带随机密钥的本地 TCP 控制通道发送 `reload`/`stop`，并有两秒一次父进程存活检查。辅助进程创建的内核文件会归还原属主。运行中开启/关闭 TUN 或切换内核会重启运行时，失败时恢复原内核与原策略。
+- 辅助进程以 root 运行内核并通过 Clash API 提供控制面；应用用带随机密钥的本地 TCP 控制通道发送 `reload`/`stop`，并有两秒一次父进程存活检查。辅助进程创建的内核文件会归还原属主。同一个常驻 helper 可以在 mihomo / sing-box 之间原地切换内核；运行中切换 TUN 或内核失败时恢复原内核与原策略。混合端口的可用性探测也在 helper 内执行，避免 root 内核残留的 TIME_WAIT 连接被普通用户态误判为被其他程序占用。
 - 代理停止时做节点测速使用仅探针配置（`CompileProbeOnly` 不带 TUN），不会触发提权。
 - TUN 模式在 macOS 上首次切换会弹出系统管理员授权窗口；取消授权会返回可读错误并保留原状态。
 

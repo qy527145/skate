@@ -246,7 +246,7 @@ func normalizeKernelSetting(raw string) string {
 }
 
 func (c *Core) kernelSetting() string {
-	return compiler.KernelOf(c.getSetting(settingKernel, compiler.KernelMihomo))
+	return compiler.KernelOf(c.getSetting(settingKernel, compiler.DefaultKernel))
 }
 
 func (c *Core) tunSetting() bool {
@@ -434,18 +434,25 @@ func (r *runtimeManager) desiredBackend() string {
 		if r.core.tunSetting() {
 			return backendHelper
 		}
-		// Keep using an already-authorized helper for the same kernel even
-		// when TUN is off or the proxy is stopped, so toggling TUN or
-		// restarting the proxy never prompts for the admin password again.
+		// Keep using an already-authorized helper even when TUN is off, the
+		// proxy is stopped or the kernel setting changed: a resident helper
+		// can switch kernels in place, so toggling TUN or kernel never asks
+		// for the admin password again.
 		r.mu.Lock()
 		rt := r.rt
 		backend := r.rtBackend
-		rtKernel := r.rtKernel
 		r.mu.Unlock()
-		if backend == backendHelper && rtKernel == kernel {
+		if backend == backendHelper {
 			if h, ok := rt.(*helperRuntime); ok && h.ProcAlive() {
 				return backendHelper
 			}
+		}
+		// A helper left resident by a previous session is already authorized;
+		// bind the kernel to it even with TUN off so a later TUN toggle or
+		// kernel switch is an in-place reload that never asks for the admin
+		// password again.
+		if residentHelperAlive(r.core.dataDir, kernel) {
+			return backendHelper
 		}
 	}
 	return backendEmbedded
@@ -821,6 +828,18 @@ func parsePortSetting(core *Core, key string, def int) int {
 	return n
 }
 
+// portUnavailableReason explains why port cannot be bound, or returns "" when
+// it is free. When the kernel runs in the elevated helper the probe is done
+// there so it runs with the kernel's own uid; otherwise it is local.
+func (r *runtimeManager) portUnavailableReason(port int) string {
+	if h, ok := r.runtimePtr().(*helperRuntime); ok {
+		if reason, err := h.CheckPort(port); err == nil {
+			return reason
+		}
+	}
+	return mihomo.PortUnavailableReason(port)
+}
+
 func (r *runtimeManager) start(strategyID string, systemProxy bool) (RuntimeStatus, error) {
 	if strategyID == "" {
 		strategyID = r.core.activeStrategyID()
@@ -881,20 +900,23 @@ func (r *runtimeManager) startLocked(strategyID string, systemProxy bool, prefer
 	reuseHelper := false
 	if rt := r.runtimePtr(); rt != nil {
 		if h, ok := rt.(*helperRuntime); ok && h.ProcAlive() && r.desiredBackend() == backendHelper {
-			r.mu.Lock()
-			sameKernel := r.rtKernel == r.core.kernelSetting()
-			r.mu.Unlock()
-			reuseHelper = sameKernel
+			reuseHelper = true
 		}
 	}
 	if reuseHelper {
 		h := r.runtimePtr().(*helperRuntime)
+		kernel := r.core.kernelSetting()
+		if err := h.SetKernel(kernel); err != nil {
+			r.setError(err)
+			return r.status(), err
+		}
 		port, addr, secret, err := newControllerAddr()
 		if err != nil {
 			r.setError(err)
 			return r.status(), err
 		}
 		r.mu.Lock()
+		r.rtKernel = kernel
 		r.ctrlPort = port
 		r.ctrlAddr = addr
 		r.secret = secret
@@ -927,11 +949,11 @@ func (r *runtimeManager) startLocked(strategyID string, systemProxy bool, prefer
 	// listener to finish closing.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		if reason := mihomo.PortUnavailableReason(mixedPort); reason == "" {
+		if reason := r.portUnavailableReason(mixedPort); reason == "" {
 			break
 		}
 		if time.Now().After(deadline) {
-			reason := mihomo.PortUnavailableReason(mixedPort)
+			reason := r.portUnavailableReason(mixedPort)
 			err := fmt.Errorf("混合端口 %d 不可用：%s（请更换端口或关闭占用它的程序）", mixedPort, reason)
 			r.setError(err)
 			return r.status(), err
@@ -1282,11 +1304,32 @@ func (r *runtimeManager) switchRuntimeLocked(strategyID string, oldPlan *compile
 		return fmt.Errorf("切换内核失败：%w", err)
 	}
 	oldRT := r.runtimePtr()
+	// When both kernels run in the elevated helper, keep the authorized helper
+	// process and let it switch kernels in place instead of terminating it and
+	// launching another elevated helper (which would prompt for a password).
+	keepHelper := false
+	if oldHelper, ok := oldRT.(*helperRuntime); ok && newBackend == backendHelper && !IsElevated() && oldHelper.ProcAlive() {
+		if stopErr := oldHelper.Stop(); stopErr == nil {
+			keepHelper = true
+		} else {
+			terminateRuntime(oldRT)
+		}
+	}
 	newRT, err := r.newRuntimeLocked(newKernel, newBackend)
 	if err != nil {
+		if keepHelper {
+			if restoreErr := r.startPreparedLocked(oldRT, oldPlan); restoreErr != nil {
+				r.mu.Lock()
+				r.running = false
+				r.plan = nil
+				r.probeOnly = false
+				r.mu.Unlock()
+				return fmt.Errorf("切换内核失败：%v（恢复原内核也失败：%v）", err, restoreErr)
+			}
+		}
 		return fmt.Errorf("切换内核失败：%w", err)
 	}
-	if oldRT != nil {
+	if oldRT != nil && !keepHelper {
 		terminateRuntime(oldRT)
 	}
 	if r.core.logs != nil {
@@ -1305,7 +1348,13 @@ func (r *runtimeManager) switchRuntimeLocked(strategyID string, oldPlan *compile
 		r.mu.Unlock()
 		return nil
 	}
-	terminateRuntime(newRT)
+	if _, ok := newRT.(*helperRuntime); ok {
+		// Keep the helper resident so the restored kernel can reuse it without
+		// another authorization prompt.
+		_ = newRT.Stop()
+	} else {
+		terminateRuntime(newRT)
+	}
 	// Restore the previous kernel, backend and config.
 	restoreRT, restoreErr := r.newRuntimeLocked(oldKernel, oldBackend)
 	if restoreErr == nil {
@@ -1316,7 +1365,9 @@ func (r *runtimeManager) switchRuntimeLocked(strategyID string, oldPlan *compile
 		r.mu.Unlock()
 		restoreErr = r.startPreparedLocked(restoreRT, oldPlan)
 		if restoreErr != nil {
-			terminateRuntime(restoreRT)
+			if _, ok := restoreRT.(*helperRuntime); !ok {
+				terminateRuntime(restoreRT)
+			}
 		}
 	}
 	if restoreErr != nil {
