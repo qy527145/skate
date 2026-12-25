@@ -552,7 +552,7 @@ func (k *kernelService) startChildLocked(specPath string, spec Spec) (int, error
 		if e != nil {
 			return 0, e
 		}
-		cmd = exec.Command(exe, HelperFlag, specPath, PersistentFlag)
+		cmd = hiddenCommand(exe, HelperFlag, specPath, PersistentFlag)
 		cmd.Dir = k.dataDir
 		cmd.Env = append(os.Environ(), helperIdleEnv+"=0")
 	}

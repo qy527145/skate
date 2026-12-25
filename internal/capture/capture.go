@@ -297,7 +297,7 @@ func (m *Manager) StartWithOptions(bin string, preferredPort, reentryPort int, o
 	if opts.AddonPath != "" {
 		args = append(args, "--scripts", opts.AddonPath)
 	}
-	cmd := exec.Command(bin, args...)
+	cmd := command(bin, args...)
 	if opts.RulesPath != "" || opts.StatusPath != "" {
 		env := os.Environ()
 		if opts.RulesPath != "" {
@@ -453,5 +453,5 @@ func CheckBinary(path string) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	return exec.CommandContext(ctx, path, "--version").Run() == nil
+	return commandContext(ctx, path, "--version").Run() == nil
 }

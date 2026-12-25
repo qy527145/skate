@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 )
 
 // CAStatus describes whether mitmproxy's CA certificate exists and is trusted.
@@ -53,6 +55,24 @@ func certThumbprint(path string) (string, error) {
 	return strings.ToUpper(hex.EncodeToString(sum[:])), nil
 }
 
+// caCacheTTL bounds how often the trust store is queried. The capture panel
+// polls Status every few seconds; on Windows each query spawns certutil, so
+// the answer is reused until the certificate file changes or the TTL passes.
+const caCacheTTL = 30 * time.Second
+
+var caCache struct {
+	mu    sync.Mutex
+	key   string
+	state CAStatus
+	until time.Time
+}
+
+func invalidateCACache() {
+	caCache.mu.Lock()
+	caCache.key = ""
+	caCache.mu.Unlock()
+}
+
 // CAState checks whether the mitmproxy CA certificate exists and is trusted.
 func CAState() CAStatus {
 	path := CACertPath()
@@ -60,16 +80,31 @@ func CAState() CAStatus {
 	if path == "" {
 		return st
 	}
-	if _, err := os.Stat(path); err != nil {
+	info, err := os.Stat(path)
+	if err != nil {
 		return st
 	}
 	st.CertExists = true
+	key := fmt.Sprintf("%s|%d|%d", path, info.ModTime().UnixNano(), info.Size())
+	now := time.Now()
+	caCache.mu.Lock()
+	if caCache.key == key && now.Before(caCache.until) {
+		cached := caCache.state
+		caCache.mu.Unlock()
+		return cached
+	}
+	caCache.mu.Unlock()
 	thumb, err := certThumbprint(path)
 	if err != nil {
 		st.Error = "无法解析 mitmproxy CA 证书：" + err.Error()
 		return st
 	}
 	st.Trusted = platformTrusted(path, thumb)
+	caCache.mu.Lock()
+	caCache.key = key
+	caCache.state = st
+	caCache.until = time.Now().Add(caCacheTTL)
+	caCache.mu.Unlock()
 	return st
 }
 
@@ -87,7 +122,11 @@ func InstallCA() error {
 	if err != nil {
 		return err
 	}
-	return platformInstallCA(path, thumb)
+	if err := platformInstallCA(path, thumb); err != nil {
+		return err
+	}
+	invalidateCACache()
+	return nil
 }
 
 // UninstallCA removes the mitmproxy CA certificate from the user trust store.
@@ -100,5 +139,9 @@ func UninstallCA() error {
 	if _, err := os.Stat(path); err == nil {
 		thumb, _ = certThumbprint(path)
 	}
-	return platformUninstallCA(path, thumb)
+	if err := platformUninstallCA(path, thumb); err != nil {
+		return err
+	}
+	invalidateCACache()
+	return nil
 }

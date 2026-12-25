@@ -4,6 +4,8 @@ package kernelhost
 
 import (
 	"errors"
+	"os/exec"
+	"syscall"
 
 	"golang.org/x/sys/windows"
 )
@@ -35,3 +37,15 @@ func chownTree(root string, uid, gid int) {}
 // reexecIdleProcess is unavailable on Windows: the helper keeps serving in
 // the same process after stopping the kernel.
 func reexecIdleProcess() error { return errReexecUnsupported }
+
+// hiddenCommand starts a helper without a console window. On Windows a
+// console program launched by the GUI app flashes a black window unless it
+// is created with CREATE_NO_WINDOW.
+func hiddenCommand(name string, args ...string) *exec.Cmd {
+	cmd := exec.Command(name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: windows.CREATE_NO_WINDOW,
+	}
+	return cmd
+}

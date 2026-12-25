@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"runtime"
 	"sync"
 	"time"
@@ -161,17 +162,50 @@ func (s *UpdateService) Install(ctx context.Context, ch *mygo.Channel[UpdateProg
 	return nil
 }
 
-// configureClient applies the GitHub accelerator setting to the updater. The
-// updater keeps its own HTTPS and redirect rules over the client.
+// configureClient applies the GitHub accelerator setting to the updater and
+// installs the app's update source, which adds the GitHub API fallback and
+// bypasses skate's own system proxy.
 func (s *UpdateService) configureClient() {
-	if !s.settingOn(settingUpdateAccel) {
-		mygo.Updater.SetHTTPClient(nil)
-		return
+	base := s.updaterTransport()
+	var client *http.Client
+	if s.settingOn(settingUpdateAccel) {
+		client = &http.Client{Transport: newGitHubAccelTransport(base, githubAccelPrefixes)}
+	} else {
+		client = &http.Client{Transport: base}
 	}
-	base := netproxy.Transport().Clone()
-	mygo.Updater.SetHTTPClient(&http.Client{
-		Transport: newGitHubAccelTransport(base, githubAccelPrefixes),
+	mygo.Updater.SetHTTPClient(client)
+	mygo.Updater.SetSource(&skateUpdateSource{
+		client: client,
+		repo:   skateUpdateRepo,
+		target: runtimeUpdateTarget(),
 	})
+}
+
+// updaterTransport returns the system-proxy transport of the updater, except
+// that a system proxy pointing at skate's own mixed port is bypassed. When
+// skate sets the system proxy, requests to GitHub would otherwise run through
+// the running strategy and its nodes; a node that blocks or 404s GitHub then
+// breaks every update check even though the accelerators work.
+func (s *UpdateService) updaterTransport() *http.Transport {
+	base := netproxy.Transport().Clone()
+	proxy := base.Proxy
+	if proxy == nil {
+		proxy = netproxy.Proxy
+	}
+	selfPort := selfProxyPort(s.core)
+	if selfPort > 0 {
+		base.Proxy = func(req *http.Request) (*url.URL, error) {
+			p, err := proxy(req)
+			if err != nil || p == nil {
+				return p, err
+			}
+			if isLoopbackProxyPort(p, selfPort) {
+				return nil, nil
+			}
+			return p, nil
+		}
+	}
+	return base
 }
 
 // settingOn reads a boolean setting, defaulting to on when it was never set.

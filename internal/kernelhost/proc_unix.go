@@ -5,6 +5,7 @@ package kernelhost
 import (
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 )
@@ -43,4 +44,10 @@ func reexecIdleProcess() error {
 	}
 	env := append(os.Environ(), helperIdleEnv+"=1")
 	return syscall.Exec(exe, os.Args, env)
+}
+
+// hiddenCommand runs a helper binary; Unix sessions have no console window
+// to hide.
+func hiddenCommand(name string, args ...string) *exec.Cmd {
+	return exec.Command(name, args...)
 }

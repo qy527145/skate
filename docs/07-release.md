@@ -46,6 +46,11 @@ Linux 尚未实测，流水线暂不构建。
   与 `api.github.com` 的 GET 同时请求官方地址与 gh-proxy / ghproxy / ghfast，第一个
   非错误响应胜出，其余立即取消。加速站返回的是文件本身（不是 302 到
   `release-assets.githubusercontent.com`），因此不受该 CDN 是否可达影响。
+- 更新清单由 `internal/app/updatesource.go` 获取：`releases/latest/download` 返回
+  404 或无效内容时，会通过 GitHub API 查找最新 tag，再按
+  `releases/download/<tag>/update-<target>.json` 取清单；两者都失败时错误信息会同时
+  带上两个原因。系统代理若指向 skate 自己的混合端口，更新请求会绕过它直连（或走
+  加速站），避免更新检查依赖当前策略和节点。
 - 设置 → 关于里可以关闭「自动检查更新」或「GitHub 加速站」（`updateAutoCheck`、
   `updateAccel`，默认都开启）。排障时也可把 `updateAccel` 置 0 只看官方源。
 - 开发构建（`bun run dev`）与安装位置不可写时 `mygo.Updater.Enabled()` 为 false，

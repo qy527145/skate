@@ -397,7 +397,7 @@ func flushSystemDNSCache() {
 		_ = exec.Command("/usr/bin/dscacheutil", "-flushcache").Run()
 		_ = exec.Command("/usr/bin/killall", "-HUP", "mDNSResponder").Run()
 	case "windows":
-		_ = exec.Command("ipconfig", "/flushdns").Run()
+		_ = hiddenCommand("ipconfig", "/flushdns").Run()
 	}
 }
 

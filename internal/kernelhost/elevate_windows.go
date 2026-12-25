@@ -107,7 +107,7 @@ func shellExecuteRunAsWait(exePath, params string) (uint32, error) {
 // the helper is started with PersistentFlag so later starts can adopt it.
 func StartElevated(exePath, specPath string) (*Process, error) {
 	if IsElevated() {
-		return StartDirect(exePath, HelperFlag, specPath, PersistentFlag)
+		return startProcess(hiddenCommand(exePath, HelperFlag, specPath, PersistentFlag))
 	}
 	params := windows.ComposeCommandLine([]string{HelperFlag, specPath, PersistentFlag})
 	h, pid, err := shellExecuteRunAs(exePath, params)
