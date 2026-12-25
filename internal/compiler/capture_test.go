@@ -322,6 +322,7 @@ func TestNormalizeCaptureScope(t *testing.T) {
 			ReentryPort: 18081,
 			Processes:   []string{" WeChat.exe ", "wechat.exe", "", "bad,name"},
 			Domains:     []string{".Example.com", "example.com", " bad domain ", "a.test"},
+			Exclude:     []string{" /Applications/Lark.app/ ", "/Applications/Lark.app", "WeChat", "wechat", "", "bad,name"},
 		},
 	})
 	if err != nil {
@@ -333,4 +334,100 @@ func TestNormalizeCaptureScope(t *testing.T) {
 	if !reflect.DeepEqual(c.Domains, []string{"example.com", "a.test"}) {
 		t.Fatalf("domains = %#v", c.Domains)
 	}
+	if !reflect.DeepEqual(c.Exclude, []string{"/Applications/Lark.app", "WeChat"}) {
+		t.Fatalf("exclude = %#v", c.Exclude)
+	}
+}
+
+func TestCompileCaptureExcludesMihomo(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinGlobalID)
+	opts := baseOpts()
+	opts.TUN = true
+	opts.Capture = &CaptureConfig{
+		Port:        18080,
+		ReentryPort: 18081,
+		Processes:   []string{"WeChat.exe"},
+		Exclude:     []string{"/Applications/Lark.app/", "WeChat"},
+	}
+	res, err := CompileStrategy(st, testNodes(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mihomoconfig.Parse(res.Config); err != nil {
+		t.Fatalf("mihomo rejected capture exclusion config: %v\n%s", err, res.Config)
+	}
+	pc := parseYAML(t, res.Config)
+	joined := strings.Join(pc.Rules, "\n")
+	for _, want := range []string{
+		`NOT,((PROCESS-PATH-REGEX,^/Applications/Lark\.app([/\\]|$)))`,
+		`NOT,((PROCESS-NAME,WeChat))`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("rules missing %q:\n%s", want, joined)
+		}
+	}
+	// The QUIC reject rule must exclude the same processes, otherwise a
+	// pinned app using QUIC would still be blocked.
+	last := pc.Rules[len(pc.Rules)-2]
+	if !strings.Contains(last, "NETWORK,UDP") || !strings.Contains(last, "NOT,((PROCESS-NAME,WeChat))") {
+		t.Fatalf("QUIC reject rule missing exclusions: %q", last)
+	}
+}
+
+func TestCompileCaptureExcludesSingBox(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
+	opts := singBoxOpts(t)
+	opts.TUN = true
+	opts.Capture = &CaptureConfig{
+		Port:        18080,
+		ReentryPort: 18081,
+		Exclude:     []string{"/Applications/Lark.app/", "WeChat"},
+	}
+	res, err := CompileStrategy(st, testNodes(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := parseSingBoxJSON(t, res.Config)
+	rules := root["route"].(map[string]any)["rules"].([]any)
+
+	var captureRule, quicRule map[string]any
+	for _, raw := range rules {
+		r := raw.(map[string]any)
+		if r["outbound"] == CaptureOutboundName {
+			captureRule = r
+		}
+		if r["action"] == "reject" && r["type"] == "logical" && quicRule == nil {
+			quicRule = r
+		}
+	}
+	if captureRule == nil || quicRule == nil {
+		t.Fatalf("missing logical capture/QUIC rules: %#v", rules)
+	}
+	if captureRule["type"] != "logical" || captureRule["mode"] != "and" {
+		t.Fatalf("capture rule type = %#v", captureRule)
+	}
+	checkInverted := func(rule map[string]any, label string) {
+		t.Helper()
+		subs, _ := rule["rules"].([]any)
+		var invName, invPath bool
+		for _, raw := range subs {
+			m, _ := raw.(map[string]any)
+			if m["invert"] != true {
+				continue
+			}
+			if names, ok := m["process_name"].([]any); ok && len(names) == 1 && names[0] == "WeChat" {
+				invName = true
+			}
+			if paths, ok := m["process_path_regex"].([]any); ok && len(paths) == 1 {
+				if paths[0] == `^/Applications/Lark\.app([/\\]|$)` {
+					invPath = true
+				}
+			}
+		}
+		if !invName || !invPath {
+			t.Fatalf("%s missing inverted exclusions: %#v", label, rule)
+		}
+	}
+	checkInverted(captureRule, "capture")
+	checkInverted(quicRule, "QUIC reject")
 }

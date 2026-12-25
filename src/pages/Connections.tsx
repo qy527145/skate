@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   GroupsService,
   RuntimeService,
+  SettingsService,
   StrategiesService,
   type Connection,
   type ConnectionsSnapshot,
@@ -152,6 +153,55 @@ function processIdentity(path?: string) {
   const base = processBase(path);
   if (base) return { key: `proc:${base.toLowerCase()}`, kind: "process" as const, name: base, appRoot: undefined };
   return { key: "unknown", kind: "unknown" as const, name: "", appRoot: undefined };
+}
+
+/** parseCaptureExclude splits the stored capture exclusion setting. */
+function parseCaptureExclude(raw: string) {
+  return raw
+    .split(/[\n,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function isPathExclude(entry: string) {
+  return entry.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(entry);
+}
+
+function normExcludePath(path: string) {
+  return path.replace(/[\\/]+$/, "").toLowerCase();
+}
+
+/** groupExcluded reports whether capture is already skipped for this group. */
+function groupExcluded(g: ProcGroup, entries: string[]) {
+  if (g.kind === "unknown") return false;
+  const paths = new Set(entries.filter(isPathExclude).map(normExcludePath));
+  const names = new Set(entries.filter((e) => !isPathExclude(e)).map((e) => e.toLowerCase()));
+  if (g.kind === "app" && g.appRoot) {
+    if (paths.has(normExcludePath(g.appRoot))) return true;
+    if (g.paths.some((p) => paths.has(normExcludePath(p)))) return true;
+    // A manually listed app counts as excluded when all its processes are.
+    return g.processNames.length > 0 && g.processNames.every((n) => names.has(n.toLowerCase()));
+  }
+  if (g.processNames.some((n) => names.has(n.toLowerCase()))) return true;
+  return g.paths.some((p) => paths.has(normExcludePath(p)));
+}
+
+/** groupExcludeEntry is the setting entry that excludes this whole group. */
+function groupExcludeEntry(g: ProcGroup) {
+  if (g.kind === "app" && g.appRoot) return `${g.appRoot.replace(/\/+$/, "")}/`;
+  return g.processNames[0] ?? "";
+}
+
+/** withoutExcludes removes every entry that excludes this group. */
+function withoutExcludes(g: ProcGroup, entries: string[]) {
+  return entries.filter((e) => {
+    if (isPathExclude(e)) {
+      const path = normExcludePath(e);
+      if (path === normExcludePath(groupExcludeEntry(g))) return false;
+      return !g.paths.some((p) => normExcludePath(p) === path);
+    }
+    return !g.processNames.some((n) => n.toLowerCase() === e.toLowerCase());
+  });
 }
 
 interface ProcGroup {
@@ -803,15 +853,29 @@ function ProcessGroupRow({
   onToggle,
   onSplit,
   onSplitConn,
+  captureOn,
+  captureExcluded,
+  captureBusy,
+  onToggleCapture,
 }: {
   group: ProcGroup;
   expanded: boolean;
   onToggle: () => void;
   onSplit: () => void;
   onSplitConn: (c: Connection) => void;
+  captureOn: boolean;
+  captureExcluded: boolean;
+  captureBusy: boolean;
+  onToggleCapture: () => void;
 }) {
   const { t } = useT();
   const pathLabel = groupPathLabel(group, t);
+  const captureLabel =
+    group.kind === "unknown"
+      ? t("内核没有识别到这个进程，无法排除抓包")
+      : captureExcluded
+        ? t("恢复抓包「{name}」", { name: group.name })
+        : t("抓包时跳过「{name}」", { name: group.name });
   return (
     <li>
       <div className="grid gap-1.5 px-4 py-2.5 text-[12px] transition-colors hover:bg-panel-2/40 md:grid-cols-[minmax(0,1.7fr)_auto_minmax(0,1.1fr)_auto_auto] md:items-center md:gap-4">
@@ -846,6 +910,28 @@ function ProcessGroupRow({
             <Icon name="route" className="size-3.5" />
             {t("分流")}
           </button>
+          {captureOn && (
+            <button
+              type="button"
+              onClick={onToggleCapture}
+              disabled={group.kind === "unknown" || captureBusy}
+              aria-pressed={captureExcluded}
+              aria-label={captureLabel}
+              title={captureLabel}
+              className={cn(
+                "grid size-7 place-items-center rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+                captureExcluded
+                  ? "border-warn/40 bg-warn/10 text-warn hover:bg-warn/15"
+                  : "border-transparent text-muted hover:bg-panel-2 hover:text-fg",
+              )}
+            >
+              {captureBusy ? (
+                <Spinner className="size-3.5" />
+              ) : (
+                <Icon name={captureExcluded ? "eyeOff" : "eye"} className="size-3.5" />
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={onToggle}
@@ -887,6 +973,9 @@ export function Connections() {
   const [notice, setNotice] = useState<string | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
   const [splitTarget, setSplitTarget] = useState<SplitTarget | null>(null);
+  const [captureExcludes, setCaptureExcludes] = useState<string[]>([]);
+  const [captureBusy, setCaptureBusy] = useState<string | null>(null);
+  const captureOn = runtime.status?.captureEnabled ?? false;
 
   const load = useCallback(async () => {
     try {
@@ -949,6 +1038,28 @@ export function Connections() {
       window.clearInterval(timer);
     };
   }, [running]);
+
+  const loadCaptureExcludes = useCallback(async () => {
+    try {
+      const all = await SettingsService.all();
+      setCaptureExcludes(parseCaptureExclude(all.captureExclude ?? ""));
+    } catch {
+      // Capture exclusion is optional here; the toggle just stays as-is.
+    }
+  }, []);
+
+  // Only load the exclusion list while capture is on: the toggle is hidden
+  // otherwise. Refresh on focus so edits made on the Settings page show up.
+  useEffect(() => {
+    if (!captureOn) {
+      setCaptureExcludes([]);
+      return;
+    }
+    void loadCaptureExcludes();
+    const onFocus = () => void loadCaptureExcludes();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [captureOn, loadCaptureExcludes]);
 
   const list = snapshot?.connections ?? [];
 
@@ -1054,6 +1165,39 @@ export function Connections() {
     setNotice(message);
   };
 
+  // toggleGroupCapture adds or removes an app/process from the capture
+  // exclusion list. Excluded traffic skips mitmproxy but keeps normal routing,
+  // which keeps certificate-pinned apps working while capture is on.
+  const toggleGroupCapture = async (g: ProcGroup) => {
+    if (captureBusy) return;
+    const entry = groupExcludeEntry(g);
+    if (!entry) return;
+    const excluded = groupExcluded(g, captureExcludes);
+    const next = excluded
+      ? withoutExcludes(g, captureExcludes)
+      : [...captureExcludes.filter((e) => normExcludePath(e) !== normExcludePath(entry)), entry];
+    setCaptureBusy(g.key);
+    setError(null);
+    setNotice(null);
+    try {
+      await SettingsService.set("captureExclude", next.join("\n"));
+      setCaptureExcludes(next);
+      if (running) await RuntimeService.reload();
+      setNotice(
+        excluded
+          ? t("已恢复「{name}」的抓包。", { name: g.name })
+          : t("「{name}」已跳过抓包，新建立的连接不再经过 mitmproxy。", { name: g.name }),
+      );
+    } catch (e) {
+      // Keep the stored list and the running kernel in agreement: if the
+      // reload fails, restore the previous setting.
+      await SettingsService.set("captureExclude", captureExcludes.join("\n")).catch(() => {});
+      setError(errorMessage(e));
+    } finally {
+      setCaptureBusy(null);
+    }
+  };
+
   return (
     <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
       <PageHeader
@@ -1126,6 +1270,11 @@ export function Connections() {
                 : t("共 {n} 条连接", { n: list.length })}
           </span>
           <div className="ml-auto flex items-center gap-1.5">
+            {captureOn && (
+              <Badge tone="warn" dot title={t("抓包已开启，按进程视图可以把应用排除在抓包之外")}>
+                {t("抓包中")}
+              </Badge>
+            )}
             <button type="button" onClick={() => void manualRefresh()} className={smallBtnCls}>
               {refreshing ? <Spinner className="size-3.5" /> : <Icon name="refresh" className="size-3.5" />}
               {t("刷新")}
@@ -1227,6 +1376,10 @@ export function Connections() {
                 onToggle={() => toggleGroup(g.key)}
                 onSplit={() => openGroupSplit(g)}
                 onSplitConn={openConnSplit}
+                captureOn={captureOn}
+                captureExcluded={groupExcluded(g, captureExcludes)}
+                captureBusy={captureBusy === g.key}
+                onToggleCapture={() => void toggleGroupCapture(g)}
               />
             ))}
           </ul>
@@ -1261,6 +1414,12 @@ export function Connections() {
       <p className="mt-3 px-1 text-[11px] text-pretty leading-relaxed text-faint">
         {t("搜索支持多个关键词（空格分隔，同时匹配）；可以按进程与出口筛选，按流量、时长或出口排序。切到「按进程」可按应用一键分流，行末的「分流」则能直接为这条连接添加规则——规则会加到当前路由策略顶部并立即生效。")}
       </p>
+
+      {captureOn && (
+        <p className="mt-1 px-1 text-[11px] text-pretty leading-relaxed text-faint">
+          {t("抓包已开启：证书固定（SSL pinning）的应用可能无法正常连接。切到「按进程」，点行末的眼睛按钮就能让该应用跳过 mitmproxy，流量仍按正常路由转发。")}
+        </p>
+      )}
 
       {splitTarget && <SplitDialog target={splitTarget} onClose={() => setSplitTarget(null)} onDone={splitDone} />}
     </div>

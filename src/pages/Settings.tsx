@@ -57,6 +57,7 @@ interface SettingsForm {
   captureEnabled: boolean;
   captureProcesses: string;
   captureDomains: string;
+  captureExclude: string;
 }
 
 function formFromSettings(all: Record<string, string>): SettingsForm {
@@ -78,6 +79,7 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
     captureEnabled: all.captureEnabled === "1",
     captureProcesses: all.captureProcesses || "",
     captureDomains: all.captureDomains || "",
+    captureExclude: all.captureExclude || "",
   };
 }
 
@@ -199,7 +201,7 @@ export function Settings() {
   const [logExport, setLogExport] = useState<string | null>(null);
   const [mitmwebPath, setMitmwebPath] = useState("");
   const [savedDNS, setSavedDNS] = useState({ preset: "system", nameservers: "", fallback: "" });
-  const [savedCapture, setSavedCapture] = useState({ processes: "", domains: "", mitmwebPath: "" });
+  const [savedCapture, setSavedCapture] = useState({ processes: "", domains: "", exclude: "", mitmwebPath: "" });
 
   const updateStatus = useUpdateStore((s) => s.status);
   const updatePhase = useUpdateStore((s) => s.phase);
@@ -235,6 +237,7 @@ export function Settings() {
       setSavedCapture({
         processes: nextForm.captureProcesses.trim(),
         domains: nextForm.captureDomains.trim(),
+        exclude: nextForm.captureExclude.trim(),
         mitmwebPath: (all.captureMitmwebPath || "").trim(),
       });
       if (all.language === "en" || all.language === "zh") setLang(all.language);
@@ -574,9 +577,20 @@ export function Settings() {
     }
   };
 
-  const applyCaptureFilters = async (processes: string, domains: string) => {
-    const next = { ...savedCapture, processes: processes.trim(), domains: domains.trim() };
-    if (next.processes === savedCapture.processes && next.domains === savedCapture.domains) return;
+  const applyCaptureFilters = async (processes: string, domains: string, exclude: string) => {
+    const next = {
+      ...savedCapture,
+      processes: processes.trim(),
+      domains: domains.trim(),
+      exclude: exclude.trim(),
+    };
+    if (
+      next.processes === savedCapture.processes &&
+      next.domains === savedCapture.domains &&
+      next.exclude === savedCapture.exclude
+    ) {
+      return;
+    }
     const running = !!status?.running;
     setBusy("capture");
     setError(null);
@@ -584,6 +598,7 @@ export function Settings() {
     try {
       await SettingsService.set("captureProcesses", next.processes);
       await SettingsService.set("captureDomains", next.domains);
+      await SettingsService.set("captureExclude", next.exclude);
       if (running) {
         const st = await RuntimeService.reload();
         setStatus(st);
@@ -595,6 +610,7 @@ export function Settings() {
     } catch (e) {
       await SettingsService.set("captureProcesses", savedCapture.processes).catch(() => {});
       await SettingsService.set("captureDomains", savedCapture.domains).catch(() => {});
+      await SettingsService.set("captureExclude", savedCapture.exclude).catch(() => {});
       setError(errorMessage(e));
     } finally {
       setBusy(null);
@@ -1116,7 +1132,9 @@ export function Settings() {
                   value={form.captureProcesses}
                   disabled={busy === "capture"}
                   onChange={(e) => setForm((f) => ({ ...f, captureProcesses: e.target.value }))}
-                  onBlur={() => void applyCaptureFilters(form.captureProcesses, form.captureDomains)}
+                  onBlur={() =>
+                    void applyCaptureFilters(form.captureProcesses, form.captureDomains, form.captureExclude)
+                  }
                   rows={3}
                   placeholder={"WeChat.exe\nchrome.exe"}
                   className={cn(inputCls, "resize-y font-mono text-[12px]")}
@@ -1130,9 +1148,29 @@ export function Settings() {
                   value={form.captureDomains}
                   disabled={busy === "capture"}
                   onChange={(e) => setForm((f) => ({ ...f, captureDomains: e.target.value }))}
-                  onBlur={() => void applyCaptureFilters(form.captureProcesses, form.captureDomains)}
+                  onBlur={() =>
+                    void applyCaptureFilters(form.captureProcesses, form.captureDomains, form.captureExclude)
+                  }
                   rows={3}
                   placeholder={"example.com\napi.example.com"}
+                  className={cn(inputCls, "resize-y font-mono text-[12px]")}
+                />
+              </Field>
+            </div>
+            <div className="mt-4">
+              <Field
+                label={t("排除抓包（每行一个进程名或应用路径，可选）")}
+                hint={t("命中的应用不经过 mitmproxy，按正常路由转发，适合带有证书固定（SSL pinning）的应用；绝对路径（以 / 或盘符开头，如 /Applications/Lark.app/）按前缀匹配，否则按进程名匹配。也可以在「活动连接 · 按进程」页点眼睛按钮一键排除。")}
+              >
+                <textarea
+                  value={form.captureExclude}
+                  disabled={busy === "capture"}
+                  onChange={(e) => setForm((f) => ({ ...f, captureExclude: e.target.value }))}
+                  onBlur={() =>
+                    void applyCaptureFilters(form.captureProcesses, form.captureDomains, form.captureExclude)
+                  }
+                  rows={3}
+                  placeholder={"/Applications/Lark.app/\nWeChat"}
                   className={cn(inputCls, "resize-y font-mono text-[12px]")}
                 />
               </Field>
@@ -1155,7 +1193,7 @@ export function Settings() {
             <CapturePanel capturePort={status?.capturePort} captureReentryPort={status?.captureReentryPort} />
             <ul className="mt-3 space-y-1 text-[11px] leading-relaxed text-faint">
               <li>{t("• 解密 HTTPS 需要把 mitmproxy 的 CA 证书安装为系统受信任根证书（Windows 需管理员权限）。")}</li>
-              <li>{t("• 使用了证书固定（pinning）的应用会因证书校验失败而无法访问；可缩小抓包范围。")}</li>
+              <li>{t("• 使用了证书固定（pinning）的应用会因证书校验失败而无法访问；把它加到上方「排除抓包」，或在活动连接页按应用一键跳过。")}</li>
               <li>{t("• 抓包开启时会拒绝 TUN 内的 UDP 443（QUIC），让应用回落到 TCP。")}</li>
               <li>{t("• mitmproxy 解包后的请求会以 mitmproxy 进程身份进入回程端口，按进程分流的规则不会保留原应用进程名。")}</li>
             </ul>

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"skate/internal/core/singbox"
@@ -36,6 +37,12 @@ type CaptureConfig struct {
 	// traffic is captured.
 	Processes []string
 	Domains   []string
+	// Exclude lists process names and executable path prefixes whose traffic
+	// must never be captured. Excluded flows skip mitmproxy (and the QUIC
+	// reject) and fall through to the normal strategy rules, so apps with
+	// certificate pinning keep working while capture is on. Absolute paths
+	// (POSIX or Windows) are path prefixes; anything else is a process name.
+	Exclude []string
 	// Fallback omits the capture outbound and rules while still emitting
 	// the reentry listener. The runtime sets it when mitmproxy is not
 	// listening on Port, so traffic falls back to normal strategy routing
@@ -44,7 +51,8 @@ type CaptureConfig struct {
 }
 
 // normalizeCapture validates opts.Capture and returns a cleaned copy with
-// trimmed, de-duplicated scope entries and normalized domain suffixes.
+// trimmed, de-duplicated scope and exclusion entries and normalized domain
+// suffixes.
 func normalizeCapture(opts Options) (*CaptureConfig, error) {
 	c := opts.Capture
 	if c == nil {
@@ -89,7 +97,83 @@ func normalizeCapture(opts Options) (*CaptureConfig, error) {
 		seenDomain[d] = true
 		out.Domains = append(out.Domains, d)
 	}
+	seenExclude := map[string]bool{}
+	for _, raw := range c.Exclude {
+		e := strings.TrimSpace(raw)
+		if e == "" || strings.ContainsAny(e, ",\r\n") {
+			continue
+		}
+		key := ""
+		if isExcludePath(e) {
+			// Path entries are prefixes; drop the trailing separator so
+			// "/Applications/Lark.app/" and ".../Lark.app" are one entry.
+			e = strings.TrimRight(e, "/\\")
+			if e == "" {
+				continue
+			}
+			key = "path:" + strings.ToLower(e)
+		} else {
+			key = "proc:" + strings.ToLower(e)
+		}
+		if seenExclude[key] {
+			continue
+		}
+		seenExclude[key] = true
+		out.Exclude = append(out.Exclude, e)
+	}
 	return out, nil
+}
+
+// isExcludePath reports whether an exclusion entry is an executable path
+// prefix rather than a process name. Both POSIX and Windows absolute paths
+// are accepted.
+func isExcludePath(entry string) bool {
+	if strings.HasPrefix(entry, "/") {
+		return true
+	}
+	return len(entry) >= 3 && entry[1] == ':' && (entry[2] == '\\' || entry[2] == '/')
+}
+
+// pathPrefixRegex turns an executable path prefix into a regex that matches
+// the path itself and everything below it, so an app bundle covers every
+// helper process without matching a sibling with the same prefix.
+func pathPrefixRegex(prefix string) string {
+	return "^" + regexp.QuoteMeta(prefix) + `([/\\]|$)`
+}
+
+// mihomoExcludeRules returns logical NOT sub-rules for AND capture rules.
+// Each excluded entry becomes its own NOT so names and paths compose simply.
+func (c *CaptureConfig) mihomoExcludeRules() []string {
+	out := make([]string, 0, len(c.Exclude))
+	for _, e := range c.Exclude {
+		if isExcludePath(e) {
+			out = append(out, "NOT,((PROCESS-PATH-REGEX,"+pathPrefixRegex(e)+"))")
+		} else {
+			out = append(out, "NOT,((PROCESS-NAME,"+e+"))")
+		}
+	}
+	return out
+}
+
+// singBoxExcludeRules returns inverted route rules: a process is excluded when
+// its name is listed or its executable path matches one of the prefixes.
+func (c *CaptureConfig) singBoxExcludeRules() []map[string]any {
+	var names, paths []string
+	for _, e := range c.Exclude {
+		if isExcludePath(e) {
+			paths = append(paths, pathPrefixRegex(e))
+		} else {
+			names = append(names, e)
+		}
+	}
+	out := make([]map[string]any, 0, 2)
+	if len(names) > 0 {
+		out = append(out, map[string]any{"process_name": names, "invert": true})
+	}
+	if len(paths) > 0 {
+		out = append(out, map[string]any{"process_path_regex": paths, "invert": true})
+	}
+	return out
 }
 
 // captureScopeEmpty reports whether the scope captures all TUN and mixed-port
@@ -114,6 +198,7 @@ func mihomoCaptureRules(c *CaptureConfig) ([]string, error) {
 	if c == nil || c.Fallback {
 		return nil, nil
 	}
+	excludes := c.mihomoExcludeRules()
 	lines := make([]string, 0, 4)
 	appendScope := func(scope model.Match) error {
 		inner, err := compileMatchInner(scope)
@@ -121,11 +206,14 @@ func mihomoCaptureRules(c *CaptureConfig) ([]string, error) {
 			return err
 		}
 		subs := []string{mihomoCaptureInboundRule, "NETWORK,TCP", inner}
+		subs = append(subs, excludes...)
 		lines = append(lines, "AND,"+wrapGroup(subs, false)+","+CaptureOutboundName)
 		return nil
 	}
 	if c.scopeEmpty() {
-		lines = append(lines, "AND,"+wrapGroup([]string{mihomoCaptureInboundRule, "NETWORK,TCP"}, false)+","+CaptureOutboundName)
+		subs := []string{mihomoCaptureInboundRule, "NETWORK,TCP"}
+		subs = append(subs, excludes...)
+		lines = append(lines, "AND,"+wrapGroup(subs, false)+","+CaptureOutboundName)
 	} else {
 		if len(c.Processes) > 0 {
 			if err := appendScope(model.Match{Type: model.MatchProcessName, Values: c.Processes}); err != nil {
@@ -138,7 +226,9 @@ func mihomoCaptureRules(c *CaptureConfig) ([]string, error) {
 			}
 		}
 	}
-	lines = append(lines, "AND,"+wrapGroup([]string{mihomoCaptureInboundRule, "NETWORK,UDP", "DST-PORT,443"}, false)+",REJECT")
+	quic := []string{mihomoCaptureInboundRule, "NETWORK,UDP", "DST-PORT,443"}
+	quic = append(quic, excludes...)
+	lines = append(lines, "AND,"+wrapGroup(quic, false)+",REJECT")
 	return lines, nil
 }
 
@@ -156,33 +246,57 @@ func singBoxCaptureRules(c *CaptureConfig) []map[string]any {
 	if c == nil || c.Fallback {
 		return nil
 	}
+	excludes := c.singBoxExcludeRules()
+	// rule wraps a condition and its action. With exclusions it becomes a
+	// logical AND of the condition and the inverted exclusion rules.
+	rule := func(cond map[string]any, action map[string]any) map[string]any {
+		var out map[string]any
+		if len(excludes) == 0 {
+			out = cond
+		} else {
+			subs := make([]any, 0, 1+len(excludes))
+			subs = append(subs, cond)
+			for _, e := range excludes {
+				subs = append(subs, e)
+			}
+			out = map[string]any{"type": "logical", "mode": "and", "rules": subs}
+		}
+		for k, v := range action {
+			out[k] = v
+		}
+		return out
+	}
 	base := func() map[string]any {
 		return map[string]any{
-			"inbound":  singBoxCaptureInbounds,
-			"network":  []string{"tcp"},
-			"outbound": CaptureOutboundName,
+			"inbound": singBoxCaptureInbounds,
+			"network": []string{"tcp"},
 		}
+	}
+	capture := func() map[string]any {
+		return map[string]any{"outbound": CaptureOutboundName}
 	}
 	rules := make([]map[string]any, 0, 3)
 	if c.scopeEmpty() {
-		rules = append(rules, base())
+		rules = append(rules, rule(base(), capture()))
 	} else {
 		if len(c.Domains) > 0 {
-			r := base()
-			r["domain_suffix"] = c.Domains
-			rules = append(rules, r)
+			cond := base()
+			cond["domain_suffix"] = c.Domains
+			rules = append(rules, rule(cond, capture()))
 		}
 		if len(c.Processes) > 0 {
-			r := base()
-			r["process_name"] = c.Processes
-			rules = append(rules, r)
+			cond := base()
+			cond["process_name"] = c.Processes
+			rules = append(rules, rule(cond, capture()))
 		}
 	}
-	rules = append(rules, map[string]any{
-		"inbound": singBoxCaptureInbounds,
-		"network": []string{"udp"},
-		"port":    []uint16{443},
-		"action":  "reject",
-	})
+	rules = append(rules, rule(
+		map[string]any{
+			"inbound": singBoxCaptureInbounds,
+			"network": []string{"udp"},
+			"port":    []uint16{443},
+		},
+		map[string]any{"action": "reject"},
+	))
 	return rules
 }

@@ -155,6 +155,15 @@ const EN: Record<string, string> = {
   "{m} 分 {s} 秒": "{m}m {s}s",
   "{s} 秒": "{s}s",
   "没有符合筛选条件的连接。": "No connections match these filters.",
+  "抓包中": "Capturing",
+  "抓包已开启，按进程视图可以把应用排除在抓包之外": "Capture is on; use the process view to exclude apps from capture",
+  "抓包时跳过「{name}」": "Skip capture for “{name}”",
+  "恢复抓包「{name}」": "Capture “{name}” again",
+  "内核没有识别到这个进程，无法排除抓包": "The kernel could not identify this process, so capture cannot be excluded for it",
+  "「{name}」已跳过抓包，新建立的连接不再经过 mitmproxy。": "“{name}” now skips capture; new connections no longer go through mitmproxy.",
+  "已恢复「{name}」的抓包。": "“{name}” is captured again.",
+  "抓包已开启：证书固定（SSL pinning）的应用可能无法正常连接。切到「按进程」，点行末的眼睛按钮就能让该应用跳过 mitmproxy，流量仍按正常路由转发。":
+    "Capture is on: apps with certificate pinning may fail to connect. Switch to “By process” and click the eye button at the end of a row to skip mitmproxy for that app; its traffic still follows normal routing.",
   "搜索支持多个关键词（空格分隔，同时匹配）；可以按进程与出口筛选，按流量、时长或出口排序。切到「按进程」可按应用一键分流，行末的「分流」则能直接为这条连接添加规则——规则会加到当前路由策略顶部并立即生效。":
     "Search accepts multiple space-separated keywords (all must match). Filter by process and exit, sort by traffic, duration or exit. Switch to “By process” to route a whole app with one rule, or use the 分流 button at the end of a row to add a rule for that connection — the rule goes to the top of the active strategy and takes effect immediately.",
   "没有可编辑的路由策略": "No editable routing strategy",
@@ -872,10 +881,13 @@ const EN: Record<string, string> = {
   "抓包域名后缀（每行一个，可选）": "Capture domain suffixes (one per line, optional)",
   "例如 example.com 会匹配 example.com 及其子域；前缀点会被忽略。":
     "For example example.com matches example.com and its subdomains; a leading dot is ignored.",
+  "排除抓包（每行一个进程名或应用路径，可选）": "Exclude from capture (process names or app paths, one per line, optional)",
+  "命中的应用不经过 mitmproxy，按正常路由转发，适合带有证书固定（SSL pinning）的应用；绝对路径（以 / 或盘符开头，如 /Applications/Lark.app/）按前缀匹配，否则按进程名匹配。也可以在「活动连接 · 按进程」页点眼睛按钮一键排除。":
+    "Matching traffic skips mitmproxy and follows normal routing, which suits apps with certificate pinning. Absolute paths (starting with / or a drive letter, e.g. /Applications/Lark.app/) match as prefixes; anything else matches a process name. You can also exclude an app with one click on the “Active connections · By process” page.",
   "• 解密 HTTPS 需要把 mitmproxy 的 CA 证书安装为系统受信任根证书（Windows 需管理员权限）。":
     "• Decrypting HTTPS requires installing mitmproxy's CA as a trusted root certificate (administrator rights on Windows).",
-  "• 使用了证书固定（pinning）的应用会因证书校验失败而无法访问；可缩小抓包范围。":
-    "• Apps using certificate pinning will fail certificate validation; narrow the capture scope.",
+  "• 使用了证书固定（pinning）的应用会因证书校验失败而无法访问；把它加到上方「排除抓包」，或在活动连接页按应用一键跳过。":
+    "• Apps using certificate pinning will fail certificate validation; add them to “Exclude from capture” above, or skip them with one click on the Active connections page.",
   "• 抓包开启时会拒绝 TUN 与代理端口上的 UDP 443（QUIC），让应用回落到 TCP。":
     "• While capture is enabled, UDP 443 (QUIC) on TUN and the proxy port is rejected so apps fall back to TCP.",
   "• mitmproxy 解包后的请求会以 mitmproxy 进程身份进入回程端口，按进程分流的规则不会保留原应用进程名。":

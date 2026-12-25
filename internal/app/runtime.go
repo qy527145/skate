@@ -46,6 +46,7 @@ const (
 	settingCaptureEnabled = "captureEnabled"
 	settingCaptureProcs   = "captureProcesses"
 	settingCaptureDomains = "captureDomains"
+	settingCaptureExclude = "captureExclude"
 	settingCaptureMitmweb = "captureMitmwebPath"
 
 	backendEmbedded = "embedded"
@@ -271,6 +272,7 @@ func (c *Core) captureConfig() *compiler.CaptureConfig {
 	return &compiler.CaptureConfig{
 		Processes: compiler.SplitList(c.getSetting(settingCaptureProcs, "")),
 		Domains:   compiler.SplitList(c.getSetting(settingCaptureDomains, "")),
+		Exclude:   compiler.SplitList(c.getSetting(settingCaptureExclude, "")),
 	}
 }
 
