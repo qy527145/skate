@@ -65,13 +65,13 @@ Linux 尚未实测，流水线暂不构建。
 3. 提交后打 tag 并推送：
 
    ```bash
-   git tag -a v0.1.1 -m "v0.1.1"
-   git push origin v0.1.1
+   git tag -a v0.1.2 -m "v0.1.2"
+   git push origin v0.1.2
    ```
 
 4. Actions 里跑 `Release`：先校验 tag 与 `mygo.config.ts` 的版本一致，再在两个平台上
    构建；`release` job 创建 Release 并上传全部产物。手动触发时把 tag 填成
-   `v0.1.1`；填 `dry-run` 只构建不发版。
+   `v0.1.2`；填 `dry-run` 只构建不发版。
 5. 若仓库把默认 `GITHUB_TOKEN` 限制成只读，配一个带 `contents: write` 的 secret
    `RELEASE_TOKEN`，工作流会自动优先使用它。
 
