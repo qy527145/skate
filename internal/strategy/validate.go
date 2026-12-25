@@ -132,11 +132,18 @@ func Validate(s model.Strategy, nodes []node.Node) Validation {
 			})
 		}
 		preview := GroupPreview{GroupID: id, Nodes: members}
-		if IsSelectMode(g.Mode) && len(g.Source.GroupIDs) > 0 {
+		if IsSelectMode(g.Mode) {
+			// Always fill OwnNodes for select groups: the offline dashboard
+			// builds its member list from OwnNodes + referenced groups. Leaving
+			// it nil serializes differently across JSON encoders (null vs []).
 			if own, err := OwnMembers(g, nodes); err == nil {
 				preview.OwnNodes = own
+			} else {
+				preview.OwnNodes = []node.Node{}
 			}
-			preview.GroupIDs = append([]string(nil), g.Source.GroupIDs...)
+			if len(g.Source.GroupIDs) > 0 {
+				preview.GroupIDs = append([]string(nil), g.Source.GroupIDs...)
+			}
 		}
 		v.Groups = append(v.Groups, preview)
 	}

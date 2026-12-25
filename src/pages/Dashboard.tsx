@@ -345,8 +345,11 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
         .filter((g) => g.mode === "select")
         .map((g) => {
           const p = previews.get(g.id);
-          const ownNodes = p?.ownNodes ?? p?.nodes ?? [];
           const refIds = p?.groupIds ?? [];
+          // A select group that references other groups lists them separately
+          // (refIds), so only its own nodes belong in ownNodes; everything
+          // else is the fully resolved preview.
+          const ownNodes = refIds.length > 0 ? (p?.ownNodes ?? []) : (p?.nodes ?? p?.ownNodes ?? []);
           const members: GroupMember[] = [
             ...ownNodes.map((n) => ({ nodeId: n.id, name: n.name })),
             ...refIds.map((id) => ({ groupId: id, name: groupNames.get(id) ?? id })),

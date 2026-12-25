@@ -207,9 +207,9 @@ func (r *runtimeManager) logLevel() string {
 
 // dnsConfig reads the DNS preset settings for compilation.
 func (c *Core) dnsConfig() *compiler.DNSConfig {
-	preset := strings.TrimSpace(c.getSetting(settingDNSPreset, "system"))
+	preset := strings.TrimSpace(c.getSetting(settingDNSPreset, "anti-poison"))
 	if preset == "" {
-		preset = "system"
+		preset = "anti-poison"
 	}
 	return &compiler.DNSConfig{
 		Preset:      preset,

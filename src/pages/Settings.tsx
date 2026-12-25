@@ -71,7 +71,7 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
     autoStartProxy: all.autoStartProxy === "1",
     language: all.language === "en" ? "en" : "zh",
     logLevel: all.logLevel || "info",
-    dnsPreset: all.dnsPreset || "system",
+    dnsPreset: all.dnsPreset || "anti-poison",
     dnsNameservers: all.dnsNameservers || "",
     dnsFallback: all.dnsFallback || "",
     subscriptionUserAgent: all.subscriptionUserAgent || "clash.meta",

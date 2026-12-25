@@ -782,7 +782,9 @@ func TestCompileTunInbound(t *testing.T) {
 	if len(hijack) != 2 {
 		t.Fatalf("dns-hijack = %#v", pc.Tun["dns-hijack"])
 	}
-	if pc.DNS["enhanced-mode"] != "redir-host" {
+	// The compiler default DNS preset is anti-poison, which uses fake-ip
+	// under TUN.
+	if pc.DNS["enhanced-mode"] != "fake-ip" {
 		t.Fatalf("tun dns enhanced-mode = %#v", pc.DNS["enhanced-mode"])
 	}
 	if pc.Sniffer["enable"] != true || pc.Sniffer["force-dns-mapping"] != true || pc.Sniffer["parse-pure-ip"] != true {

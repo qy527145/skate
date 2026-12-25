@@ -544,3 +544,35 @@ func TestValidateProcessPathMatchTypes(t *testing.T) {
 		t.Fatal("empty process_path should be rejected")
 	}
 }
+
+// TestValidatePopulatesOwnNodes: the offline dashboard reads ownNodes for
+// select groups, so Validate must fill it for every select group (not only
+// those that reference other groups). JSON encoders disagree on nil slices,
+// so relying on nil here is not safe.
+func TestValidatePopulatesOwnNodes(t *testing.T) {
+	lib := []model.Group{
+		{ID: "g_all", Name: "全部节点", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
+		{ID: "g_hk", Name: "香港", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{"香港"}}},
+		{ID: "g_ref", Name: "引用", Mode: model.GroupModeSelect, Source: model.GroupSource{GroupIDs: []string{"g_hk"}}},
+	}
+	s := model.Strategy{
+		ID:     "s",
+		Name:   "test",
+		Groups: lib,
+		Final:  model.Action{Type: model.ActionProxy, GroupID: "g_all"},
+	}
+	v := Validate(s, testNodes())
+	byID := map[string]GroupPreview{}
+	for _, p := range v.Groups {
+		byID[p.GroupID] = p
+	}
+	if p := byID["g_all"]; p.OwnNodes == nil || len(p.OwnNodes) != 3 {
+		t.Fatalf("g_all ownNodes = %#v, want 3 enabled nodes", p.OwnNodes)
+	}
+	if p := byID["g_hk"]; len(p.OwnNodes) != 2 {
+		t.Fatalf("g_hk ownNodes = %#v, want 2", p.OwnNodes)
+	}
+	if p := byID["g_ref"]; p.OwnNodes == nil || len(p.OwnNodes) != 0 || len(p.GroupIDs) != 1 {
+		t.Fatalf("g_ref preview = %#v", p)
+	}
+}

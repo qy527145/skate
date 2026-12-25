@@ -236,9 +236,9 @@ func listeningWord(port int) string {
 func (s *DiagnosticsService) checkDNS(st RuntimeStatus) DiagnosticCheck {
 	c := s.core
 	chk := DiagnosticCheck{ID: "dns", Title: "DNS 解析"}
-	preset := strings.TrimSpace(c.getSetting(settingDNSPreset, "system"))
+	preset := strings.TrimSpace(c.getSetting(settingDNSPreset, "anti-poison"))
 	if preset == "" {
-		preset = "system"
+		preset = "anti-poison"
 	}
 	labels := map[string]string{"system": "系统 DNS", "anti-poison": "防污染", "custom": "自定义"}
 	label := labels[preset]

@@ -80,7 +80,7 @@ func dnsYAML(cfg *DNSConfig, tun bool) (map[string]any, error) {
 	}
 	preset := strings.ToLower(strings.TrimSpace(cfg.Preset))
 	if preset == "" {
-		preset = "system"
+		preset = "anti-poison"
 	}
 	enhancedMode := "normal"
 	if tun {

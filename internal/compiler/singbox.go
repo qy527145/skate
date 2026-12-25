@@ -460,7 +460,7 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 	// back to the domain before routing, so proxied connections carry the
 	// domain to the remote server instead of a locally (possibly poisoned)
 	// IP answer, which matches what port-mode proxying does.
-	dnsPreset := "system"
+	dnsPreset := "anti-poison"
 	if opts.DNS != nil {
 		if p := strings.ToLower(strings.TrimSpace(opts.DNS.Preset)); p != "" {
 			dnsPreset = p
@@ -528,7 +528,7 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 
 	dnsCfg := opts.DNS
 	if opts.TUN && dnsCfg == nil {
-		dnsCfg = &DNSConfig{Preset: "system"}
+		dnsCfg = &DNSConfig{Preset: "anti-poison"}
 	}
 	// Only a proxy-group outbound can carry the remote DoH used for non-A/AAAA
 	// queries; detouring to "direct" would defeat the purpose (and sing-box
@@ -1510,7 +1510,7 @@ func singBoxDNS(cfg *DNSConfig, tunDNS *singBoxTunDNS, proxyOutbound string) (ma
 	}
 	preset := strings.ToLower(strings.TrimSpace(cfg.Preset))
 	if preset == "" {
-		preset = "system"
+		preset = "anti-poison"
 	}
 	switch preset {
 	case "system":

@@ -517,7 +517,7 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 
 	dnsCfg := opts.DNS
 	if opts.TUN && dnsCfg == nil {
-		dnsCfg = &DNSConfig{Preset: "system"}
+		dnsCfg = &DNSConfig{Preset: "anti-poison"}
 	}
 	dnsBlock, err := dnsYAML(dnsCfg, opts.TUN)
 	if err != nil {
