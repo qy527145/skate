@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
-
 	"skate/internal/model"
 	"skate/internal/strategy"
 )
@@ -485,12 +483,7 @@ func (s *DataService) ExportFile(includeNodes bool) (string, error) {
 		return "", err
 	}
 	name := "skate-backup-" + time.Now().Format("20060102") + ".json"
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-		Title:       "导出 skate 配置",
-		DefaultPath: name,
-		Filters:     []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
-		Message:     "备份文件可能包含节点凭据与订阅地址，请妥善保管。",
-	})
+	path, err := s.core.saveFile("导出 skate 配置", name, "json", "备份文件可能包含节点凭据与订阅地址，请妥善保管。")
 	if err != nil {
 		return "", err
 	}
@@ -508,10 +501,7 @@ func (s *DataService) ExportFile(includeNodes bool) (string, error) {
 
 // ImportFile asks for a backup file, reads it and merges its contents.
 func (s *DataService) ImportFile() (ImportResult, error) {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Title:   "导入 skate 配置",
-		Filters: []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
-	})
+	paths, err := s.core.openFiles("导入 skate 配置", "json")
 	if err != nil {
 		return ImportResult{}, err
 	}

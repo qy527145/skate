@@ -15,7 +15,12 @@
     "typecheck": "tsc --noEmit",
     "vet:mygo": "bun scripts/mygo.mjs vet .",
     "test:go": "bun scripts/go.mjs test ./... -count=1",
-    "vet:go": "bun scripts/go.mjs vet ./..."
+    "vet:go": "bun scripts/go.mjs vet ./...",
+    "web:dev": "bun scripts/web.mjs dev",
+    "web:build": "bun scripts/web.mjs build",
+    "web:serve": "bun scripts/web.mjs serve",
+    "web:build:linux": "bun scripts/web.mjs build -platform linux/amd64",
+    "web:build:linux-arm64": "bun scripts/web.mjs build -platform linux/arm64"
   },
   "dependencies": {
     "mygo-runtime": "^1.0.0-beta.14",

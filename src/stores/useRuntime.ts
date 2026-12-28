@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Channel } from "mygo-runtime";
+import { Channel } from "../lib/rpc";
 import { RuntimeService, StrategiesService, type RuntimeStatus, type TrafficSample } from "../mygo";
 import { errorMessage } from "../lib/format";
 

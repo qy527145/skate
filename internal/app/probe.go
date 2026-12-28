@@ -8,8 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo"
-
 	"skate/internal/core/mihomo"
 	"skate/internal/node"
 	"skate/internal/probe"
@@ -37,11 +35,11 @@ type ProbeService struct{ core *Core }
 // NewProbeService binds a ProbeService to core.
 func NewProbeService(core *Core) *ProbeService { return &ProbeService{core: core} }
 
-func sendProgress(ch *mygo.Channel[TestProgress], p TestProgress) {
-	if ch == nil {
+func sendProgress(emit func(TestProgress) error, p TestProgress) {
+	if emit == nil {
 		return
 	}
-	_ = ch.Send(p)
+	_ = emit(p)
 }
 
 func (s *ProbeService) saveTest(tr NodeTest) {
@@ -52,7 +50,7 @@ func (s *ProbeService) saveTest(tr NodeTest) {
 // nodes when ids is empty) and streams a progress event per finished node.
 // Cancelling the call (or closing the channel) stops remaining tests without
 // overwriting saved results.
-func (s *ProbeService) TestTCPing(ctx context.Context, ids []string, ch *mygo.Channel[TestProgress]) error {
+func (s *ProbeService) TestTCPing(ctx context.Context, ids []string, emit func(TestProgress) error) error {
 	nodes, err := NewNodesService(s.core).selectNodes(ids)
 	if err != nil {
 		return err
@@ -86,7 +84,7 @@ func (s *ProbeService) TestTCPing(ctx context.Context, ids []string, ch *mygo.Ch
 		done++
 		d := done
 		mu.Unlock()
-		sendProgress(ch, TestProgress{Kind: "tcping", Done: d, Total: total, NodeID: o.ID, Value: o.Value, Error: o.Error, TestedAt: tr.TestedAt})
+		sendProgress(emit, TestProgress{Kind: "tcping", Done: d, Total: total, NodeID: o.ID, Value: o.Value, Error: o.Error, TestedAt: tr.TestedAt})
 	})
 	return nil
 }
@@ -94,7 +92,7 @@ func (s *ProbeService) TestTCPing(ctx context.Context, ids []string, ch *mygo.Ch
 // TestDelay measures real HTTP latency through the proxy kernel for each
 // node. It reuses the running kernel when the proxy is on, and otherwise
 // starts a temporary probe-only kernel that is stopped afterwards.
-func (s *ProbeService) TestDelay(ctx context.Context, ids []string, ch *mygo.Channel[TestProgress]) error {
+func (s *ProbeService) TestDelay(ctx context.Context, ids []string, emit func(TestProgress) error) error {
 	nodes, err := NewNodesService(s.core).selectNodes(ids)
 	if err != nil {
 		return err
@@ -156,7 +154,7 @@ func (s *ProbeService) TestDelay(ctx context.Context, ids []string, ch *mygo.Cha
 		done++
 		d := done
 		mu.Unlock()
-		sendProgress(ch, TestProgress{Kind: "delay", Done: d, Total: total, NodeID: o.ID, Value: o.Value, Error: o.Error, TestedAt: tr.TestedAt})
+		sendProgress(emit, TestProgress{Kind: "delay", Done: d, Total: total, NodeID: o.ID, Value: o.Value, Error: o.Error, TestedAt: tr.TestedAt})
 	})
 	return nil
 }
@@ -182,7 +180,7 @@ func delayErrorMessage(err error, ctx context.Context) string {
 // TestSpeed measures download throughput for each node, one at a time,
 // through the probe listener bound to the hidden probe group. It streams a
 // progress event per finished node and cancels cleanly.
-func (s *ProbeService) TestSpeed(ctx context.Context, ids []string, ch *mygo.Channel[TestProgress]) error {
+func (s *ProbeService) TestSpeed(ctx context.Context, ids []string, emit func(TestProgress) error) error {
 	nodes, err := NewNodesService(s.core).selectNodes(ids)
 	if err != nil {
 		return err
@@ -216,7 +214,7 @@ func (s *ProbeService) TestSpeed(ctx context.Context, ids []string, ch *mygo.Cha
 		if ctx.Err() != nil {
 			return nil
 		}
-		sendProgress(ch, TestProgress{Kind: "speed", Done: i, Total: total, NodeID: n.ID, Started: true})
+		sendProgress(emit, TestProgress{Kind: "speed", Done: i, Total: total, NodeID: n.ID, Started: true})
 		var res probe.SpeedResult
 		name, ok := plan.KernelNames[n.ID]
 		if !ok {
@@ -240,7 +238,7 @@ func (s *ProbeService) TestSpeed(ctx context.Context, ids []string, ch *mygo.Cha
 		}
 		tr := NodeTest{NodeID: n.ID, Kind: "speed", Value: res.Mbps, Error: res.Error, TestedAt: time.Now().Unix()}
 		s.saveTest(tr)
-		sendProgress(ch, TestProgress{Kind: "speed", Done: i + 1, Total: total, NodeID: n.ID, Value: res.Mbps, Error: res.Error, TestedAt: tr.TestedAt})
+		sendProgress(emit, TestProgress{Kind: "speed", Done: i + 1, Total: total, NodeID: n.ID, Value: res.Mbps, Error: res.Error, TestedAt: tr.TestedAt})
 	}
 	return nil
 }

@@ -39,6 +39,10 @@ type Core struct {
 	bgCancel context.CancelFunc
 
 	stateObserver func()
+
+	mode          string
+	fileDialog    FileDialog
+	updateBackend UpdateBackend
 }
 
 // requestReload schedules a hot reload of the running kernel after a change
@@ -220,6 +224,9 @@ type Info struct {
 	Arch      string `json:"arch"`
 	GoVersion string `json:"goVersion"`
 	DataDir   string `json:"dataDir"`
+	// Mode is "desktop" for the mygo window app or "server" for the headless
+	// web host.
+	Mode string `json:"mode"`
 }
 
 // AppService exposes app-level information to the frontend.
@@ -239,6 +246,7 @@ func (s *AppService) Info() (Info, error) {
 		Arch:      runtime.GOARCH,
 		GoVersion: runtime.Version(),
 		DataDir:   s.core.dataDir,
+		Mode:      s.core.appMode(),
 	}, nil
 }
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRuntime } from "../stores/useRuntime";
-import { DiagnosticsService, type DiagnosticCheck, type DiagnosticsReport } from "../mygo";
+import { AppService, DiagnosticsService, type DiagnosticCheck, type DiagnosticsReport } from "../mygo";
 import { Card, PageHeader } from "../components/Card";
 import { Icon, type IconName } from "../components/Icon";
 import { Alert, Badge, Spinner, cn, primaryBtnCls, smallBtnCls, smBtn, type Tone } from "../components/ui";
@@ -123,8 +123,23 @@ export function Diagnostics() {
     setError(null);
     setNotice(null);
     try {
-      const path = await DiagnosticsService.exportFile();
-      if (path) setNotice(t("已导出到 {path}", { path }));
+      const info = await AppService.info().catch(() => null);
+      if (info?.mode === "server" && report) {
+        const filename = `skate-diagnostics-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "")}.md`;
+        const blob = new Blob([report.text], { type: "text/markdown" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setNotice(t("已导出到 {path}", { path: filename }));
+      } else {
+        const path = await DiagnosticsService.exportFile();
+        if (path) setNotice(t("已导出到 {path}", { path }));
+      }
     } catch (e) {
       setError(errorMessage(e));
     }

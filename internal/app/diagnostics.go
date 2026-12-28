@@ -13,8 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
-
 	"skate/internal/capture"
 	"skate/internal/core/mihomo"
 )
@@ -564,12 +562,7 @@ func (s *DiagnosticsService) ResetRestorePoint() (string, error) {
 func (s *DiagnosticsService) ExportFile() (string, error) {
 	report := s.Run()
 	name := "skate-diagnostics-" + time.Now().Format("20060102-150405") + ".md"
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-		Title:       "导出诊断报告",
-		DefaultPath: name,
-		Filters:     []mygo.FileFilter{{Name: "Markdown", Extensions: []string{"md"}}},
-		Message:     "报告已脱敏，包含系统状态与近期日志摘要。",
-	})
+	path, err := s.core.saveFile("导出诊断报告", name, "md", "报告已脱敏，包含系统状态与近期日志摘要。")
 	if err != nil {
 		return "", err
 	}

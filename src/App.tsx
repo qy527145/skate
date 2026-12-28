@@ -13,6 +13,7 @@ import { Diagnostics } from "./pages/Diagnostics";
 import { UpdateNotice } from "./components/UpdateNotice";
 import { useInitI18n, useT } from "./lib/i18n";
 import { autoCheckUpdate } from "./lib/update";
+import { isDesktopRuntime } from "./lib/rpc";
 
 export function App() {
   useInitI18n();
@@ -35,6 +36,7 @@ export function App() {
   // everywhere except editable fields and selected text, where copy/paste
   // still matters. Components with their own menu call preventDefault first.
   useEffect(() => {
+    if (!isDesktopRuntime()) return;
     const handler = (e: MouseEvent) => {
       if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;

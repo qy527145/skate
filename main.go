@@ -12,10 +12,15 @@ import (
 	"github.com/egoist/mygo"
 
 	"skate/internal/app"
+	"skate/internal/desktop"
 	"skate/internal/kernelhost"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "serve" {
+		runServer(os.Args[2:])
+		return
+	}
 	if specPath, ok := kernelhost.HelperSpecPath(os.Args); ok {
 		if err := kernelhost.Run(specPath); err != nil {
 			log.Printf("kernel helper: %v", err)
@@ -51,11 +56,14 @@ func main() {
 	mygo.App.SetPath(mygo.PathUserData, dataDir)
 
 	core := app.NewCore("")
+	core.SetMode("desktop")
+	core.SetFileDialog(desktop.NewFileDialog())
+	core.SetUpdateBackend(desktop.NewUpdateBackend(core))
 	mygo.Bind(app.NewAppService(core))
 	mygo.Bind(app.NewSettingsService(core))
 	mygo.Bind(app.NewNodesService(core))
-	mygo.Bind(app.NewRuntimeService(core))
-	mygo.Bind(app.NewProbeService(core))
+	mygo.BindAs("RuntimeService", desktop.NewRuntimeService(core))
+	mygo.BindAs("ProbeService", desktop.NewProbeService(core))
 	mygo.Bind(app.NewStrategiesService(core))
 	mygo.Bind(app.NewGroupsService(core))
 	mygo.Bind(app.NewRuleSetService(core))
@@ -65,8 +73,8 @@ func main() {
 	mygo.Bind(app.NewRewriteService(core))
 	mygo.Bind(app.NewDiagnosticsService(core))
 	mygo.Bind(app.NewDataService(core))
-	mygo.Bind(app.NewUpdateService(core))
-	mygo.Bind(app.NewDesktopService())
+	mygo.BindAs("UpdateService", desktop.NewUpdateService(core))
+	mygo.Bind(desktop.NewDesktopService())
 
 	var mainWin *mygo.Window
 	mygo.App.OnSecondInstance(func(args []string, workingDir string) {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Channel } from "mygo-runtime";
+import { Channel } from "../lib/rpc";
 import {
   AppService,
   CaptureService,
@@ -39,6 +39,36 @@ import {
 import { errorMessage, formatBytes } from "../lib/format";
 import { useT, type Lang } from "../lib/i18n";
 import { updatePercent, useUpdateStore } from "../lib/update";
+
+
+function downloadTextFile(filename: string, text: string, mime: string) {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function pickTextFile(accept: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = accept;
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (!file) {
+        resolve(null);
+        return;
+      }
+      file.text().then(resolve, () => resolve(null));
+    };
+    input.click();
+  });
+}
 
 interface SettingsForm {
   mixedPort: string;
@@ -207,6 +237,7 @@ export function Settings({
   const [savedPort, setSavedPort] = useState("7890");
   const [openAtLogin, setOpenAtLogin] = useState(false);
   const [info, setInfo] = useState<Info | null>(null);
+  const serverMode = info?.mode === "server";
   const [status, setStatus] = useState<RuntimeStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -710,8 +741,15 @@ export function Settings({
     setError(null);
     setNotice(null);
     try {
-      const path = await DataService.exportFile(includeNodes);
-      if (path) setNotice(t("已导出到 {path}", { path }));
+      if (serverMode) {
+        const payload = await DataService.export(includeNodes);
+        const filename = `skate-backup-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}.json`;
+        downloadTextFile(filename, payload, "application/json");
+        setNotice(t("已导出到 {path}", { path: filename }));
+      } else {
+        const path = await DataService.exportFile(includeNodes);
+        if (path) setNotice(t("已导出到 {path}", { path }));
+      }
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -733,7 +771,14 @@ export function Settings({
     setError(null);
     setNotice(null);
     try {
-      const res = await DataService.importFile();
+      let res: { groups: number; strategies: number; settings: number; subscriptions: number; nodes: number } | undefined;
+      if (serverMode) {
+        const text = await pickTextFile(".json,application/json");
+        if (text == null) return;
+        res = await DataService.import(text);
+      } else {
+        res = await DataService.importFile();
+      }
       if (res && (res.groups || res.strategies || res.settings || res.subscriptions || res.nodes)) {
         setNotice(
           t("导入完成：代理组 {groups}、路由策略 {strategies}、设置 {settings}、订阅 {subscriptions}、节点 {nodes}", {
@@ -1001,26 +1046,30 @@ export function Settings({
                   label={t("TUN 模式")}
                 />
               </ToggleRow>
-              <ToggleRow
-                icon="dashboard"
-                title={t("关闭窗口时最小化到托盘")}
-                description={t("从托盘菜单可重新打开窗口或退出应用。")}
-              >
-                <Toggle
-                  checked={form.closeToTray}
-                  disabled={busy === "closeToTray"}
-                  onChange={() => void setBoolPreference("closeToTray", "closeToTray")}
-                  label={t("关闭窗口时最小化到托盘")}
-                />
-              </ToggleRow>
-              <ToggleRow icon="power" title={t("开机自启")} description={t("登录系统后自动启动 skate。")}>
-                <Toggle
-                  checked={openAtLogin}
-                  disabled={busy === "login"}
-                  onChange={() => void toggleOpenAtLogin()}
-                  label={t("开机自启")}
-                />
-              </ToggleRow>
+              {!serverMode && (
+                <>
+                  <ToggleRow
+                    icon="dashboard"
+                    title={t("关闭窗口时最小化到托盘")}
+                    description={t("从托盘菜单可重新打开窗口或退出应用。")}
+                  >
+                    <Toggle
+                      checked={form.closeToTray}
+                      disabled={busy === "closeToTray"}
+                      onChange={() => void setBoolPreference("closeToTray", "closeToTray")}
+                      label={t("关闭窗口时最小化到托盘")}
+                    />
+                  </ToggleRow>
+                  <ToggleRow icon="power" title={t("开机自启")} description={t("登录系统后自动启动 skate。")}>
+                    <Toggle
+                      checked={openAtLogin}
+                      disabled={busy === "login"}
+                      onChange={() => void toggleOpenAtLogin()}
+                      label={t("开机自启")}
+                    />
+                  </ToggleRow>
+                </>
+              )}
               <ToggleRow
                 icon="zap"
                 title={t("启动时自动开启代理")}
@@ -1482,10 +1531,12 @@ export function Settings({
             title={t("关于")}
             subtitle={t("应用版本与数据位置。")}
             actions={
-              <button type="button" onClick={() => void quitApp()} className={dangerBtnCls}>
-                <Icon name="power" className="size-3.5" />
-                {t("退出 skate")}
-              </button>
+              serverMode ? undefined : (
+                <button type="button" onClick={() => void quitApp()} className={dangerBtnCls}>
+                  <Icon name="power" className="size-3.5" />
+                  {t("退出 skate")}
+                </button>
+              )
             }
           >
             <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-[13px]">
@@ -1505,6 +1556,7 @@ export function Settings({
               </dd>
             </dl>
 
+            {!serverMode && (
             <div className="mt-5 rounded-xl border border-line bg-panel-2/30 p-4">
               <div className="flex flex-wrap items-start gap-3">
                 <div className="min-w-0 flex-1">
@@ -1614,6 +1666,7 @@ export function Settings({
                 </ToggleRow>
               </div>
             </div>
+            )}
           </Card>
         </div>
       )}

@@ -1,4 +1,4 @@
-import { Channel, isMyGo } from "mygo-runtime";
+import { Channel } from "./rpc";
 import { create } from "zustand";
 import { SettingsService, UpdateService, type UpdateCheck, type UpdateProgress, type UpdateStatus } from "../mygo";
 import { errorMessage } from "./format";
@@ -55,7 +55,6 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
   dismissed: readDismissed(),
 
   loadStatus: async () => {
-    if (!isMyGo()) return;
     try {
       set({ status: await UpdateService.status() });
     } catch {
@@ -68,7 +67,6 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
     if (phase === "checking" || phase === "downloading" || phase === "installing" || phase === "restarting") {
       return;
     }
-    if (!isMyGo()) return;
     set({ phase: "checking", error: null, progress: null });
     try {
       const info = await UpdateService.check();
@@ -145,7 +143,7 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
  * automatic checks on. Safe to call from an effect on every mount.
  */
 export async function autoCheckUpdate(): Promise<void> {
-  if (autoChecked || !isMyGo()) return;
+  if (autoChecked) return;
   autoChecked = true;
   const store = useUpdateStore.getState();
   await store.loadStatus();

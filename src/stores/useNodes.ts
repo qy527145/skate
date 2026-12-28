@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Channel } from "mygo-runtime";
+import { Channel } from "../lib/rpc";
 import {
   NodesService,
   ProbeService,

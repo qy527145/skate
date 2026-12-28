@@ -126,6 +126,33 @@
 - 「自动检查更新」可在 **设置 → 关于** 关闭；点「稍后」隐藏的是当前版本，出现更新的版本时仍会提示。
 - 发版流程与签名密钥的保管见 [docs/07-release.md](docs/07-release.md)。
 
+### Web 端（无界面服务端）
+
+React 前端与全部 Go 服务也支持以无界面方式运行，适合部署在 Linux 主机、软路由或容器中（当前提供控制台、混合端口与 TUN 本机代理；局域网透明代理网关模式尚未内置）：
+
+```bash
+bun run web:build                 # 构建当前平台服务端（前端内嵌进单文件二进制）
+bun run web:build:linux           # 交叉编译 linux/amd64
+bun run web:build:linux-arm64     # 交叉编译 linux/arm64
+bun run web:serve -- --listen 127.0.0.1:8080                 # 运行已构建的服务端
+bun run web:dev -- --data-dir /tmp/skate-dev                 # 开发：Go API(8080) + Vite(5173，代理 /api)
+```
+
+直接运行构建产物：
+
+```bash
+./build/web/skate-web-linux-amd64 serve --listen 0.0.0.0:8080 --password 'your-password'
+```
+
+常用参数与环境变量：
+
+- `--listen` / `SKATE_WEB_LISTEN`：监听地址，默认 `127.0.0.1:8080`。
+- `--data-dir` / `SKATE_DATA_DIR`：数据目录，默认与桌面端相同的 `~/.skate`，因此可直接复用同一份策略、节点、订阅配置；也可以把桌面端导出的备份 JSON 在 Web 端导入（反之亦然）。
+- `--password` / `SKATE_WEB_PASSWORD`：启用 HTTP Basic 认证（任意用户名，仅校验密码）。监听非本机地址时必须设置；确需无鉴权可用 `--insecure` 显式关闭。
+- `--assets-dir`：从磁盘目录提供前端资源，默认使用构建时内嵌的前端。
+
+Web 端隐藏了桌面专属能力（托盘、开机自启、退出应用、应用内自动更新、原生文件对话框），备份与诊断报告改为浏览器下载/上传。系统代理目前仅 macOS/Windows 支持；Linux 上可使用 TUN 模式（以 root 运行或在有 polkit 的桌面会话下提权）或手动把流量指向混合端口。
+
 ## 数据与隐私
 
 - 数据目录位置显示在 **设置 → 关于 → 数据目录**。常见内容包括：`skate.db`（策略/节点/订阅/设置）、`logs/skate.log`（脱敏日志，超过约 2MB 轮转为 `.1`）、`system-proxy.json`（系统代理恢复备份）、`helper/`（TUN 辅助进程配置与日志）。
@@ -140,6 +167,9 @@ bun install
 bun run dev          # 启动桌面应用开发模式（前端热更新）
 bun run build        # 打包桌面应用，输出到 build/
 bun run build:web    # 仅构建前端（dist/）
+bun run web:build    # 构建 Web 服务端（前端内嵌，输出 build/web/）
+bun run web:dev      # Web 开发模式（Go API + Vite 热更新）
+bun run web:serve    # 运行已构建的 Web 服务端
 bun x mygo generate  # Go 绑定方法变更后重新生成 src/mygo.ts
 ```
 
@@ -159,15 +189,18 @@ bun run build:web
 
 ## 目录结构
 
-- `main.go`：桌面入口、单实例、窗口/托盘/退出处理。
-- `internal/app`：绑定给前端的服务（设置、节点订阅、策略、规则测试、内核运行时、备份、桌面集成、日志）。
+- `main.go` / `web.go`：桌面入口（单实例、窗口/托盘/退出处理）与 `serve` Web 服务端入口。
+- `internal/app`：与传输无关的核心服务（设置、节点订阅、策略、规则测试、内核运行时、备份、日志）；通过 `FileDialog` / `UpdateBackend` 接口注入宿主能力。
+- `internal/desktop`：mygo 桌面宿主适配（原生文件对话框、自更新、开机自启、流式 Channel 包装）。
+- `internal/webui`：HTTP/JSON RPC、NDJSON 流式接口、鉴权与内嵌前端静态资源。
 - `internal/node` / `internal/subscription`：节点模型与分享链接/订阅解析。
 - `internal/strategy` / `internal/compiler`：策略模型、校验与内核配置编译（含 DNS）。
 - `internal/ruleengine`：规则求值、规则链、出口解析。
 - `internal/core/clashapi`：mihomo 与 sing-box 共用的 Clash API 客户端。
 - `internal/core/mihomo` / `internal/core/singbox`：mihomo 与 sing-box 内嵌适配（生命周期、控制器 API、连接与日志、sing-box `.srs` 规则集生成）。
 - `internal/kernelhost`：TUN 模式下的提权辅助进程（macOS osascript / Linux pkexec / Windows UAC 或 `SkateKernelService` 服务）、控制协议与清理逻辑。
-- `scripts/mygo.mjs` / `scripts/go.mjs` / `scripts/singbox-tags.mjs`：为 mygo 与 Go 命令注入 sing-box 构建标记及 CGO 默认值。
+- `scripts/mygo.mjs` / `scripts/go.mjs` / `scripts/web.mjs` / `scripts/singbox-tags.mjs`：桌面与 Web 构建脚本，以及 sing-box 构建标记与 CGO 默认值注入。
+- `src/lib/rpc.ts`：前端传输无关的 RPC 客户端；桌面走 mygo 桥，浏览器走 `/api/rpc` 与 `/api/rpc/stream`。
 - `internal/probe` / `internal/sysproxy` / `internal/store`：测活测速、系统代理、SQLite 存储。
 - `src/`：React + TypeScript 前端（页面、组件、i18n、绑定封装）。
 - `docs/`：需求、架构、路线图、发布验收清单与双内核能力矩阵。

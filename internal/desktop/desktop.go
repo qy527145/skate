@@ -1,8 +1,8 @@
-package app
+package desktop
 
 import "github.com/egoist/mygo"
 
-// DesktopService exposes OS-level desktop integration (login item, etc.).
+// DesktopService exposes OS-level desktop integration (login item, quit).
 type DesktopService struct{}
 
 // NewDesktopService binds a DesktopService.

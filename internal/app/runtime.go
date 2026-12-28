@@ -17,8 +17,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo"
-
 	"skate/internal/assets"
 	"skate/internal/capture"
 	"skate/internal/compiler"
@@ -2251,7 +2249,7 @@ func (s *RuntimeService) Proxies() (map[string]mihomo.ProxyInfo, error) {
 
 // WatchTraffic streams live traffic samples until the call is canceled or
 // the kernel stops.
-func (s *RuntimeService) WatchTraffic(ctx context.Context, ch *mygo.Channel[TrafficSample]) error {
+func (s *RuntimeService) WatchTraffic(ctx context.Context, emit func(TrafficSample) error) error {
 	r := s.core.rtm
 	r.mu.Lock()
 	rt := r.rt
@@ -2275,8 +2273,8 @@ func (s *RuntimeService) WatchTraffic(ctx context.Context, ch *mygo.Channel[Traf
 			DownTotal: t.DownTotal,
 			Time:      time.Now().UnixMilli(),
 		}
-		if ch != nil {
-			if err := ch.Send(sample); err != nil {
+		if emit != nil {
+			if err := emit(sample); err != nil {
 				return nil
 			}
 		}

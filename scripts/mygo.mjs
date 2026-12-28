@@ -2,7 +2,7 @@
 // Runs the mygo CLI with the build tags and CGO setting needed by the embedded
 // sing-box core.
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { binaryPath } from "mygo-cli";
@@ -65,7 +65,22 @@ child.on("error", (err) => {
   console.error(err);
   process.exit(1);
 });
+// The generated client imports bind/Channel from mygo-runtime by default.
+// Keep it pointing at our transport-neutral client so desktop and web share
+// the same generated bindings.
+function patchGeneratedClient() {
+  const file = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "mygo.ts");
+  if (!existsSync(file)) return;
+  const src = readFileSync(file, "utf8");
+  const fixed = src.replace(
+    'import { bind, type Channel } from "mygo-runtime";',
+    'import { bind, type Channel } from "./lib/rpc";',
+  );
+  if (fixed !== src) writeFileSync(file, fixed);
+}
+
 child.on("exit", (code, signal) => {
+  if (code === 0 && command === "generate") patchGeneratedClient();
   if (signal) process.kill(process.pid, signal);
   process.exit(code ?? 0);
 });

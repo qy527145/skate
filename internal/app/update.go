@@ -4,13 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
 	"runtime"
 	"sync"
 	"time"
-
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/netproxy"
 )
 
 const (
@@ -24,7 +20,7 @@ type UpdateStatus struct {
 	OS      string `json:"os"`
 	Arch    string `json:"arch"`
 	// Enabled is false for dev builds, apps whose installer cannot be
-	// replaced in place, and builds without an update key.
+	// replaced in place, web/server builds and builds without an update key.
 	Enabled   bool `json:"enabled"`
 	AutoCheck bool `json:"autoCheck"`
 	Accel     bool `json:"accel"`
@@ -62,13 +58,21 @@ func NewUpdateService(core *Core) *UpdateService {
 	return &UpdateService{core: core}
 }
 
+func (s *UpdateService) backend() UpdateBackend {
+	if s.core == nil {
+		return disabledUpdateBackend{}
+	}
+	return s.core.updater()
+}
+
 // Status reports the running version and the update settings.
 func (s *UpdateService) Status() UpdateStatus {
+	b := s.backend()
 	return UpdateStatus{
-		Version:   mygo.App.Version(),
+		Version:   b.Version(),
 		OS:        runtime.GOOS,
 		Arch:      runtime.GOARCH,
-		Enabled:   mygo.Updater.Enabled(),
+		Enabled:   b.Enabled(),
 		AutoCheck: s.settingOn(settingUpdateAutoCheck),
 		Accel:     s.settingOn(settingUpdateAccel),
 	}
@@ -78,12 +82,18 @@ func (s *UpdateService) Status() UpdateStatus {
 // without updates returns Enabled false and no error, so the UI can explain
 // instead of showing a failure.
 func (s *UpdateService) Check(ctx context.Context) (UpdateCheck, error) {
-	current := mygo.App.Version()
-	if !mygo.Updater.Enabled() {
+	b := s.backend()
+	current := b.Version()
+	if !b.Enabled() {
 		return UpdateCheck{Enabled: false, Current: current}, nil
 	}
-	s.configureClient()
-	up, err := mygo.Updater.Check(ctx)
+	client := s.updateHTTPClient()
+	source := &skateUpdateSource{
+		client: client,
+		repo:   skateUpdateRepo,
+		target: runtimeUpdateTarget(),
+	}
+	up, err := b.Check(ctx, client, source)
 	if err != nil {
 		return UpdateCheck{Enabled: true, Current: current}, err
 	}
@@ -104,10 +114,11 @@ func (s *UpdateService) Check(ctx context.Context) (UpdateCheck, error) {
 }
 
 // Install downloads and installs the newest update, reporting progress
-// through ch, then relaunches the app. Normally the call does not return:
+// through emit, then relaunches the app. Normally the call does not return:
 // the process exits for the new version to start.
-func (s *UpdateService) Install(ctx context.Context, ch *mygo.Channel[UpdateProgress]) error {
-	if !mygo.Updater.Enabled() {
+func (s *UpdateService) Install(ctx context.Context, emit func(UpdateProgress) error) error {
+	b := s.backend()
+	if !b.Enabled() {
 		return errors.New("当前构建不支持自动更新，请到 Release 页面手动下载")
 	}
 	s.mu.Lock()
@@ -123,25 +134,30 @@ func (s *UpdateService) Install(ctx context.Context, ch *mygo.Channel[UpdateProg
 		s.mu.Unlock()
 	}()
 
-	s.configureClient()
-	up, err := mygo.Updater.Check(ctx)
+	client := s.updateHTTPClient()
+	source := &skateUpdateSource{
+		client: client,
+		repo:   skateUpdateRepo,
+		target: runtimeUpdateTarget(),
+	}
+	up, err := b.Check(ctx, client, source)
 	if err != nil {
 		return err
 	}
-	if up == nil {
+	if up == nil || up.Install == nil {
 		return errors.New("已经是最新版本")
 	}
 
 	send := func(p UpdateProgress) {
-		if ch != nil {
-			_ = ch.Send(p)
+		if emit != nil {
+			_ = emit(p)
 		}
 	}
 	send(UpdateProgress{Phase: "downloading"})
 	var last time.Time
 	if err := up.Install(ctx, func(downloaded, total int64) {
-		// mygo calls back per chunk; cap the IPC traffic at five updates a
-		// second but always report the final byte count.
+		// The updater calls back per chunk; cap the IPC traffic at five
+		// updates a second but always report the final byte count.
 		now := time.Now()
 		if downloaded < total && now.Sub(last) < 200*time.Millisecond {
 			return
@@ -157,55 +173,23 @@ func (s *UpdateService) Install(ctx context.Context, ch *mygo.Channel[UpdateProg
 		// Give the progress frame time to reach the page before the process
 		// is replaced; the new version starts by itself.
 		time.Sleep(600 * time.Millisecond)
-		mygo.App.Relaunch()
+		b.Relaunch()
 	}()
 	return nil
 }
 
-// configureClient applies the GitHub accelerator setting to the updater and
-// installs the app's update source, which adds the GitHub API fallback and
-// bypasses skate's own system proxy.
-func (s *UpdateService) configureClient() {
-	base := s.updaterTransport()
-	var client *http.Client
+// updateHTTPClient applies the GitHub accelerator setting to the backend's
+// base transport, which adds the GitHub API fallback and bypasses skate's
+// own system proxy.
+func (s *UpdateService) updateHTTPClient() *http.Client {
+	base := s.backend().Transport()
+	if base == nil {
+		base = http.DefaultTransport
+	}
 	if s.settingOn(settingUpdateAccel) {
-		client = &http.Client{Transport: newGitHubAccelTransport(base, githubAccelPrefixes)}
-	} else {
-		client = &http.Client{Transport: base}
+		return &http.Client{Transport: newGitHubAccelTransport(base, githubAccelPrefixes)}
 	}
-	mygo.Updater.SetHTTPClient(client)
-	mygo.Updater.SetSource(&skateUpdateSource{
-		client: client,
-		repo:   skateUpdateRepo,
-		target: runtimeUpdateTarget(),
-	})
-}
-
-// updaterTransport returns the system-proxy transport of the updater, except
-// that a system proxy pointing at skate's own mixed port is bypassed. When
-// skate sets the system proxy, requests to GitHub would otherwise run through
-// the running strategy and its nodes; a node that blocks or 404s GitHub then
-// breaks every update check even though the accelerators work.
-func (s *UpdateService) updaterTransport() *http.Transport {
-	base := netproxy.Transport().Clone()
-	proxy := base.Proxy
-	if proxy == nil {
-		proxy = netproxy.Proxy
-	}
-	selfPort := selfProxyPort(s.core)
-	if selfPort > 0 {
-		base.Proxy = func(req *http.Request) (*url.URL, error) {
-			p, err := proxy(req)
-			if err != nil || p == nil {
-				return p, err
-			}
-			if isLoopbackProxyPort(p, selfPort) {
-				return nil, nil
-			}
-			return p, nil
-		}
-	}
-	return base
+	return &http.Client{Transport: base}
 }
 
 // settingOn reads a boolean setting, defaulting to on when it was never set.

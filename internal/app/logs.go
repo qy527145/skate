@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo"
-
 	"skate/internal/core/mihomo"
 )
 
@@ -274,9 +272,9 @@ func (s *RuntimeService) ExportLogs() (string, error) {
 }
 
 // WatchLogs streams new log lines until the call is canceled.
-func (s *RuntimeService) WatchLogs(ctx context.Context, ch *mygo.Channel[LogLine]) error {
+func (s *RuntimeService) WatchLogs(ctx context.Context, emit func(LogLine) error) error {
 	logs := s.core.logs
-	if logs == nil || ch == nil {
+	if logs == nil || emit == nil {
 		return nil
 	}
 	_, sub, unsubscribe := logs.subscribe()
@@ -286,7 +284,7 @@ func (s *RuntimeService) WatchLogs(ctx context.Context, ch *mygo.Channel[LogLine
 		case <-ctx.Done():
 			return nil
 		case line := <-sub:
-			if err := ch.Send(line); err != nil {
+			if err := emit(line); err != nil {
 				return nil
 			}
 		}
