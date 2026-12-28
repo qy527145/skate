@@ -4,7 +4,10 @@
 //   bun run web:dev                 # Go API server + Vite dev server (proxy /api)
 //   bun run web:build               # build frontend into embed + server binary for host
 //   bun run web:build -- -platform linux/amd64
+//   bun run web:build -- -platform linux/amd64,linux/arm64,linux/armv7
 //   bun run web:serve -- --listen 0.0.0.0:8080
+//
+// Linux targets understand x86 (amd64, 386) and ARM (arm64, armv7/armv6/armv5).
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -15,31 +18,58 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 process.chdir(root);
 
 function hostPlatform() {
-  const archMap = { x64: "amd64", arm64: "arm64", ia32: "386" };
+  const archMap = { x64: "amd64", arm64: "arm64", ia32: "386", arm: "armv7" };
   const osMap = { darwin: "darwin", win32: "windows", linux: "linux" };
   return `${osMap[process.platform] ?? process.platform}/${archMap[process.arch] ?? process.arch}`;
 }
 
+// parseTarget accepts os/arch plus Linux ARM variants:
+//   linux/arm64, linux/armv7, linux/armv6, linux/armv5, linux/arm/7, linux/arm
+function parseTarget(raw) {
+  const value = (raw || hostPlatform()).trim();
+  const armSlash = value.match(/^linux\/arm\/([567])$/);
+  if (armSlash) {
+    return { goos: "linux", goarch: "arm", goarm: armSlash[1], label: `linux-armv${armSlash[1]}` };
+  }
+  const armV = value.match(/^linux\/armv([567])$/);
+  if (armV) {
+    return { goos: "linux", goarch: "arm", goarm: armV[1], label: `linux-armv${armV[1]}` };
+  }
+  if (value === "linux/arm") {
+    return { goos: "linux", goarch: "arm", goarm: "7", label: "linux-armv7" };
+  }
+  const [goos, goarch] = value.split("/");
+  if (!goos || !goarch) {
+    throw new Error(`无效的目标平台：${value}（示例：linux/amd64、linux/arm64、linux/armv7）`);
+  }
+  return { goos, goarch, goarm: "", label: `${goos}-${goarch}` };
+}
+
 function goEnv(target) {
-  const [goos, goarch] = target.split("/");
   let cgo = process.env.CGO_ENABLED;
-  if (cgo === undefined || cgo === "") cgo = goos === "darwin" ? "1" : "0";
+  if (cgo === undefined || cgo === "") cgo = target.goos === "darwin" ? "1" : "0";
   const tags = [
     ...SINGBOX_BASE_TAGS,
-    ...(goos === "darwin" && cgo !== "0" ? SINGBOX_CGO_TAGS : []),
+    ...(target.goos === "darwin" && cgo !== "0" ? SINGBOX_CGO_TAGS : []),
+    // Leave out the mygo desktop shell (and its purego/libdl dependency) so
+    // the server binary is self-contained and static on Linux.
+    "skate_server",
   ];
-  return {
+  const env = {
     ...process.env,
-    GOOS: goos,
-    GOARCH: goarch,
+    GOOS: target.goos,
+    GOARCH: target.goarch,
     CGO_ENABLED: cgo,
     GOFLAGS: mergeTags(process.env.GOFLAGS ?? "", tags),
   };
+  if (target.goarm) env.GOARM = target.goarm;
+  else delete env.GOARM;
+  return env;
 }
 
 function binaryName(target) {
-  const name = `skate-web-${target.replace("/", "-")}`;
-  return target.startsWith("windows/") ? `${name}.exe` : name;
+  const name = `skate-web-${target.label}`;
+  return target.goos === "windows" ? `${name}.exe` : name;
 }
 
 function copyFrontend() {
@@ -61,30 +91,35 @@ function copyFrontend() {
 }
 
 function build(args) {
-  const target = platformArg(args) || hostPlatform();
+  const platform = platformArg(args);
+  const rawTargets = platform ? platform.split(",").map((s) => s.trim()).filter(Boolean) : [hostPlatform()];
+  const targets = rawTargets.map(parseTarget);
   const web = spawnSync(process.execPath, ["run", "build:web"], { stdio: "inherit" });
   if (web.status !== 0) process.exit(web.status ?? 1);
   copyFrontend();
 
   const outDir = join(root, "build/web");
   mkdirSync(outDir, { recursive: true });
-  const out = join(outDir, binaryName(target));
-  console.log(`[web] 构建服务端 ${target} -> ${out}`);
-  const go = spawnSync(
-    "go",
-    ["build", "-trimpath", "-ldflags", "-s -w", "-o", out, "."],
-    { stdio: "inherit", env: goEnv(target) },
-  );
-  if (go.error) {
-    console.error(go.error);
-    process.exit(1);
+  for (const target of targets) {
+    const out = join(outDir, binaryName(target));
+    const arch = target.goarch + (target.goarm ? `/v${target.goarm}` : "");
+    console.log(`[web] 构建服务端 ${target.goos}/${arch} -> ${out}`);
+    const go = spawnSync(
+      "go",
+      ["build", "-trimpath", "-ldflags", "-s -w", "-o", out, "."],
+      { stdio: "inherit", env: goEnv(target) },
+    );
+    if (go.error) {
+      console.error(go.error);
+      process.exit(1);
+    }
+    if (go.status !== 0) process.exit(go.status ?? 1);
+    console.log(`[web] 完成：${out}`);
   }
-  if (go.status !== 0) process.exit(go.status ?? 1);
-  console.log(`[web] 完成：${out}`);
 }
 
 function dev(args) {
-  const target = hostPlatform();
+  const target = parseTarget(hostPlatform());
   const extra = args.filter((a) => !a.startsWith("-platform"));
   console.log("[web] 启动 Go 服务（127.0.0.1:8080）与 Vite（http://localhost:5173）…");
   const server = spawn(
@@ -111,7 +146,7 @@ function dev(args) {
 }
 
 function serve(args) {
-  const target = hostPlatform();
+  const target = parseTarget(hostPlatform());
   const bin = join(root, "build/web", binaryName(target));
   if (!existsSync(bin)) {
     console.error(`未找到 ${bin}，请先运行 bun run web:build`);

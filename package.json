@@ -20,7 +20,11 @@
     "web:build": "bun scripts/web.mjs build",
     "web:serve": "bun scripts/web.mjs serve",
     "web:build:linux": "bun scripts/web.mjs build -platform linux/amd64",
-    "web:build:linux-arm64": "bun scripts/web.mjs build -platform linux/arm64"
+    "web:build:linux-arm64": "bun scripts/web.mjs build -platform linux/arm64",
+    "web:build:linux-x86": "bun scripts/web.mjs build -platform linux/386",
+    "web:build:linux-armv7": "bun scripts/web.mjs build -platform linux/armv7",
+    "web:build:linux-armv6": "bun scripts/web.mjs build -platform linux/armv6",
+    "web:build:linux-all": "bun scripts/web.mjs build -platform linux/amd64,linux/386,linux/arm64,linux/armv7,linux/armv6"
   },
   "dependencies": {
     "mygo-runtime": "^1.0.0-beta.14",

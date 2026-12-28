@@ -132,16 +132,23 @@ React 前端与全部 Go 服务也支持以无界面方式运行，适合部署�
 
 ```bash
 bun run web:build                 # 构建当前平台服务端（前端内嵌进单文件二进制）
-bun run web:build:linux           # 交叉编译 linux/amd64
-bun run web:build:linux-arm64     # 交叉编译 linux/arm64
+bun run web:build:linux           # 交叉编译 linux/amd64（x86_64）
+bun run web:build:linux-x86       # 交叉编译 linux/386（32 位 x86）
+bun run web:build:linux-arm64     # 交叉编译 linux/arm64（aarch64）
+bun run web:build:linux-armv7     # 交叉编译 linux/armv7（32 位 ARM，路由器常见）
+bun run web:build:linux-armv6     # 交叉编译 linux/armv6
+bun run web:build:linux-all       # 一次构建 amd64 / 386 / arm64 / armv7 / armv6
 bun run web:serve -- --listen 127.0.0.1:8080                 # 运行已构建的服务端
 bun run web:dev -- --data-dir /tmp/skate-dev                 # 开发：Go API(8080) + Vite(5173，代理 /api)
 ```
 
-直接运行构建产物：
+Web 服务端构建不包含 mygo 桌面壳，Linux 下为静态链接单文件（不依赖 glibc/libdl，可运行在 musl/OpenWrt 环境）。按路由器架构选择产物（用 `uname -m` 查看：`x86_64`→`linux-amd64`，`i686/i386`→`linux-386`，`aarch64`→`linux-arm64`，`armv7l`→`linux-armv7`，`armv6l`→`linux-armv6`；也支持 `-platform linux/armv5`）。直接运行：
 
 ```bash
 ./build/web/skate-web-linux-amd64 serve --listen 0.0.0.0:8080 --password 'your-password'
+# ARM 路由器示例
+./build/web/skate-web-linux-armv7 serve --listen 0.0.0.0:8080 --password 'your-password'
+./build/web/skate-web-linux-arm64 serve --listen 0.0.0.0:8080 --password 'your-password'
 ```
 
 常用参数与环境变量：

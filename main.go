@@ -1,10 +1,11 @@
+//go:build !skate_server
+
 package main
 
 import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"runtime"
 	"sync/atomic"
 	"time"
@@ -13,7 +14,6 @@ import (
 
 	"skate/internal/app"
 	"skate/internal/desktop"
-	"skate/internal/kernelhost"
 )
 
 func main() {
@@ -21,25 +21,7 @@ func main() {
 		runServer(os.Args[2:])
 		return
 	}
-	if specPath, ok := kernelhost.HelperSpecPath(os.Args); ok {
-		if err := kernelhost.Run(specPath); err != nil {
-			log.Printf("kernel helper: %v", err)
-			os.Exit(1)
-		}
-		return
-	}
-	if handled, err := kernelhost.MaybeRunService(os.Args); handled {
-		if err != nil {
-			log.Printf("kernel service: %v", err)
-			os.Exit(1)
-		}
-		return
-	}
-	if handled, err := kernelhost.MaybeInstallService(os.Args); handled {
-		if err != nil {
-			log.Printf("install kernel service: %v", err)
-			os.Exit(1)
-		}
+	if handleKernelHelperModes() {
 		return
 	}
 	if !mygo.App.RequestSingleInstanceLock() {
@@ -413,14 +395,4 @@ func registerShortcuts(runtimeSvc *app.RuntimeService, settings *app.SettingsSer
 	}); err != nil {
 		log.Printf("register shortcut toggle system proxy: %v", err)
 	}
-}
-
-// skateDataDir returns the directory holding all skate data. Development and
-// installed builds share it, so settings and data carry across either.
-func skateDataDir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".skate"), nil
 }

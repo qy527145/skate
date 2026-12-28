@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -109,4 +110,14 @@ func runServer(args []string) {
 		core.Close()
 		os.Exit(1)
 	}
+}
+
+// skateDataDir returns the directory holding all skate data. Development and
+// installed builds share it, so settings and data carry across either.
+func skateDataDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".skate"), nil
 }
