@@ -11,8 +11,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os/user"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -302,7 +304,7 @@ func (c *Client) Connections(ctx context.Context) (ConnectionsSnapshot, error) {
 			SourcePort:      conn.Metadata.SourcePort,
 			DestinationIP:   conn.Metadata.DestinationIP,
 			DestinationPort: conn.Metadata.DestinationPort,
-			ProcessPath:     conn.Metadata.ProcessPath,
+			ProcessPath:     normalizeProcessPath(conn.Metadata.ProcessPath),
 			Upload:          conn.Upload,
 			Download:        conn.Download,
 			Start:           conn.Start,
@@ -322,6 +324,51 @@ func (c *Client) CloseAllConnections(ctx context.Context) error {
 // CloseConnection closes one active connection by ID.
 func (c *Client) CloseConnection(ctx context.Context, id string) error {
 	return c.doJSON(ctx, http.MethodDelete, "/connections/"+url.PathEscape(id), nil, nil)
+}
+
+var processOwnerCache sync.Map // suffix token -> bool
+
+func isProcessOwnerToken(token string) bool {
+	if token == "" || strings.ContainsAny(token, "()") {
+		return false
+	}
+	if cached, ok := processOwnerCache.Load(token); ok {
+		return cached.(bool)
+	}
+	known := false
+	if token == "root" {
+		known = true
+	} else if _, err := strconv.ParseUint(token, 10, 32); err == nil {
+		known = true
+	} else if current, err := user.Current(); err == nil && current.Username == token {
+		known = true
+	} else if u, err := user.Lookup(token); err == nil && u != nil {
+		known = true
+	}
+	processOwnerCache.Store(token, known)
+	return known
+}
+
+// normalizeProcessPath removes the " (user)" annotation sing-box appends to
+// processPath in its Clash API. The rest of the app (and sing-box itself)
+// treats processPath as the executable path: process_name rules match
+// filepath.Base(path), and path-prefix rules match against the path. Keeping
+// the annotation would turn process names into "Feishu (xuqiao)" and make
+// process-scoped capture or routing rules never match.
+func normalizeProcessPath(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return raw
+	}
+	open := strings.LastIndex(raw, " (")
+	if open <= 0 || !strings.HasSuffix(raw, ")") {
+		return raw
+	}
+	token := raw[open+2 : len(raw)-1]
+	if !isProcessOwnerToken(token) {
+		return raw
+	}
+	return raw[:open]
 }
 
 func (c *Client) newRequest(ctx context.Context, method, path string, in any) (*http.Request, error) {
