@@ -16,8 +16,10 @@ import (
 )
 
 const (
-	gatewayDNSChain = "SKATE_GATEWAY_DNS"
-	gatewayFwdChain = "SKATE_GATEWAY_FWD"
+	gatewayDNSChain  = "SKATE_GATEWAY_DNS"
+	gatewayDNS6Chain = "SKATE_GATEWAY_DNS6"
+	gatewayFwdChain  = "SKATE_GATEWAY_FWD"
+	gatewayFwd6Chain = "SKATE_GATEWAY_FWD6"
 
 	procIPv4Forward = "/proc/sys/net/ipv4/ip_forward"
 	procIPv6Forward = "/proc/sys/net/ipv6/conf/all/forwarding"
@@ -30,18 +32,22 @@ type stateFile struct {
 	PrevIPv6    string `json:"prevIpv6,omitempty"`
 }
 
-func findIPTables() (string, error) {
-	for _, name := range []string{"iptables", "iptables-legacy", "iptables-nft"} {
-		if p, err := exec.LookPath(name); err == nil {
+func findIPTables() (string, error) { return findIptablesBinary("iptables") }
+
+func findIP6Tables() (string, error) { return findIptablesBinary("ip6tables") }
+
+func findIptablesBinary(name string) (string, error) {
+	for _, n := range []string{name, name + "-legacy", name + "-nft"} {
+		if p, err := exec.LookPath(n); err == nil {
 			return p, nil
 		}
 	}
-	for _, path := range []string{"/usr/sbin/iptables", "/sbin/iptables", "/usr/bin/iptables"} {
+	for _, path := range []string{"/usr/sbin/" + name, "/sbin/" + name, "/usr/bin/" + name} {
 		if info, err := os.Stat(path); err == nil && !info.IsDir() {
 			return path, nil
 		}
 	}
-	return "", errors.New("未找到 iptables，无法配置局域网网关规则")
+	return "", fmt.Errorf("未找到 %s，无法配置局域网网关规则", name)
 }
 
 func runCmd(ctx context.Context, bin string, args ...string) (string, error) {
@@ -105,6 +111,15 @@ func cleanupRules(ipt string) {
 	_ = iptablesRun(ipt, "-t", "filter", "-X", gatewayFwdChain)
 }
 
+func cleanupRules6(ipt string) {
+	deleteJumps(ipt, "nat", "PREROUTING", gatewayDNS6Chain)
+	deleteJumps(ipt, "filter", "FORWARD", gatewayFwd6Chain)
+	_ = iptablesRun(ipt, "-t", "nat", "-F", gatewayDNS6Chain)
+	_ = iptablesRun(ipt, "-t", "nat", "-X", gatewayDNS6Chain)
+	_ = iptablesRun(ipt, "-t", "filter", "-F", gatewayFwd6Chain)
+	_ = iptablesRun(ipt, "-t", "filter", "-X", gatewayFwd6Chain)
+}
+
 func applyRules(ipt string, cfg Config) error {
 	dnsTarget := cfg.DNSIPv4 + ":53"
 	if err := iptablesRun(ipt, "-t", "nat", "-N", gatewayDNSChain); err != nil {
@@ -136,6 +151,41 @@ func applyRules(ipt string, cfg Config) error {
 		}
 	}
 	return iptablesRun(ipt, "-t", "filter", "-I", "FORWARD", "1", "-j", gatewayFwdChain)
+}
+
+// applyRules6 mirrors applyRules for IPv6: LAN DNS queries are DNATed to the
+// IPv6 gateway DNS address and LAN<->TUN forwarding is accepted.
+func applyRules6(ipt string, cfg Config) error {
+	dnsTarget := "[" + cfg.DNSIPv6 + "]:53"
+	if err := iptablesRun(ipt, "-t", "nat", "-N", gatewayDNS6Chain); err != nil {
+		return err
+	}
+	if err := iptablesRun(ipt, "-t", "nat", "-A", gatewayDNS6Chain, "-p", "udp", "--dport", "53", "-j", "DNAT", "--to-destination", dnsTarget); err != nil {
+		return err
+	}
+	if err := iptablesRun(ipt, "-t", "nat", "-A", gatewayDNS6Chain, "-p", "tcp", "--dport", "53", "-j", "DNAT", "--to-destination", dnsTarget); err != nil {
+		return err
+	}
+	for _, iface := range cfg.Interfaces {
+		if err := iptablesRun(ipt, "-t", "nat", "-A", "PREROUTING", "-i", iface, "-p", "udp", "--dport", "53", "-j", gatewayDNS6Chain); err != nil {
+			return err
+		}
+		if err := iptablesRun(ipt, "-t", "nat", "-A", "PREROUTING", "-i", iface, "-p", "tcp", "--dport", "53", "-j", gatewayDNS6Chain); err != nil {
+			return err
+		}
+	}
+	if err := iptablesRun(ipt, "-t", "filter", "-N", gatewayFwd6Chain); err != nil {
+		return err
+	}
+	for _, iface := range cfg.Interfaces {
+		if err := iptablesRun(ipt, "-t", "filter", "-A", gatewayFwd6Chain, "-i", iface, "-o", cfg.TUNName, "-j", "ACCEPT"); err != nil {
+			return err
+		}
+		if err := iptablesRun(ipt, "-t", "filter", "-A", gatewayFwd6Chain, "-i", cfg.TUNName, "-o", iface, "-j", "ACCEPT"); err != nil {
+			return err
+		}
+	}
+	return iptablesRun(ipt, "-t", "filter", "-I", "FORWARD", "1", "-j", gatewayFwd6Chain)
 }
 
 func readProcString(path string) (string, bool) {
@@ -283,14 +333,33 @@ func (m *Manager) Apply(cfg Config) error {
 	if err != nil {
 		return err
 	}
+	var ip6t string
+	if cfg.DNSIPv6 != "" {
+		ip6t, err = findIP6Tables()
+		if err != nil {
+			return err
+		}
+	}
 	// Remove any stale rules from a previous run before installing ours.
-	cleanupRules(ipt)
-	if err := applyRules(ipt, cfg); err != nil {
+	rollback := func() {
 		cleanupRules(ipt)
+		if ip6t != "" {
+			cleanupRules6(ip6t)
+		}
+	}
+	rollback()
+	if err := applyRules(ipt, cfg); err != nil {
+		rollback()
 		return err
 	}
+	if ip6t != "" {
+		if err := applyRules6(ip6t, cfg); err != nil {
+			rollback()
+			return err
+		}
+	}
 	if err := enableForwarding(m.statePath); err != nil {
-		cleanupRules(ipt)
+		rollback()
 		return err
 	}
 	m.applied = true
@@ -316,6 +385,9 @@ func (m *Manager) Stop() error {
 	} else if m.applied {
 		firstErr = err
 	}
+	if ip6t, err := findIP6Tables(); err == nil {
+		cleanupRules6(ip6t)
+	}
 	if err := restoreForwarding(m.statePath); err != nil && firstErr == nil {
 		firstErr = err
 	}
@@ -336,6 +408,9 @@ func (m *Manager) Recover() {
 	}
 	if ipt, err := findIPTables(); err == nil {
 		cleanupRules(ipt)
+	}
+	if ip6t, err := findIP6Tables(); err == nil {
+		cleanupRules6(ip6t)
 	}
 	_ = restoreForwarding(m.statePath)
 }

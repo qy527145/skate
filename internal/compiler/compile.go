@@ -41,10 +41,12 @@ type Options struct {
 	// from the configured LAN interfaces and excludes LAN destinations, and
 	// the runtime installs firewall/DNS rules for LAN clients.
 	Gateway *GatewayConfig
-	// DNSIPv4Only suppresses AAAA answers when the host has no globally
-	// routable IPv6 address. Clients otherwise prefer AAAA records the
-	// machine cannot reach, and every direct connection fails with
-	// "no route to host". Mirrors mihomo's dns.ipv6: false.
+	// GatewayPlan carries non-overlapping TUN/fake-IP prefixes chosen for
+	// gateway mode. Nil makes the compiler use the historical defaults.
+	GatewayPlan *GatewayPlan
+	// DNSIPv4Only suppresses AAAA answers. It is only honored for non-gateway
+	// plans when the host has no globally routable IPv6 address; gateway mode
+	// always carries IPv6 for LAN clients.
 	DNSIPv4Only bool
 	// Capture enables mitmproxy capture for TCP traffic entering through the
 	// TUN inbound and the mixed proxy port. Nil disables capture.
@@ -171,7 +173,15 @@ type Result struct {
 	CaptureWarning string
 	AllowLan       bool
 	// Gateway is non-nil when LAN gateway mode is compiled into this plan.
-	Gateway  *GatewayInfo
+	Gateway *GatewayInfo
+	// TUNIPv4 and TUNIPv6 are the effective TUN interface addresses and
+	// FakeIPv4/FakeIPv6 the normalized fake-IP ranges used by this plan. Both
+	// families are set in gateway mode; legacy non-gateway plans may leave
+	// them empty.
+	TUNIPv4  string
+	TUNIPv6  string
+	FakeIPv4 string
+	FakeIPv6 string
 	Warnings []string
 }
 
@@ -207,7 +217,7 @@ type yamlConfig struct {
 	BindAddress        string           `yaml:"bind-address,omitempty"`
 	Mode               string           `yaml:"mode"`
 	LogLevel           string           `yaml:"log-level"`
-	IPv6               bool             `yaml:"ipv6"`
+	IPv6               bool             `yaml:"ipv6,omitempty"`
 	FindProcessMode    string           `yaml:"find-process-mode,omitempty"`
 	ExternalController string           `yaml:"external-controller"`
 	Secret             string           `yaml:"secret,omitempty"`
@@ -549,6 +559,20 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 	if opts.TUN && dnsCfg == nil {
 		dnsCfg = &DNSConfig{Preset: "anti-poison"}
 	}
+	gwPlan := gwInfo.AddrPlan()
+	if gwInfo != nil {
+		// Gateway mode always carries IPv6 and pins the fake-IP pool to the
+		// range the runtime actually allocated: mihomo derives its TUN address
+		// from dns.fake-ip-range, so the two must agree.
+		if dnsCfg == nil {
+			dnsCfg = &DNSConfig{Preset: "anti-poison"}
+		}
+		cp := *dnsCfg
+		cp.FakeIPv4 = gwPlan.FakeIPv4
+		cp.FakeIPv6 = gwPlan.FakeIPv6
+		cp.IPv6 = true
+		dnsCfg = &cp
+	}
 	dnsBlock, err := dnsYAML(dnsCfg, opts.TUN)
 	if err != nil {
 		return nil, err
@@ -569,6 +593,9 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 				tunBlock["exclude-interface"] = gwInfo.ExcludeInterfaces
 			}
 			tunBlock["route-exclude-address"] = gwInfo.ExcludeCIDRs
+			if gwPlan.TUNIPv6 != "" {
+				tunBlock["inet6-address"] = []string{gwPlan.TUNIPv6}
+			}
 		}
 		// TUN 流量进入内核时只有目标 IP，需要靠 DNS 映射与嗅探还原
 		// 域名，才能命中域名类规则并把域名交给远端代理解析。
@@ -594,6 +621,10 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 	}
 	res.TUN = opts.TUN
 	res.Gateway = gwInfo
+	res.TUNIPv4 = gwPlan.TUNIPv4
+	res.TUNIPv6 = gwPlan.TUNIPv6
+	res.FakeIPv4 = gwPlan.FakeIPv4
+	res.FakeIPv6 = gwPlan.FakeIPv6
 	res.Capture = capture != nil && !capture.Fallback
 	if capture != nil {
 		res.CapturePort = capture.Port
@@ -624,6 +655,7 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 		Mode:               "rule",
 		LogLevel:           opts.LogLevel,
 		FindProcessMode:    "always",
+		IPv6:               gwPlan.TUNIPv6 != "",
 		ExternalController: opts.Controller,
 		Secret:             opts.Secret,
 		Profile:            yamlProfile{StoreSelected: false, StoreFakeIP: false},

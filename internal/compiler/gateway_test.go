@@ -3,6 +3,7 @@ package compiler
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"skate/internal/strategy"
@@ -96,6 +97,85 @@ func TestCompileGatewaySingBox(t *testing.T) {
 	}
 	if !slices.Contains(anyStrings(tun["route_exclude_address"]), "192.168.50.0/24") {
 		t.Fatalf("route_exclude_address = %#v", tun["route_exclude_address"])
+	}
+}
+
+func TestCompileGatewayAllocatedPlanBothKernels(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinGlobalID)
+	for _, kernel := range []string{KernelMihomo, KernelSingBox} {
+		opts := baseOpts()
+		opts.Kernel = kernel
+		if kernel == KernelSingBox {
+			opts.RuleSetDir = t.TempDir()
+			opts.GeoDir = t.TempDir()
+		}
+		opts.TUN = true
+		opts.Gateway = &GatewayConfig{
+			Interfaces:        []string{"br-lan"},
+			ExcludeInterfaces: []string{"eth0"},
+			ExcludeCIDRs:      []string{"192.168.31.0/24"},
+		}
+		opts.GatewayPlan = &GatewayPlan{
+			TUNIPv4:  "10.255.255.1/30",
+			TUNIPv6:  "fd73:6b61:7465:0::1/126",
+			FakeIPv4: "100.64.0.0/16",
+			FakeIPv6: "fd73:6b61:7465:8000::/96",
+		}
+		res, err := CompileStrategy(st, testNodes(), opts)
+		if err != nil {
+			t.Fatalf("%s: %v", kernel, err)
+		}
+		if res.Gateway == nil {
+			t.Fatalf("%s: Gateway nil", kernel)
+		}
+		if kernel == KernelSingBox && res.TUNIPv6 != "fd73:6b61:7465:0::1/126" {
+			t.Fatalf("sing-box: TUNIPv6 = %q", res.TUNIPv6)
+		}
+		if res.FakeIPv6 != "fd73:6b61:7465:8000::/96" {
+			t.Fatalf("%s: FakeIPv6 = %q", kernel, res.FakeIPv6)
+		}
+		if kernel == KernelMihomo {
+			if res.FakeIPv4 != "100.64.0.0/16" {
+				t.Fatalf("mihomo FakeIPv4 = %q", res.FakeIPv4)
+			}
+			if res.Gateway.DNSIPv4 != "100.64.0.2" || res.Gateway.DNSIPv6 != "fd73:6b61:7465:8000::2" {
+				t.Fatalf("mihomo DNS addrs = %s %s", res.Gateway.DNSIPv4, res.Gateway.DNSIPv6)
+			}
+			if !strings.Contains(string(res.Config), "ipv6: true") || !strings.Contains(string(res.Config), "fake-ip-range: 100.64.0.1/16") || !strings.Contains(string(res.Config), "fake-ip-range6: fd73:6b61:7465:8000::1/96") {
+				t.Fatalf("mihomo ipv6/fake-ip config missing:\n%s", res.Config)
+			}
+		} else {
+			if res.Gateway.DNSIPv4 != "10.255.255.2" || res.Gateway.DNSIPv6 != "fd73:6b61:7465::2" {
+				t.Fatalf("sing-box DNS addrs = %s %s", res.Gateway.DNSIPv4, res.Gateway.DNSIPv6)
+			}
+			var cfg map[string]any
+			if err := json.Unmarshal(res.Config, &cfg); err != nil {
+				t.Fatal(err)
+			}
+			inbounds := cfg["inbounds"].([]any)
+			var tun map[string]any
+			for _, raw := range inbounds {
+				ib := raw.(map[string]any)
+				if ib["type"] == "tun" {
+					tun = ib
+				}
+			}
+			addrs := tun["address"].([]any)
+			if len(addrs) != 2 || addrs[0] != "10.255.255.1/30" || addrs[1] != "fd73:6b61:7465:0::1/126" {
+				t.Fatalf("sing-box tun addresses = %#v", tun["address"])
+			}
+			dns := cfg["dns"].(map[string]any)
+			var fake map[string]any
+			for _, raw := range dns["servers"].([]any) {
+				srv := raw.(map[string]any)
+				if srv["type"] == "fakeip" {
+					fake = srv
+				}
+			}
+			if fake == nil || fake["inet4_range"] != "100.64.0.0/16" || fake["inet6_range"] != "fd73:6b61:7465:8000::/96" {
+				t.Fatalf("sing-box fakeip server = %#v", fake)
+			}
+		}
 	}
 }
 

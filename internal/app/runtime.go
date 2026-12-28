@@ -695,6 +695,14 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 		return nil, model.Strategy{}, err
 	}
 	ruleSets := compiler.RuleSetFilesFor(row.Data, allRuleSets)
+	var gwPlan *compiler.GatewayPlan
+	if gatewayCfg != nil {
+		plan, err := r.allocateGatewayPlan(gatewayCfg)
+		if err != nil {
+			return nil, model.Strategy{}, err
+		}
+		gwPlan = plan
+	}
 	res, err := compiler.CompileStrategy(row.Data, nodes, compiler.Options{
 		MixedPort:   mixedPort,
 		ProbePort:   probePort,
@@ -709,6 +717,7 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 		Kernel:      kernel,
 		TUN:         tun,
 		Gateway:     gatewayCfg,
+		GatewayPlan: gwPlan,
 		Capture:     capture,
 		AllowLan:    r.core.allowLanSetting(),
 		GeoDir:      filepath.Join(base, "singbox", "geo"),
@@ -748,6 +757,22 @@ func (r *runtimeManager) gatewayCompileOptions() (*compiler.GatewayConfig, error
 	}, nil
 }
 
+// allocateGatewayPlan picks non-overlapping TUN/fake-IP prefixes for the
+// current network state so gateway mode never collides with a LAN subnet, a
+// Docker bridge, a route or a local client's 198.18.0.0/15 fake-IP pool.
+func (r *runtimeManager) allocateGatewayPlan(cfg *compiler.GatewayConfig) (*compiler.GatewayPlan, error) {
+	plan, err := gateway.Allocate(cfg.ExcludeCIDRs, true)
+	if err != nil {
+		return nil, fmt.Errorf("分配网关地址失败：%w", err)
+	}
+	return &compiler.GatewayPlan{
+		TUNIPv4:  plan.TUNIPv4,
+		TUNIPv6:  plan.TUNIPv6,
+		FakeIPv4: plan.FakeIPv4,
+		FakeIPv6: plan.FakeIPv6,
+	}, nil
+}
+
 func (r *runtimeManager) applyGateway(plan *compiler.Result) error {
 	if plan == nil || plan.Gateway == nil {
 		return nil
@@ -761,6 +786,7 @@ func (r *runtimeManager) applyGateway(plan *compiler.Result) error {
 		ExcludeCIDRs: plan.Gateway.ExcludeCIDRs,
 		TUNName:      plan.Gateway.TUNName,
 		DNSIPv4:      plan.Gateway.DNSIPv4,
+		DNSIPv6:      plan.Gateway.DNSIPv6,
 	})
 }
 

@@ -3,6 +3,7 @@ package compiler
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 )
 
@@ -13,6 +14,13 @@ type DNSConfig struct {
 	Preset      string   `json:"preset"`
 	Nameservers []string `json:"nameservers,omitempty"`
 	Fallback    []string `json:"fallback,omitempty"`
+	// FakeIPv4/FakeIPv6 override the fake-IP ranges in gateway mode so the
+	// kernel pool matches the TUN/DNS addresses chosen by the runtime.
+	FakeIPv4 string `json:"fakeIpv4,omitempty"`
+	FakeIPv6 string `json:"fakeIpv6,omitempty"`
+	// IPv6 enables AAAA handling (fake-ip pool for IPv6, or real AAAA
+	// answers) instead of suppressing AAAA responses.
+	IPv6 bool `json:"ipv6,omitempty"`
 }
 
 // SplitList splits a comma or newline separated list into trimmed,
@@ -86,27 +94,47 @@ func dnsYAML(cfg *DNSConfig, tun bool) (map[string]any, error) {
 	if tun {
 		enhancedMode = "redir-host"
 	}
+	ipv6 := cfg.IPv6
 	switch preset {
 	case "system":
 		return map[string]any{
 			"enable":        true,
-			"ipv6":          false,
+			"ipv6":          ipv6,
 			"enhanced-mode": enhancedMode,
 			"nameserver":    []string{"system"},
 		}, nil
 	case "anti-poison":
-		return map[string]any{
+		fakeRange := "198.18.0.1/16"
+		if strings.TrimSpace(cfg.FakeIPv4) != "" {
+			p, err := netip.ParsePrefix(strings.TrimSpace(cfg.FakeIPv4))
+			if err != nil || !p.Addr().Is4() {
+				return nil, fmt.Errorf("DNS fake-IP IPv4 网段无效：%s", cfg.FakeIPv4)
+			}
+			// mihomo uses the address part (not the masked base) as the /30
+			// TUN base: put the first host address here so the TUN address is
+			// range base + 1 and DNS is +2, matching gatewayInfo.
+			fakeRange = netip.PrefixFrom(p.Masked().Addr().Next(), p.Bits()).String()
+		}
+		block := map[string]any{
 			"enable":        true,
-			"ipv6":          false,
+			"ipv6":          ipv6,
 			"enhanced-mode": "fake-ip",
-			"fake-ip-range": "198.18.0.1/16",
+			"fake-ip-range": fakeRange,
 			"nameserver":    []string{"223.5.5.5", "119.29.29.29"},
 			"fallback":      []string{"https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"},
 			"fallback-filter": map[string]any{
 				"geoip":      true,
 				"geoip-code": "CN",
 			},
-		}, nil
+		}
+		if ipv6 && strings.TrimSpace(cfg.FakeIPv6) != "" {
+			p, err := netip.ParsePrefix(strings.TrimSpace(cfg.FakeIPv6))
+			if err != nil || !p.Addr().Is6() {
+				return nil, fmt.Errorf("DNS fake-IP IPv6 网段无效：%s", cfg.FakeIPv6)
+			}
+			block["fake-ip-range6"] = netip.PrefixFrom(p.Masked().Addr().Next(), p.Bits()).String()
+		}
+		return block, nil
 	case "custom":
 		servers, err := normalizeServers(cfg.Nameservers)
 		if err != nil {
@@ -121,7 +149,7 @@ func dnsYAML(cfg *DNSConfig, tun bool) (map[string]any, error) {
 		}
 		block := map[string]any{
 			"enable":        true,
-			"ipv6":          false,
+			"ipv6":          ipv6,
 			"enhanced-mode": enhancedMode,
 			"nameserver":    servers,
 		}

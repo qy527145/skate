@@ -480,11 +480,15 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 			"stack":        "system",
 		}
 		if gwInfo != nil {
+			tunInbound["address"] = []string{gwInfo.TUNIPv4, gwInfo.TUNIPv6}
 			tunInbound["interface_name"] = gwInfo.TUNName
 			if len(gwInfo.ExcludeInterfaces) > 0 {
 				tunInbound["exclude_interface"] = gwInfo.ExcludeInterfaces
 			}
 			tunInbound["route_exclude_address"] = gwInfo.ExcludeCIDRs
+			// Leave dns_address unset: sing-box's hijack mode then derives its
+			// DNS hijack addresses as "<first address> + 1" for both families,
+			// which is exactly DNSIPv4/DNSIPv6 that LAN DNS is DNATed to.
 		}
 		inbounds = append(inbounds, tunInbound)
 		route["auto_detect_interface"] = true
@@ -492,6 +496,12 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		gwInfo = nil
 	}
 	res.Gateway = gwInfo
+	if gwInfo != nil {
+		res.TUNIPv4 = gwInfo.TUNIPv4
+		res.TUNIPv6 = gwInfo.TUNIPv6
+		res.FakeIPv4 = gwInfo.FakeIPv4
+		res.FakeIPv6 = gwInfo.FakeIPv6
+	}
 	// Under TUN, resolve only domains that stay direct/domestic with a real
 	// resolver and hand every other A/AAAA query to a fake-ip pool. The fake IP
 	// is mapped back to the domain before routing, so proxied connections carry
@@ -524,6 +534,16 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 	if opts.TUN && dnsCfg == nil {
 		dnsCfg = &DNSConfig{Preset: "anti-poison"}
 	}
+	if gwInfo != nil {
+		if dnsCfg == nil {
+			dnsCfg = &DNSConfig{Preset: "anti-poison"}
+		}
+		cp := *dnsCfg
+		cp.FakeIPv4 = gwInfo.FakeIPv4
+		cp.FakeIPv6 = gwInfo.FakeIPv6
+		cp.IPv6 = true
+		dnsCfg = &cp
+	}
 	// Only a proxy-group outbound can carry the remote DoH used for non-A/AAAA
 	// queries; detouring to "direct" would defeat the purpose (and sing-box
 	// rejects detouring to an empty direct outbound).
@@ -535,7 +555,7 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 	if err != nil {
 		return nil, err
 	}
-	if dnsBlock != nil && opts.DNSIPv4Only {
+	if dnsBlock != nil && opts.DNSIPv4Only && gwInfo == nil {
 		// The host has no globally routable IPv6. Domestic DoT still answers
 		// AAAA for direct domains under TUN (and for node domains in port
 		// mode), and clients then prefer an address this machine cannot
@@ -1667,10 +1687,10 @@ func (c *sbCompileCtx) logicalDomainMatchForDNS(m model.Match) (dnsDomainMatch, 
 // resolver), leaking every foreign lookup to the domestic DNS/ISP. Route them
 // to a DoH server dialed through the proxy outbound instead; if no proxy
 // outbound is available fall back to the local resolver.
-func tunFakeIPDNSBlock(realServers []map[string]any, tunDNS *singBoxTunDNS, realTag, proxyOutbound string) map[string]any {
+func tunFakeIPDNSBlock(realServers []map[string]any, tunDNS *singBoxTunDNS, realTag, proxyOutbound, fake4, fake6 string) map[string]any {
 	if proxyOutbound == "" {
 		return map[string]any{
-			"servers": tunFakeIPDNSServers(realServers),
+			"servers": tunFakeIPDNSServers(realServers, fake4, fake6),
 			"rules":   tunDNS.rules(realTag),
 			"final":   realTag,
 		}
@@ -1688,19 +1708,26 @@ func tunFakeIPDNSBlock(realServers []map[string]any, tunDNS *singBoxTunDNS, real
 		"server": "remote",
 	})
 	return map[string]any{
-		"servers": tunFakeIPDNSServers(append(realServers, remote)),
+		"servers": tunFakeIPDNSServers(append(realServers, remote), fake4, fake6),
 		"rules":   rules,
 		"final":   realTag,
 	}
 }
 
-func tunFakeIPDNSServers(realServers []map[string]any) []map[string]any {
+func tunFakeIPDNSServers(realServers []map[string]any, fake4, fake6 string) []map[string]any {
+	if fake4 == "" {
+		fake4 = "198.18.0.0/15"
+	}
 	servers := make([]map[string]any, 0, len(realServers)+1)
-	servers = append(servers, map[string]any{
+	fake := map[string]any{
 		"type":        "fakeip",
 		"tag":         "fakeip",
-		"inet4_range": "198.18.0.0/15",
-	})
+		"inet4_range": fake4,
+	}
+	if fake6 != "" {
+		fake["inet6_range"] = fake6
+	}
+	servers = append(servers, fake)
 	return append(servers, realServers...)
 }
 
@@ -1758,7 +1785,7 @@ func singBoxDNS(cfg *DNSConfig, tunDNS *singBoxTunDNS, proxyOutbound string) (ma
 			// Resolve real IPs over encrypted domestic DNS instead; tags stay
 			// sys-N so the compiled rules look the same as before.
 			realServers := domesticDoTServers("sys-1", "sys-2")
-			return tunFakeIPDNSBlock(realServers, tunDNS, "sys-1", proxyOutbound), "", nil
+			return tunFakeIPDNSBlock(realServers, tunDNS, "sys-1", proxyOutbound, cfg.FakeIPv4, cfg.FakeIPv6), "", nil
 		}
 		return map[string]any{
 			"servers": []map[string]any{{"type": "local", "tag": "local"}},
@@ -1767,7 +1794,7 @@ func singBoxDNS(cfg *DNSConfig, tunDNS *singBoxTunDNS, proxyOutbound string) (ma
 	case "anti-poison":
 		if tunDNS != nil {
 			real := domesticDoTServers()
-			return tunFakeIPDNSBlock(real, tunDNS, "ali", proxyOutbound), "sing-box 的防污染 DNS 在 TUN 模式下使用 fake-ip 地址池，国内域名由阿里/腾讯 DoT（223.5.5.5、1.12.12.12）解析", nil
+			return tunFakeIPDNSBlock(real, tunDNS, "ali", proxyOutbound, cfg.FakeIPv4, cfg.FakeIPv6), "sing-box 的防污染 DNS 在 TUN 模式下使用 fake-ip 地址池，国内域名由阿里/腾讯 DoT（223.5.5.5、1.12.12.12）解析", nil
 		}
 		servers := append(domesticDoTServers(),
 			map[string]any{"type": "https", "tag": "cf", "server": "1.1.1.1", "tls": map[string]any{"enabled": true, "server_name": "cloudflare-dns.com"}},

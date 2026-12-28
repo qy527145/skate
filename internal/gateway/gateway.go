@@ -23,6 +23,9 @@ type Config struct {
 	ExcludeCIDRs []string
 	TUNName      string
 	DNSIPv4      string
+	// DNSIPv6 is the IPv6 address LAN AAAA DNS queries are DNATed to.
+	// Empty disables IPv6 DNS redirection (legacy callers).
+	DNSIPv6 string
 }
 
 // Resolved is the effective interface/CIDR list derived from settings.
