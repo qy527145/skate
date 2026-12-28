@@ -1097,6 +1097,130 @@ const EN: Record<string, string> = {
   "从网址快速创建": "Create from URL",
   "快速创建": "Create",
   "自动拆成域名与路径，并预填一条「替换响应体」动作。": "Splits the URL into host and path, and pre-fills a Replace body action.",
+
+  // Capture scope menus
+  "抓包未开启": "Capture is off",
+  "抓包未生效": "Capture inactive",
+  "抓包已关闭": "Capture is off",
+  "抓包范围": "Capture scope",
+  "查看和调整抓包范围": "View and adjust capture scope",
+  "全部应用": "All apps",
+  "仅 {name}": "Only {name}",
+  "仅 {n} 个应用": "Only {n} apps",
+  "仅 {host}": "Only {host}",
+  "仅 {n} 个域名": "Only {n} domains",
+  "{p} 个应用 · {d} 个域名": "{p} apps · {d} domains",
+  "从抓包范围移除「{name}」": "Remove “{name}” from capture scope",
+  "决定哪些应用的 TCP 流量先经过 mitmproxy 解密，再回到 skate 按策略路由。":
+    "Choose which apps’ TCP traffic is decrypted by mitmproxy and then routed by skate’s strategy.",
+  "正在捕获命中范围的连接；请求可在 mitmweb 中查看。":
+    "Capturing connections in scope; inspect requests in mitmweb.",
+  "mitmproxy 未就绪，当前流量回落到默认路由。":
+    "mitmproxy is not ready; traffic currently falls back to normal routing.",
+  "开启后只处理命中范围的连接，其他流量照常转发。":
+    "When enabled, only connections in scope go through mitmproxy; everything else routes normally.",
+  "当前范围": "Current scope",
+  "抓全部应用": "Capture all apps",
+  "所有应用的 TCP 流量都会经过 mitmproxy。想缩小范围时，在列表任意行点「抓包」即可一键仅抓某个应用或域名。":
+    "All apps’ TCP traffic goes through mitmproxy. To narrow it down, click “Capture” on any row to capture only that app or domain.",
+  "只有命中这些应用或域名的 TCP 连接会经过 mitmproxy。移除全部后会恢复为抓取全部应用。":
+    "Only TCP connections matching these apps or domains go through mitmproxy. Removing them all restores capturing every app.",
+  "已排除 {n} 项": "{n} exclusions",
+  "被排除的应用、域名与 IP 不经过 mitmproxy，按正常路由转发。":
+    "Excluded apps, domains and IPs skip mitmproxy and follow normal routing.",
+  "管理": "Manage",
+  "在下方任意应用或连接行点「抓包」即可设为仅抓该应用/域名，或把它排除。开启抓包时会拒绝 UDP 443（QUIC），让应用回落到 TCP。":
+    "Click “Capture” on any app or connection below to capture only that app/domain or exclude it. While capture is on, UDP 443 (QUIC) is rejected so apps fall back to TCP.",
+  "所在应用已排除抓包": "Its app is excluded from capture",
+  "已排除：抓包时跳过此域名": "Excluded: this domain skips capture",
+  "已排除：抓包时跳过此目标 IP": "Excluded: this destination IP skips capture",
+  "当前仅抓取此域名": "Currently capturing only this domain",
+  "当前仅抓取此进程": "Currently capturing only this process",
+  "不在当前抓包范围内": "Outside the current capture scope",
+  "在抓包范围内": "Inside the capture scope",
+  "「{name}」的抓包操作": "Capture actions for “{name}”",
+  "开启抓包并仅抓此域名": "Enable capture for this domain only",
+  "正在仅抓此域名": "Capturing only this domain",
+  "仅抓此域名": "Capture only this domain",
+  "只让「{host}」及其子域的连接经过 mitmproxy，其他流量不抓包。":
+    "Only connections to “{host}” and its subdomains go through mitmproxy; nothing else is captured.",
+  "开启抓包并仅抓进程 {name}": "Enable capture for process {name} only",
+  "正在仅抓此进程": "Capturing only this process",
+  "仅抓进程 {name}": "Capture only process {name}",
+  "只抓取这个进程的 TCP 流量；按应用整体抓包可在「按进程」视图操作。":
+    "Capture only this process’s TCP traffic; use the By process view to capture a whole app.",
+  "该目标不经过 mitmproxy，按正常路由转发；适合证书固定的接口。":
+    "This destination skips mitmproxy and follows normal routing; useful for pinned endpoints.",
+  "这条连接没有可用的域名或目标 IP，无法从连接维度调整抓包。":
+    "This connection has no usable domain or destination IP, so capture cannot be adjusted per connection.",
+  "已排除：抓包时跳过此应用": "Excluded: this app skips capture",
+  "当前仅抓取此应用": "Currently capturing only this app",
+  "正在抓包：范围为全部应用": "Capturing all apps",
+  "内核没有识别到这个进程，无法调整抓包": "The kernel could not identify this process, so capture cannot be adjusted",
+  "开启抓包并仅抓此应用": "Enable capture for this app only",
+  "正在仅抓此应用": "Capturing only this app",
+  "仅抓此应用": "Capture only this app",
+  "把抓包范围切换为仅「{name}」：只让这个应用的连接经过 mitmproxy，其他应用不抓包。":
+    "Switch capture scope to “{name}” only: just this app goes through mitmproxy; other apps are not captured.",
+  "加入当前抓包范围": "Add to current capture scope",
+  "保留现有范围，把这个应用也加入抓包。": "Keep the current scope and also capture this app.",
+  "恢复「{name}」的抓包": "Capture “{name}” again",
+  "抓包时跳过此应用": "Skip this app during capture",
+  "重新让这个应用的连接经过 mitmproxy。": "Let this app’s connections go through mitmproxy again.",
+  "这个应用不经过 mitmproxy，按正常路由转发；适合证书固定（SSL pinning）的应用。":
+    "This app skips mitmproxy and follows normal routing; useful for apps with certificate pinning.",
+  "已切换为抓取全部应用的 TCP 流量。": "Capture scope switched to all apps’ TCP traffic.",
+  "已保存为抓取全部应用，开启抓包后生效。": "Saved as capture all apps; takes effect when capture is enabled.",
+  "已移除「{name}」，抓包范围已清空并恢复为抓取全部应用。":
+    "Removed “{name}”; the scope is empty, so capture is back to all apps.",
+  "已移除「{name}」，范围已清空；开启抓包时将抓取全部应用。":
+    "Removed “{name}”; the scope is empty, so enabling capture will capture all apps.",
+  "已从抓包范围移除「{name}」。": "Removed “{name}” from capture scope.",
+  "已开启抓包，并仅抓取「{name}」。其他应用不经过 mitmproxy。":
+    "Capture enabled for “{name}” only. Other apps skip mitmproxy.",
+  "抓包范围已切换为仅「{name}」。其他应用不再经过 mitmproxy。":
+    "Capture scope switched to “{name}” only. Other apps no longer go through mitmproxy.",
+  "已将「{name}」加入抓包范围。": "Added “{name}” to the capture scope.",
+  "已从排除列表移除「{name}」，开启抓包后生效。":
+    "Removed “{name}” from exclusions; takes effect when capture is enabled.",
+  "已把「{name}」加入排除列表，开启抓包后生效。":
+    "Added “{name}” to exclusions; takes effect when capture is enabled.",
+  "已开启抓包，并仅抓取域名「{host}」及其子域。":
+    "Capture enabled for domain “{host}” and its subdomains only.",
+  "抓包范围已切换为仅域名「{host}」及其子域。":
+    "Capture scope switched to domain “{host}” and its subdomains only.",
+  "已开启抓包，并仅抓取进程「{name}」。": "Capture enabled for process “{name}” only.",
+  "抓包范围已切换为仅抓取进程「{name}」。": "Capture scope switched to process “{name}” only.",
+  "已从排除列表移除域名「{host}」，开启抓包后生效。":
+    "Removed domain “{host}” from exclusions; takes effect when capture is enabled.",
+  "已从排除列表移除 IP「{ip}」，开启抓包后生效。":
+    "Removed IP “{ip}” from exclusions; takes effect when capture is enabled.",
+  "已把域名「{host}」加入排除列表，开启抓包后生效。":
+    "Added domain “{host}” to exclusions; takes effect when capture is enabled.",
+  "已把 IP「{ip}」加入排除列表，开启抓包后生效。":
+    "Added IP “{ip}” to exclusions; takes effect when capture is enabled.",
+  "抓包：工具栏的「抓包」按钮可查看当前范围并开关抓包；在任意应用或连接行点「抓包」即可一键设为仅抓该应用/域名，或把它排除在 mitmproxy 之外，流量仍按正常路由转发。证书固定（SSL pinning）的应用也可在「抓包」菜单中排除。":
+    "Capture: the toolbar’s Capture button shows the current scope and toggles capture; click Capture on any app or connection row to capture only that app/domain or exclude it from mitmproxy while routing normally. Apps with certificate pinning can also be excluded from the Capture menu.",
+  "为「{name}」添加分流规则": "Add a routing rule for “{name}”",
+  "HTTPS 解密需要 mitmproxy CA 证书；启动一次抓包后会生成，再到设置里安装并信任。":
+    "HTTPS decryption needs the mitmproxy CA certificate; start capture once to generate it, then install and trust it in Settings.",
+  "mitmproxy CA 证书尚未受信任，HTTPS 请求会解密失败；可在设置 → 抓包中安装信任。":
+    "The mitmproxy CA certificate is not trusted yet, so HTTPS decryption will fail; install and trust it in Settings → Capture.",
+  "当前抓包范围": "Current capture scope",
+  "指定范围 · {p} 个应用 · {d} 个域名": "Custom scope · {p} apps · {d} domains",
+  "去活动连接页快速选择": "Pick in Active connections",
+  "未填写进程或域名时，抓包作用于全部应用的 TCP 流量（排除项仍然生效）。在「活动连接」页对任意应用点「抓包」→「仅抓此应用」，即可一键把范围缩小到该应用。":
+    "With no processes or domains entered, capture applies to all apps’ TCP traffic (exclusions still apply). On the Active connections page, click Capture → Capture only this app on any app to narrow the scope in one click.",
+  "只有命中上述应用或域名的 TCP 流量会经过 mitmproxy；进程与域名之间是「任一命中」关系。":
+    "Only TCP traffic matching the apps or domains above goes through mitmproxy; matching either a process or a domain is enough.",
+  "例如 WeChat.exe（Windows）或 WeChat（macOS）；留空且域名也为空时捕获 TUN 与代理端口的全部 TCP。域名与进程满足任一即抓包。也可以在「活动连接」页按应用一键设为仅抓该应用。":
+    "For example WeChat.exe (Windows) or WeChat (macOS). Leave both processes and domains empty to capture all TCP traffic from TUN and the proxy port. Matching either a process or a domain captures the flow. You can also capture a single app with one click on the Active connections page.",
+  "命中的应用不经过 mitmproxy，按正常路由转发，适合带有证书固定（SSL pinning）的应用；绝对路径（以 / 或盘符开头，如 /Applications/Lark.app/）按前缀匹配，否则按进程名匹配。也可以在「活动连接」页的「抓包」菜单里一键排除。":
+    "Matching traffic skips mitmproxy and follows normal routing, which suits apps with certificate pinning. Absolute paths (starting with / or a drive letter, e.g. /Applications/Lark.app/) match as prefixes; anything else matches a process name. You can also exclude it in one click from the Capture menu on the Active connections page.",
+  "域名按后缀匹配（含子域），IP 按单地址匹配，CIDR 如 10.0.0.0/8 按网段匹配；这些目标不经过 mitmproxy，适合只知道被固定接口、但不想整应用豁免的情况。在「活动连接」页的连接行点「抓包」可按域名或 IP 一键排除。":
+    "Domains match as suffixes (including subdomains), bare IPs match a single address, and CIDRs such as 10.0.0.0/8 match the whole range. These targets skip mitmproxy, which helps when the pinned endpoints are known but the whole app should stay captured. Click Capture on a connection row on the Active connections page to exclude its domain or IP in one click.",
+  "• 使用了证书固定（pinning）的应用会因证书校验失败而无法访问；把它加到上方「排除抓包」，或在「活动连接」页的「抓包」菜单中把它排除。":
+    "• Apps using certificate pinning will fail certificate validation; add them to “Exclude from capture” above, or exclude them from the Capture menu on the Active connections page.",
 };
 
 export function translate(lang: Lang, zh: string, params?: Record<string, string | number>): string {

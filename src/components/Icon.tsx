@@ -174,6 +174,12 @@ const ICONS = {
       <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
     </>
   ),
+  focus: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
+    </>
+  ),
   qr: (
     <>
       <rect x="3" y="3" width="7" height="7" rx="1" />

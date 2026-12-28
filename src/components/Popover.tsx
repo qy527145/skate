@@ -6,10 +6,163 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
 import { cn, inputCls } from "./ui";
+
+/**
+ * AnchoredPopover renders a portal panel next to an existing trigger element.
+ * The trigger owns open state and accessibility attributes; this component
+ * handles placement, outside-click dismissal, Escape, and position tracking.
+ */
+export function AnchoredPopover({
+  anchorRef,
+  open,
+  onClose,
+  width = 300,
+  align = "end",
+  role = "dialog",
+  ariaLabel,
+  className,
+  children,
+}: {
+  anchorRef: RefObject<HTMLElement | null>;
+  open: boolean;
+  onClose: () => void;
+  width?: number;
+  align?: "start" | "end";
+  role?: "dialog" | "menu";
+  ariaLabel: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const popRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const [pos, setPos] = useState({ left: 0, top: 0, originX: 0, originY: 0, ready: false });
+
+  const update = useCallback(() => {
+    const anchor = anchorRef.current;
+    const el = popRef.current;
+    if (!anchor || !el) return;
+    const r = anchor.getBoundingClientRect();
+    const pw = el.offsetWidth || width;
+    const ph = el.offsetHeight;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const margin = 8;
+    const gap = 6;
+    let left = align === "end" ? r.right - pw : r.left;
+    left = Math.max(margin, Math.min(left, vw - pw - margin));
+    const spaceBelow = vh - r.bottom - margin;
+    const spaceAbove = r.top - margin;
+    const placement = spaceBelow >= Math.min(ph, 220) || spaceBelow >= spaceAbove ? "bottom" : "top";
+    let top = placement === "bottom" ? r.bottom + gap : r.top - gap - ph;
+    top = Math.max(margin, Math.min(top, vh - ph - margin));
+    const originX =
+      align === "end"
+        ? Math.max(0, Math.min(pw, r.right - left))
+        : Math.max(0, Math.min(pw, r.left - left));
+    const originY = placement === "bottom" ? 0 : ph;
+    setPos({ left, top, originX, originY, ready: true });
+  }, [anchorRef, width, align]);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos((p) => (p.ready ? { ...p, ready: false } : p));
+      return;
+    }
+    update();
+    const el = popRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [open, update]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: MouseEvent | TouchEvent) => {
+      const t = e.target as globalThis.Node;
+      if (popRef.current?.contains(t) || anchorRef.current?.contains(t)) return;
+      onCloseRef.current();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onCloseRef.current();
+        anchorRef.current?.focus();
+      }
+    };
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("touchstart", onPointer);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", update);
+    const onScroll = (e: Event) => {
+      const t = e.target as globalThis.Node | null;
+      if (t && (popRef.current?.contains(t) || anchorRef.current?.contains(t))) return;
+      update();
+    };
+    window.addEventListener("scroll", onScroll, true);
+    const timer = window.setTimeout(() => popRef.current?.focus(), 0);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("touchstart", onPointer);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", onScroll, true);
+      window.clearTimeout(timer);
+    };
+  }, [open, update, anchorRef]);
+
+  useEffect(() => {
+    if (!open) return;
+    let raf = 0;
+    let last = "";
+    const tick = () => {
+      const anchor = anchorRef.current;
+      if (anchor) {
+        const r = anchor.getBoundingClientRect();
+        const sig = `${r.left},${r.top},${r.right},${r.bottom}`;
+        if (sig !== last) {
+          last = sig;
+          update();
+        }
+      }
+      raf = window.requestAnimationFrame(tick);
+    };
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [open, anchorRef, update]);
+
+  if (!open) return null;
+
+  return createPortal(
+    <div
+      ref={popRef}
+      tabIndex={-1}
+      role={role}
+      aria-label={ariaLabel}
+      style={{
+        left: pos.left,
+        top: pos.top,
+        width,
+        maxWidth: "calc(100vw - 16px)",
+        transformOrigin: `${pos.originX}px ${pos.originY}px`,
+        visibility: pos.ready ? "visible" : "hidden",
+      }}
+      className={cn(
+        "animate-pop-in fixed z-[70] overflow-hidden rounded-xl border border-line-strong bg-panel shadow-pop outline-none",
+        className,
+      )}
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}
 
 export interface PickerOption {
   id: string;

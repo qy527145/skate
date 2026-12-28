@@ -18,6 +18,11 @@ export function App() {
   useInitI18n();
   useT();
   const [page, setPage] = useState<PageId>("dashboard");
+  const [settingsSection, setSettingsSection] = useState<string | null>(null);
+  const navigate = (next: PageId, section?: string) => {
+    setSettingsSection(next === "settings" ? (section ?? null) : null);
+    setPage(next);
+  };
 
   // Check for a new release once the window is up, so the check does not
   // compete with the proxy starting and the first data load.
@@ -48,18 +53,20 @@ export function App() {
   return (
     <ConfirmProvider>
       <div className="flex h-dvh w-screen">
-        <Sidebar page={page} onNavigate={setPage} />
+        <Sidebar page={page} onNavigate={(p) => navigate(p)} />
         <main className="min-w-0 flex-1 overflow-y-auto">
           <div key={page} className="animate-fade-up min-h-full">
-            {page === "dashboard" && <Dashboard onNavigate={setPage} />}
+            {page === "dashboard" && <Dashboard onNavigate={(p) => navigate(p)} />}
             {page === "nodes" && <Nodes />}
             {page === "groups" && <Groups />}
-            {page === "strategies" && <Strategies onNavigate={setPage} />}
+            {page === "strategies" && <Strategies onNavigate={(p) => navigate(p)} />}
             {page === "rulesets" && <RuleSets />}
-            {page === "connections" && <Connections />}
+            {page === "connections" && <Connections onNavigate={navigate} />}
             {page === "rewrite" && <Rewrite />}
             {page === "diagnostics" && <Diagnostics />}
-            {page === "settings" && <Settings />}
+            {page === "settings" && (
+              <Settings initialSection={settingsSection} onNavigate={(p) => navigate(p)} />
+            )}
           </div>
         </main>
       </div>

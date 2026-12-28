@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  CaptureService,
   GroupsService,
   RuntimeService,
   SettingsService,
   StrategiesService,
+  type CAStatus,
   type Connection,
   type ConnectionsSnapshot,
   type GroupSummary,
@@ -16,6 +18,14 @@ import { EmptyState } from "../components/EmptyState";
 import { Icon, type IconName } from "../components/Icon";
 import { Modal } from "../components/Modal";
 import { useConfirm } from "../components/Confirm";
+import {
+  CaptureMenu,
+  CaptureMenuDivider,
+  CaptureMenuItem,
+  type CaptureMenuTone,
+} from "../components/CaptureMenu";
+import { CaptureScopeMenu } from "../components/CaptureScopeMenu";
+import type { PageId } from "../components/Sidebar";
 import {
   Alert,
   Badge,
@@ -266,17 +276,135 @@ function coveringIPEntry(ip: string, entries: string[]) {
   return entries.filter((e) => isIPEntry(e) && cidrCoversIP(e, ip))[0] ?? "";
 }
 
-/** CaptureState is the shared capture-exclusion state for list rows. */
+function uniqueList(values: string[]) {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of values) {
+    const value = raw.trim();
+    if (!value) continue;
+    const key = value.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(value);
+  }
+  return out;
+}
+
+/** withoutProcessExcludes drops exclusion entries matching any given process or path. */
+function withoutProcessExcludes(entries: string[], names: string[], paths: string[]) {
+  const nameSet = new Set(names.map((n) => n.trim().toLowerCase()).filter(Boolean));
+  const pathList = paths.map((p) => normExcludePath(p)).filter(Boolean);
+  return entries.filter((entry) => {
+    if (isPathExclude(entry)) {
+      const path = normExcludePath(entry);
+      return !pathList.some((p) => p === path || p.startsWith(`${path}/`));
+    }
+    return !nameSet.has(entry.trim().toLowerCase());
+  });
+}
+
+/** withoutCoveringDomainEntries removes suffixes that cover host. */
+function withoutCoveringDomainEntries(entries: string[], host: string) {
+  const h = normHost(host);
+  if (!h) return entries;
+  return entries.filter((entry) => {
+    if (isIPEntry(entry)) return true;
+    const d = normHost(entry);
+    return !(h === d || h.endsWith(`.${d}`));
+  });
+}
+
+/** withoutCoveringIPEntries removes IP/CIDR entries that cover ip. */
+function withoutCoveringIPEntries(entries: string[], ip: string) {
+  if (!ip || !isIPAddress(ip)) return entries;
+  return entries.filter((entry) => !(isIPEntry(entry) && cidrCoversIP(entry, ip)));
+}
+
+function processNamesMatch(group: ProcGroup, processes: string[]) {
+  if (processes.length === 0) return false;
+  const set = new Set(processes.map((p) => p.trim().toLowerCase()).filter(Boolean));
+  return group.processNames.some((name) => set.has(name.toLowerCase()));
+}
+
+function groupMatchesDomains(group: ProcGroup, domains: string[]) {
+  if (domains.length === 0) return false;
+  return group.conns.some((c) => {
+    const host = (c.host ?? "").trim();
+    return host !== "" && !isIPAddress(host) && coveringDomain(host, domains) !== "";
+  });
+}
+
+function groupIsOnlyScope(group: ProcGroup, processes: string[], domains: string[]) {
+  if (domains.length > 0 || processes.length === 0 || group.processNames.length === 0) return false;
+  if (processes.length !== group.processNames.length) return false;
+  const set = new Set(processes.map((p) => p.trim().toLowerCase()));
+  return group.processNames.every((name) => set.has(name.toLowerCase()));
+}
+
+function connectionIncludedByScope(c: Connection, processes: string[], domains: string[]) {
+  if (processes.length === 0 && domains.length === 0) return true;
+  const base = processBase(c.processPath).toLowerCase();
+  if (base && processes.some((p) => p.trim().toLowerCase() === base)) return true;
+  const host = (c.host ?? "").trim();
+  return host !== "" && !isIPAddress(host) && coveringDomain(host, domains) !== "";
+}
+
+function connectionExcludedByProcess(c: Connection, excludes: string[]) {
+  const base = processBase(c.processPath);
+  const rawPath = c.processPath ?? "";
+  if (!base && !rawPath) return false;
+  const path = normExcludePath(rawPath);
+  return excludes.some((entry) => {
+    if (isPathExclude(entry)) {
+      const prefix = normExcludePath(entry);
+      return path !== "" && (path === prefix || path.startsWith(`${prefix}/`));
+    }
+    return base !== "" && entry.trim().toLowerCase() === base.toLowerCase();
+  });
+}
+
+function connectionIsOnlyDomain(c: Connection, processes: string[], domains: string[]) {
+  const host = (c.host ?? "").trim();
+  if (!host || isIPAddress(host)) return false;
+  return processes.length === 0 && domains.length === 1 && normHost(domains[0] ?? "") === normHost(host);
+}
+
+function connectionIsOnlyProcess(c: Connection, processes: string[], domains: string[]) {
+  const base = processBase(c.processPath);
+  if (!base || domains.length > 0) return false;
+  return processes.length === 1 && (processes[0] ?? "").trim().toLowerCase() === base.toLowerCase();
+}
+
+function connectionCaptureKey(c: Connection) {
+  const host = (c.host ?? "").trim();
+  const hostIsIP = host !== "" && isIPAddress(host);
+  if (host !== "" && !hostIsIP) return `domain:${normHost(host)}`;
+  const ip = hostIsIP ? host : (c.destIp ?? "").trim();
+  return `ip:${ip}`;
+}
+
+/** CaptureState is the shared capture state and actions for list rows. */
 interface CaptureState {
   on: boolean;
+  /** captureProcesses entries: process names included in capture. */
+  processes: string[];
+  /** captureDomains entries: domain suffixes included in capture. */
+  domains: string[];
   /** captureExclude entries: process names and executable path prefixes. */
   excludes: string[];
-  /** captureExcludeDomains entries: domain suffixes. */
-  domains: string[];
+  /** captureExcludeDomains entries: domain suffixes, IPs and CIDRs. */
+  excludeDomains: string[];
   /** Key of the row currently saving, e.g. a group key or "domain:host". */
   busy: string | null;
-  onToggleGroup: (g: ProcGroup) => void;
-  onToggleConnection: (c: Connection) => void;
+  onOnlyGroup: (g: ProcGroup) => void;
+  onAddGroup: (g: ProcGroup) => void;
+  onToggleGroupExclude: (g: ProcGroup) => void;
+  onOnlyConnectionDomain: (c: Connection) => void;
+  onOnlyConnectionProcess: (c: Connection) => void;
+  onToggleConnectionExclude: (c: Connection) => void;
+  onClearScope: () => void;
+  onRemoveProcess: (name: string) => void;
+  onRemoveDomain: (domain: string) => void;
 }
 
 interface ProcGroup {
@@ -495,7 +623,7 @@ function ConnectionRow({
   c: Connection;
   onPickProcess?: (key: string) => void;
   onSplit: () => void;
-  capture?: CaptureState;
+  capture: CaptureState;
 }) {
   const { t } = useT();
   const rule = connRule(c);
@@ -506,22 +634,46 @@ function ConnectionRow({
   // Domain connections exclude by suffix; connections that only carry an IP
   // (raw IP targets or QUIC) exclude by destination address instead.
   const targetIP = isDomain ? "" : hostIsIP ? host : (c.destIp ?? "").trim();
-  const canSkipCapture =
-    Boolean(capture?.on) && (isDomain || (targetIP !== "" && isIPAddress(targetIP)));
-  const busyKey = isDomain ? `domain:${host}` : `ip:${targetIP}`;
-  const captureExcluded =
-    canSkipCapture &&
-    (isDomain
-      ? coveringDomain(host, capture!.domains) !== ""
-      : coveringIPEntry(targetIP, capture!.domains) !== "");
-  const captureBusy = canSkipCapture && capture!.busy === busyKey;
-  const captureLabel = isDomain
-    ? captureExcluded
-      ? t("恢复域名「{host}」的抓包", { host })
-      : t("抓包时跳过域名「{host}」", { host })
-    : captureExcluded
-      ? t("恢复 IP「{ip}」的抓包", { ip: targetIP })
-      : t("抓包时跳过目标 IP「{ip}」", { ip: targetIP });
+  const base = processBase(c.processPath);
+  const busyKey = connectionCaptureKey(c);
+  const excludedByDomainIP = isDomain
+    ? coveringDomain(host, capture.excludeDomains) !== ""
+    : targetIP !== "" &&
+      isIPAddress(targetIP) &&
+      coveringIPEntry(targetIP, capture.excludeDomains) !== "";
+  const excludedByProcess = connectionExcludedByProcess(c, capture.excludes);
+  const excluded = excludedByDomainIP || excludedByProcess;
+  const inScope = connectionIncludedByScope(c, capture.processes, capture.domains);
+  const onlyDomain = connectionIsOnlyDomain(c, capture.processes, capture.domains);
+  const onlyProcess = connectionIsOnlyProcess(c, capture.processes, capture.domains);
+  const explicitScope = capture.processes.length > 0 || capture.domains.length > 0;
+  const captureBusy = capture.busy === busyKey;
+  const canExcludeTarget = isDomain || (targetIP !== "" && isIPAddress(targetIP));
+  const statusText = !capture.on
+    ? t("抓包未开启")
+    : excludedByProcess
+      ? t("所在应用已排除抓包")
+      : excludedByDomainIP
+        ? isDomain
+          ? t("已排除：抓包时跳过此域名")
+          : t("已排除：抓包时跳过此目标 IP")
+        : onlyDomain
+          ? t("当前仅抓取此域名")
+          : onlyProcess
+            ? t("当前仅抓取此进程")
+            : !inScope
+              ? t("不在当前抓包范围内")
+              : t("在抓包范围内");
+  const tone: CaptureMenuTone = !capture.on
+    ? "neutral"
+    : excluded
+      ? "warn"
+      : onlyDomain || onlyProcess || (explicitScope && inScope)
+        ? "active"
+        : "neutral";
+  const icon: IconName = excluded ? "eyeOff" : onlyDomain || onlyProcess ? "focus" : "eye";
+  const menuTitle = isDomain ? host : base || connAddress(c);
+  const menuSubtitle = base && isDomain ? `${base} · ${statusText}` : statusText;
   const meta = [
     c.type,
     c.sourceIp ? `${c.sourceIp}${c.sourcePort ? `:${c.sourcePort}` : ""}` : undefined,
@@ -568,28 +720,88 @@ function ConnectionRow({
           <Icon name="route" className="size-3.5" />
           <span className="hidden sm:inline">{t("分流")}</span>
         </button>
-        {canSkipCapture && (
-          <button
-            type="button"
-            onClick={() => capture?.onToggleConnection(c)}
-            disabled={captureBusy}
-            aria-pressed={captureExcluded}
-            aria-label={captureLabel}
-            title={captureLabel}
-            className={cn(
-              "grid size-7 place-items-center rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-40",
-              captureExcluded
-                ? "border-warn/40 bg-warn/10 text-warn hover:bg-warn/15"
-                : "border-transparent text-muted hover:bg-panel-2 hover:text-fg",
-            )}
-          >
-            {captureBusy ? (
-              <Spinner className="size-3.5" />
-            ) : (
-              <Icon name={captureExcluded ? "eyeOff" : "eye"} className="size-3.5" />
-            )}
-          </button>
-        )}
+        <CaptureMenu
+          tone={tone}
+          icon={icon}
+          busy={captureBusy}
+          title={menuTitle}
+          subtitle={menuSubtitle}
+          ariaLabel={t("「{name}」的抓包操作", { name: menuTitle })}
+        >
+          {(close) => (
+            <>
+              {isDomain && (
+                <CaptureMenuItem
+                  icon="focus"
+                  label={
+                    !capture.on
+                      ? t("开启抓包并仅抓此域名")
+                      : onlyDomain
+                        ? t("正在仅抓此域名")
+                        : t("仅抓此域名")
+                  }
+                  hint={t("只让「{host}」及其子域的连接经过 mitmproxy，其他流量不抓包。", { host })}
+                  active={onlyDomain && capture.on}
+                  disabled={captureBusy || (onlyDomain && capture.on)}
+                  onClick={() => {
+                    close();
+                    capture.onOnlyConnectionDomain(c);
+                  }}
+                />
+              )}
+              {base && (
+                <CaptureMenuItem
+                  icon="cpu"
+                  label={
+                    !capture.on
+                      ? t("开启抓包并仅抓进程 {name}", { name: base })
+                      : onlyProcess
+                        ? t("正在仅抓此进程")
+                        : t("仅抓进程 {name}", { name: base })
+                  }
+                  hint={t("只抓取这个进程的 TCP 流量；按应用整体抓包可在「按进程」视图操作。")}
+                  active={onlyProcess && capture.on}
+                  disabled={captureBusy || (onlyProcess && capture.on)}
+                  onClick={() => {
+                    close();
+                    capture.onOnlyConnectionProcess(c);
+                  }}
+                />
+              )}
+              {(isDomain || base) && canExcludeTarget && <CaptureMenuDivider />}
+              {canExcludeTarget && (
+                <CaptureMenuItem
+                  icon={excludedByDomainIP ? "eye" : "eyeOff"}
+                  tone={excludedByDomainIP ? "default" : "warn"}
+                  label={
+                    isDomain
+                      ? excludedByDomainIP
+                        ? t("恢复域名「{host}」的抓包", { host })
+                        : t("抓包时跳过域名「{host}」", { host })
+                      : excludedByDomainIP
+                        ? t("恢复 IP「{ip}」的抓包", { ip: targetIP })
+                        : t("抓包时跳过目标 IP「{ip}」", { ip: targetIP })
+                  }
+                  hint={
+                    excludedByDomainIP
+                      ? undefined
+                      : t("该目标不经过 mitmproxy，按正常路由转发；适合证书固定的接口。")
+                  }
+                  disabled={captureBusy}
+                  onClick={() => {
+                    close();
+                    capture.onToggleConnectionExclude(c);
+                  }}
+                />
+              )}
+              {!isDomain && !base && !canExcludeTarget && (
+                <p className="px-2.5 py-2 text-pretty text-[11px] leading-relaxed text-muted">
+                  {t("这条连接没有可用的域名或目标 IP，无法从连接维度调整抓包。")}
+                </p>
+              )}
+            </>
+          )}
+        </CaptureMenu>
       </span>
     </li>
   );
@@ -981,18 +1193,37 @@ function ProcessGroupRow({
   onToggle: () => void;
   onSplit: () => void;
   onSplitConn: (c: Connection) => void;
-  capture?: CaptureState;
+  capture: CaptureState;
 }) {
   const { t } = useT();
   const pathLabel = groupPathLabel(group, t);
-  const captureExcluded = capture ? groupExcluded(group, capture.excludes) : false;
-  const captureBusy = capture?.busy === group.key;
-  const captureLabel =
-    group.kind === "unknown"
-      ? t("内核没有识别到这个进程，无法排除抓包")
-      : captureExcluded
-        ? t("恢复抓包「{name}」", { name: group.name })
-        : t("抓包时跳过「{name}」", { name: group.name });
+  const explicitScope = capture.processes.length > 0 || capture.domains.length > 0;
+  const captureExcluded = groupExcluded(group, capture.excludes);
+  const only = groupIsOnlyScope(group, capture.processes, capture.domains);
+  const includedByProcess = processNamesMatch(group, capture.processes);
+  const includedByDomains = groupMatchesDomains(group, capture.domains);
+  const inScope = !explicitScope || includedByProcess || includedByDomains;
+  const captureBusy = capture.busy === group.key;
+  const canSetOnly = group.kind !== "unknown" && group.processNames.length > 0;
+  const statusText = !capture.on
+    ? t("抓包未开启")
+    : captureExcluded
+      ? t("已排除：抓包时跳过此应用")
+      : !inScope
+        ? t("不在当前抓包范围内")
+        : only
+          ? t("当前仅抓取此应用")
+          : explicitScope
+            ? t("在抓包范围内")
+            : t("正在抓包：范围为全部应用");
+  const tone: CaptureMenuTone = !capture.on
+    ? "neutral"
+    : captureExcluded
+      ? "warn"
+      : only || (explicitScope && inScope)
+        ? "active"
+        : "neutral";
+  const icon: IconName = captureExcluded ? "eyeOff" : only ? "focus" : "eye";
   return (
     <li>
       <div className="grid gap-1.5 px-4 py-2.5 text-[12px] transition-colors hover:bg-panel-2/40 md:grid-cols-[minmax(0,1.7fr)_auto_minmax(0,1.1fr)_auto_auto] md:items-center md:gap-4">
@@ -1027,28 +1258,74 @@ function ProcessGroupRow({
             <Icon name="route" className="size-3.5" />
             {t("分流")}
           </button>
-          {capture && (
-            <button
-              type="button"
-              onClick={() => capture.onToggleGroup(group)}
-              disabled={group.kind === "unknown" || captureBusy}
-              aria-pressed={captureExcluded}
-              aria-label={captureLabel}
-              title={captureLabel}
-              className={cn(
-                "grid size-7 place-items-center rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-40",
-                captureExcluded
-                  ? "border-warn/40 bg-warn/10 text-warn hover:bg-warn/15"
-                  : "border-transparent text-muted hover:bg-panel-2 hover:text-fg",
-              )}
-            >
-              {captureBusy ? (
-                <Spinner className="size-3.5" />
-              ) : (
-                <Icon name={captureExcluded ? "eyeOff" : "eye"} className="size-3.5" />
-              )}
-            </button>
-          )}
+          <CaptureMenu
+            tone={tone}
+            icon={icon}
+            busy={captureBusy}
+            disabled={group.kind === "unknown"}
+            title={group.name}
+            subtitle={statusText}
+            ariaLabel={t("「{name}」的抓包操作", { name: group.name })}
+            tooltip={
+              group.kind === "unknown"
+                ? t("内核没有识别到这个进程，无法调整抓包")
+                : t("「{name}」的抓包操作", { name: group.name })
+            }
+          >
+            {(close) => (
+              <>
+                <CaptureMenuItem
+                  icon="focus"
+                  label={
+                    !capture.on
+                      ? t("开启抓包并仅抓此应用")
+                      : only
+                        ? t("正在仅抓此应用")
+                        : t("仅抓此应用")
+                  }
+                  hint={t("把抓包范围切换为仅「{name}」：只让这个应用的连接经过 mitmproxy，其他应用不抓包。", { name: group.name })}
+                  active={only && capture.on}
+                  disabled={!canSetOnly || captureBusy || (only && capture.on)}
+                  onClick={() => {
+                    close();
+                    capture.onOnlyGroup(group);
+                  }}
+                />
+                {capture.on && explicitScope && !includedByProcess && canSetOnly && (
+                  <CaptureMenuItem
+                    icon="plus"
+                    label={t("加入当前抓包范围")}
+                    hint={t("保留现有范围，把这个应用也加入抓包。")}
+                    disabled={captureBusy}
+                    onClick={() => {
+                      close();
+                      capture.onAddGroup(group);
+                    }}
+                  />
+                )}
+                <CaptureMenuDivider />
+                <CaptureMenuItem
+                  icon={captureExcluded ? "eye" : "eyeOff"}
+                  tone={captureExcluded ? "default" : "warn"}
+                  label={
+                    captureExcluded
+                      ? t("恢复「{name}」的抓包", { name: group.name })
+                      : t("抓包时跳过此应用")
+                  }
+                  hint={
+                    captureExcluded
+                      ? t("重新让这个应用的连接经过 mitmproxy。")
+                      : t("这个应用不经过 mitmproxy，按正常路由转发；适合证书固定（SSL pinning）的应用。")
+                  }
+                  disabled={!canSetOnly || captureBusy}
+                  onClick={() => {
+                    close();
+                    capture.onToggleGroupExclude(group);
+                  }}
+                />
+              </>
+            )}
+          </CaptureMenu>
           <button
             type="button"
             onClick={onToggle}
@@ -1072,7 +1349,11 @@ function ProcessGroupRow({
   );
 }
 
-export function Connections() {
+export function Connections({
+  onNavigate,
+}: {
+  onNavigate?: (p: PageId, section?: string) => void;
+}) {
   const { t } = useT();
   const confirm = useConfirm();
   const runtime = useRuntime();
@@ -1090,10 +1371,15 @@ export function Connections() {
   const [notice, setNotice] = useState<string | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
   const [splitTarget, setSplitTarget] = useState<SplitTarget | null>(null);
+  const [captureProcesses, setCaptureProcesses] = useState<string[]>([]);
+  const [captureDomains, setCaptureDomains] = useState<string[]>([]);
   const [captureExcludes, setCaptureExcludes] = useState<string[]>([]);
   const [captureExcludeDomains, setCaptureExcludeDomains] = useState<string[]>([]);
   const [captureBusy, setCaptureBusy] = useState<string | null>(null);
+  const [captureCA, setCaptureCA] = useState<CAStatus | null>(null);
   const captureOn = runtime.status?.captureEnabled ?? false;
+  const captureActive = runtime.status?.capture ?? false;
+  const captureWarning = runtime.status?.captureWarning ?? "";
 
   const load = useCallback(async () => {
     try {
@@ -1157,29 +1443,29 @@ export function Connections() {
     };
   }, [running]);
 
-  const loadCaptureExcludes = useCallback(async () => {
+  const loadCaptureSettings = useCallback(async () => {
     try {
       const all = await SettingsService.all();
+      setCaptureProcesses(parseCaptureExclude(all.captureProcesses ?? ""));
+      setCaptureDomains(parseCaptureExclude(all.captureDomains ?? ""));
       setCaptureExcludes(parseCaptureExclude(all.captureExclude ?? ""));
       setCaptureExcludeDomains(parseCaptureExclude(all.captureExcludeDomains ?? ""));
     } catch {
-      // Capture exclusion is optional here; the toggle just stays as-is.
+      // Capture settings are optional here; the menus just stay as-is.
     }
+    void CaptureService.status()
+      .then((st) => setCaptureCA(st.ca))
+      .catch(() => {});
   }, []);
 
-  // Only load the exclusion list while capture is on: the toggle is hidden
-  // otherwise. Refresh on focus so edits made on the Settings page show up.
+  // Capture scope and exclusions are loaded even while capture is off so the
+  // row menus can show (and edit) what will be captured once it is enabled.
   useEffect(() => {
-    if (!captureOn) {
-      setCaptureExcludes([]);
-      setCaptureExcludeDomains([]);
-      return;
-    }
-    void loadCaptureExcludes();
-    const onFocus = () => void loadCaptureExcludes();
+    void loadCaptureSettings();
+    const onFocus = () => void loadCaptureSettings();
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [captureOn, loadCaptureExcludes]);
+  }, [loadCaptureSettings]);
 
   const list = snapshot?.connections ?? [];
 
@@ -1285,10 +1571,215 @@ export function Connections() {
     setNotice(message);
   };
 
-  // toggleConnectionCapture skips capture for one host or destination IP. It
-  // is the per-connection counterpart of the app-level toggle and helps when
-  // the pinned endpoints are known but the app itself is not.
-  const toggleConnectionCapture = async (c: Connection) => {
+  const persistCapture = async (
+    next: Partial<{
+      processes: string[];
+      domains: string[];
+      excludes: string[];
+      excludeDomains: string[];
+    }>,
+    opts: { busyKey: string; enable?: boolean; notice?: string },
+  ) => {
+    if (captureBusy) return;
+    const nextProcesses = next.processes ?? captureProcesses;
+    const nextDomains = next.domains ?? captureDomains;
+    const nextExcludes = next.excludes ?? captureExcludes;
+    const nextExcludeDomains = next.excludeDomains ?? captureExcludeDomains;
+    const values = {
+      captureProcesses: nextProcesses.join("\n"),
+      captureDomains: nextDomains.join("\n"),
+      captureExclude: nextExcludes.join("\n"),
+      captureExcludeDomains: nextExcludeDomains.join("\n"),
+    };
+    const previous = {
+      captureProcesses: captureProcesses.join("\n"),
+      captureDomains: captureDomains.join("\n"),
+      captureExclude: captureExcludes.join("\n"),
+      captureExcludeDomains: captureExcludeDomains.join("\n"),
+    };
+    setCaptureBusy(opts.busyKey);
+    setError(null);
+    setNotice(null);
+    try {
+      await SettingsService.set("captureProcesses", values.captureProcesses);
+      await SettingsService.set("captureDomains", values.captureDomains);
+      await SettingsService.set("captureExclude", values.captureExclude);
+      await SettingsService.set("captureExcludeDomains", values.captureExcludeDomains);
+      setCaptureProcesses(nextProcesses);
+      setCaptureDomains(nextDomains);
+      setCaptureExcludes(nextExcludes);
+      setCaptureExcludeDomains(nextExcludeDomains);
+      if (opts.enable && !captureOn) {
+        await RuntimeService.setCaptureAndMitmweb(true);
+      } else if (running && captureOn) {
+        await RuntimeService.reload();
+      }
+      await runtime.refresh();
+      if (opts.enable) await loadCaptureSettings();
+      if (opts.notice) setNotice(opts.notice);
+    } catch (e) {
+      // Keep the stored settings and the running kernel in agreement.
+      await Promise.all([
+        SettingsService.set("captureProcesses", previous.captureProcesses).catch(() => {}),
+        SettingsService.set("captureDomains", previous.captureDomains).catch(() => {}),
+        SettingsService.set("captureExclude", previous.captureExclude).catch(() => {}),
+        SettingsService.set("captureExcludeDomains", previous.captureExcludeDomains).catch(() => {}),
+      ]);
+      await runtime.refresh();
+      setError(errorMessage(e));
+    } finally {
+      setCaptureBusy(null);
+    }
+  };
+
+  const toggleCaptureFromScope = async () => {
+    if (captureBusy) return;
+    setCaptureBusy("scope");
+    setError(null);
+    setNotice(null);
+    try {
+      await RuntimeService.setCaptureAndMitmweb(!captureOn);
+      await runtime.refresh();
+      await loadCaptureSettings();
+    } catch (e) {
+      setError(errorMessage(e));
+      await runtime.refresh();
+    } finally {
+      setCaptureBusy(null);
+    }
+  };
+
+  const clearCaptureScope = () => {
+    const notice = captureOn
+      ? t("已切换为抓取全部应用的 TCP 流量。")
+      : t("已保存为抓取全部应用，开启抓包后生效。");
+    void persistCapture({ processes: [], domains: [] }, { busyKey: "scope", notice });
+  };
+
+  const removeScopeProcess = (name: string) => {
+    const nextProcesses = captureProcesses.filter((p) => p.toLowerCase() !== name.toLowerCase());
+    const emptied = nextProcesses.length === 0 && captureDomains.length === 0;
+    const label = processBase(name) || name;
+    const notice = emptied
+      ? captureOn
+        ? t("已移除「{name}」，抓包范围已清空并恢复为抓取全部应用。", { name: label })
+        : t("已移除「{name}」，范围已清空；开启抓包时将抓取全部应用。", { name: label })
+      : t("已从抓包范围移除「{name}」。", { name: label });
+    void persistCapture({ processes: nextProcesses }, { busyKey: "scope", notice });
+  };
+
+  const removeScopeDomain = (domain: string) => {
+    const nextDomains = captureDomains.filter((d) => normHost(d) !== normHost(domain));
+    const emptied = captureProcesses.length === 0 && nextDomains.length === 0;
+    const notice = emptied
+      ? captureOn
+        ? t("已移除「{name}」，抓包范围已清空并恢复为抓取全部应用。", { name: domain })
+        : t("已移除「{name}」，范围已清空；开启抓包时将抓取全部应用。", { name: domain })
+      : t("已从抓包范围移除「{name}」。", { name: domain });
+    void persistCapture({ domains: nextDomains }, { busyKey: "scope", notice });
+  };
+
+  const onlyGroupCapture = (g: ProcGroup) => {
+    const names = uniqueList(g.processNames);
+    if (names.length === 0) return;
+    const nextExcludes = withoutExcludes(g, captureExcludes);
+    const wasOff = !captureOn;
+    const notice = wasOff
+      ? t("已开启抓包，并仅抓取「{name}」。其他应用不经过 mitmproxy。", { name: g.name })
+      : t("抓包范围已切换为仅「{name}」。其他应用不再经过 mitmproxy。", { name: g.name });
+    void persistCapture(
+      { processes: names, domains: [], excludes: nextExcludes },
+      { busyKey: g.key, enable: true, notice },
+    );
+  };
+
+  const addGroupCapture = (g: ProcGroup) => {
+    const names = uniqueList(g.processNames);
+    if (names.length === 0) return;
+    const nextExcludes = withoutExcludes(g, captureExcludes);
+    void persistCapture(
+      { processes: uniqueList([...captureProcesses, ...names]), excludes: nextExcludes },
+      { busyKey: g.key, notice: t("已将「{name}」加入抓包范围。", { name: g.name }) },
+    );
+  };
+
+  const toggleGroupExclude = (g: ProcGroup) => {
+    const entry = groupExcludeEntry(g);
+    if (!entry) return;
+    const excluded = groupExcluded(g, captureExcludes);
+    const next = excluded
+      ? withoutExcludes(g, captureExcludes)
+      : [...captureExcludes.filter((e) => normExcludePath(e) !== normExcludePath(entry)), entry];
+    const notice = !captureOn
+      ? excluded
+        ? t("已从排除列表移除「{name}」，开启抓包后生效。", { name: g.name })
+        : t("已把「{name}」加入排除列表，开启抓包后生效。", { name: g.name })
+      : excluded
+        ? t("已恢复「{name}」的抓包。", { name: g.name })
+        : t("「{name}」已跳过抓包，新建立的连接不再经过 mitmproxy。", { name: g.name });
+    void persistCapture({ excludes: next }, { busyKey: g.key, notice });
+  };
+
+  const onlyConnectionDomain = (c: Connection) => {
+    const host = (c.host ?? "").trim().replace(/\.$/, "");
+    if (!host || isIPAddress(host)) return;
+    const normalized = normHost(host);
+    const base = processBase(c.processPath);
+    const nextExcludes = withoutProcessExcludes(
+      captureExcludes,
+      base ? [base] : [],
+      c.processPath ? [c.processPath] : [],
+    );
+    const nextExcludeDomains = withoutCoveringDomainEntries(captureExcludeDomains, host);
+    const notice = !captureOn
+      ? t("已开启抓包，并仅抓取域名「{host}」及其子域。", { host: normalized })
+      : t("抓包范围已切换为仅域名「{host}」及其子域。", { host: normalized });
+    void persistCapture(
+      {
+        processes: [],
+        domains: [normalized],
+        excludes: nextExcludes,
+        excludeDomains: nextExcludeDomains,
+      },
+      { busyKey: connectionCaptureKey(c), enable: true, notice },
+    );
+  };
+
+  const onlyConnectionProcess = (c: Connection) => {
+    const base = processBase(c.processPath);
+    if (!base) return;
+    const host = (c.host ?? "").trim();
+    const hostIsIP = host !== "" && isIPAddress(host);
+    let nextExcludeDomains = captureExcludeDomains;
+    if (host !== "" && !hostIsIP) {
+      nextExcludeDomains = withoutCoveringDomainEntries(captureExcludeDomains, host);
+    } else if (hostIsIP) {
+      nextExcludeDomains = withoutCoveringIPEntries(captureExcludeDomains, host);
+    } else if (c.destIp) {
+      nextExcludeDomains = withoutCoveringIPEntries(captureExcludeDomains, c.destIp.trim());
+    }
+    const nextExcludes = withoutProcessExcludes(
+      captureExcludes,
+      [base],
+      c.processPath ? [c.processPath] : [],
+    );
+    const notice = !captureOn
+      ? t("已开启抓包，并仅抓取进程「{name}」。", { name: base })
+      : t("抓包范围已切换为仅抓取进程「{name}」。", { name: base });
+    void persistCapture(
+      {
+        processes: [base],
+        domains: [],
+        excludes: nextExcludes,
+        excludeDomains: nextExcludeDomains,
+      },
+      { busyKey: connectionCaptureKey(c), enable: true, notice },
+    );
+  };
+
+  // toggleConnectionExclude skips capture for one host or destination IP. It
+  // is the per-connection counterpart of the app-level exclusion toggle.
+  const toggleConnectionExclude = (c: Connection) => {
     if (captureBusy) return;
     const host = (c.host ?? "").trim().replace(/\.$/, "");
     const hostIsIP = host !== "" && isIPAddress(host);
@@ -1297,8 +1788,9 @@ export function Connections() {
     if (!isDomain && (ip === "" || !isIPAddress(ip))) return;
 
     const entry = isDomain ? normHost(host) : ipPrefix(ip);
-    const busyKey = `${isDomain ? "domain" : "ip"}:${entry}`;
-    const covering = isDomain ? coveringDomain(host, captureExcludeDomains) : coveringIPEntry(ip, captureExcludeDomains);
+    const covering = isDomain
+      ? coveringDomain(host, captureExcludeDomains)
+      : coveringIPEntry(ip, captureExcludeDomains);
     const excluded = covering !== "";
     const sameEntry = (value: string) =>
       isDomain
@@ -1309,8 +1801,14 @@ export function Connections() {
       // re-enable capture for its siblings, so leave it to the settings page.
       setNotice(
         isDomain
-          ? t("「{host}」已随「{domain}」一起排除抓包；要恢复请在设置里移除该域名后缀。", { host, domain: covering })
-          : t("「{ip}」已随「{cidr}」一起排除抓包；要恢复请在设置里移除该网段。", { ip, cidr: covering }),
+          ? t("「{host}」已随「{domain}」一起排除抓包；要恢复请在设置里移除该域名后缀。", {
+              host,
+              domain: covering,
+            })
+          : t("「{ip}」已随「{cidr}」一起排除抓包；要恢复请在设置里移除该网段。", {
+              ip,
+              cidr: covering,
+            }),
       );
       return;
     }
@@ -1318,73 +1816,41 @@ export function Connections() {
     const next = excluded
       ? captureExcludeDomains.filter((d) => !sameEntry(d))
       : [...captureExcludeDomains.filter((d) => !sameEntry(d)), entry];
-    setCaptureBusy(busyKey);
-    setError(null);
-    setNotice(null);
-    try {
-      await SettingsService.set("captureExcludeDomains", next.join("\n"));
-      setCaptureExcludeDomains(next);
-      if (running) await RuntimeService.reload();
-      setNotice(
-        excluded
-          ? isDomain
-            ? t("已恢复域名「{host}」的抓包。", { host })
-            : t("已恢复 IP「{ip}」的抓包。", { ip })
-          : isDomain
-            ? t("「{host}」已跳过抓包，新建立的连接不再经过 mitmproxy。", { host })
-            : t("「{ip}」已跳过抓包，新建立的连接不再经过 mitmproxy。", { ip }),
-      );
-    } catch (e) {
-      await SettingsService.set("captureExcludeDomains", captureExcludeDomains.join("\n")).catch(() => {});
-      setError(errorMessage(e));
-    } finally {
-      setCaptureBusy(null);
-    }
+    const notice = !captureOn
+      ? excluded
+        ? isDomain
+          ? t("已从排除列表移除域名「{host}」，开启抓包后生效。", { host })
+          : t("已从排除列表移除 IP「{ip}」，开启抓包后生效。", { ip })
+        : isDomain
+          ? t("已把域名「{host}」加入排除列表，开启抓包后生效。", { host })
+          : t("已把 IP「{ip}」加入排除列表，开启抓包后生效。", { ip })
+      : excluded
+        ? isDomain
+          ? t("已恢复域名「{host}」的抓包。", { host })
+          : t("已恢复 IP「{ip}」的抓包。", { ip })
+        : isDomain
+          ? t("「{host}」已跳过抓包，新建立的连接不再经过 mitmproxy。", { host })
+          : t("「{ip}」已跳过抓包，新建立的连接不再经过 mitmproxy。", { ip });
+    void persistCapture({ excludeDomains: next }, { busyKey: connectionCaptureKey(c), notice });
   };
 
-  // toggleGroupCapture adds or removes an app/process from the capture
-  // exclusion list. Excluded traffic skips mitmproxy but keeps normal routing,
-  // which keeps certificate-pinned apps working while capture is on.
-  const toggleGroupCapture = async (g: ProcGroup) => {
-    if (captureBusy) return;
-    const entry = groupExcludeEntry(g);
-    if (!entry) return;
-    const excluded = groupExcluded(g, captureExcludes);
-    const next = excluded
-      ? withoutExcludes(g, captureExcludes)
-      : [...captureExcludes.filter((e) => normExcludePath(e) !== normExcludePath(entry)), entry];
-    setCaptureBusy(g.key);
-    setError(null);
-    setNotice(null);
-    try {
-      await SettingsService.set("captureExclude", next.join("\n"));
-      setCaptureExcludes(next);
-      if (running) await RuntimeService.reload();
-      setNotice(
-        excluded
-          ? t("已恢复「{name}」的抓包。", { name: g.name })
-          : t("「{name}」已跳过抓包，新建立的连接不再经过 mitmproxy。", { name: g.name }),
-      );
-    } catch (e) {
-      // Keep the stored list and the running kernel in agreement: if the
-      // reload fails, restore the previous setting.
-      await SettingsService.set("captureExclude", captureExcludes.join("\n")).catch(() => {});
-      setError(errorMessage(e));
-    } finally {
-      setCaptureBusy(null);
-    }
+  const captureState: CaptureState = {
+    on: captureOn,
+    processes: captureProcesses,
+    domains: captureDomains,
+    excludes: captureExcludes,
+    excludeDomains: captureExcludeDomains,
+    busy: captureBusy,
+    onOnlyGroup: onlyGroupCapture,
+    onAddGroup: addGroupCapture,
+    onToggleGroupExclude: toggleGroupExclude,
+    onOnlyConnectionDomain: onlyConnectionDomain,
+    onOnlyConnectionProcess: onlyConnectionProcess,
+    onToggleConnectionExclude: toggleConnectionExclude,
+    onClearScope: clearCaptureScope,
+    onRemoveProcess: removeScopeProcess,
+    onRemoveDomain: removeScopeDomain,
   };
-
-  const captureState: CaptureState | undefined = captureOn
-    ? {
-        on: true,
-        excludes: captureExcludes,
-        domains: captureExcludeDomains,
-        busy: captureBusy,
-        onToggleGroup: (g) => void toggleGroupCapture(g),
-        onToggleConnection: (c) => void toggleConnectionCapture(c),
-      }
-    : undefined;
 
   return (
     <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
@@ -1458,10 +1924,22 @@ export function Connections() {
                 : t("共 {n} 条连接", { n: list.length })}
           </span>
           <div className="ml-auto flex items-center gap-1.5">
-            {captureOn && (
-              <Badge tone="warn" dot title={t("抓包已开启，可在行末用眼睛按钮把应用或域名排除在抓包之外")}>
-                {t("抓包中")}
-              </Badge>
+            {running && (
+              <CaptureScopeMenu
+                enabled={captureOn}
+                active={captureActive}
+                warning={captureWarning}
+                processes={captureProcesses}
+                domains={captureDomains}
+                excludeCount={captureExcludes.length + captureExcludeDomains.length}
+                ca={captureCA}
+                busy={captureBusy !== null || runtime.busy}
+                onToggle={() => void toggleCaptureFromScope()}
+                onClearScope={clearCaptureScope}
+                onRemoveProcess={removeScopeProcess}
+                onRemoveDomain={removeScopeDomain}
+                onOpenSettings={onNavigate ? () => onNavigate("settings", "settings-capture") : undefined}
+              />
             )}
             <button type="button" onClick={() => void manualRefresh()} className={smallBtnCls}>
               {refreshing ? <Spinner className="size-3.5" /> : <Icon name="refresh" className="size-3.5" />}
@@ -1606,9 +2084,9 @@ export function Connections() {
         {t("搜索支持多个关键词（空格分隔，同时匹配）；可以按进程与出口筛选，按流量、时长或出口排序。切到「按进程」可按应用一键分流，行末的「分流」则能直接为这条连接添加规则——规则会加到当前路由策略顶部并立即生效。")}
       </p>
 
-      {captureOn && (
+      {running && (
         <p className="mt-1 px-1 text-[11px] text-pretty leading-relaxed text-faint">
-          {t("抓包已开启：证书固定（SSL pinning）的应用可能无法正常连接。按进程视图点行末的眼睛按钮可让整个应用跳过 mitmproxy；在连接视图点连接行末的眼睛则只跳过该域名或 IP，流量仍按正常路由转发。")}
+          {t("抓包：工具栏的「抓包」按钮可查看当前范围并开关抓包；在任意应用或连接行点「抓包」即可一键设为仅抓该应用/域名，或把它排除在 mitmproxy 之外，流量仍按正常路由转发。证书固定（SSL pinning）的应用也可在「抓包」菜单中排除。")}
         </p>
       )}
 

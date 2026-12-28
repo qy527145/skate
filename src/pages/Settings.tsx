@@ -17,6 +17,7 @@ import { Modal } from "../components/Modal";
 import { useConfirm } from "../components/Confirm";
 import { Toggle } from "../components/Toggle";
 import { Icon, type IconName } from "../components/Icon";
+import type { PageId } from "../components/Sidebar";
 import {
   Alert,
   Badge,
@@ -86,6 +87,13 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
 }
 
 const LOG_LEVELS = ["debug", "info", "warning", "error"] as const;
+
+function splitCaptureList(raw: string) {
+  return raw
+    .split(/[\n,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
 function logTone(level: string): Tone {
   switch (level) {
@@ -185,7 +193,13 @@ const SETTINGS_SECTIONS = [
   ["settings-about", "关于"],
 ] as const;
 
-export function Settings() {
+export function Settings({
+  initialSection,
+  onNavigate,
+}: {
+  initialSection?: string | null;
+  onNavigate?: (p: PageId) => void;
+}) {
   const { t, setLang } = useT();
   const confirm = useConfirm();
   const [loading, setLoading] = useState(true);
@@ -798,8 +812,22 @@ export function Settings() {
     return () => window.removeEventListener("scroll", onScroll, true);
   }, [loading]);
 
+  useEffect(() => {
+    if (loading || !initialSection) return;
+    const el = document.getElementById(initialSection);
+    if (!el) return;
+    setActiveSection(initialSection);
+    const frame = window.requestAnimationFrame(() => {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [loading, initialSection]);
+
   const cardIcon = (name: IconName) => <Icon name={name} className="size-4" />;
   const listenHost = form.allowLan ? status?.lanIp || "0.0.0.0" : "127.0.0.1";
+  const captureProcessList = splitCaptureList(form.captureProcesses);
+  const captureDomainList = splitCaptureList(form.captureDomains);
+  const captureScopeEmpty = captureProcessList.length === 0 && captureDomainList.length === 0;
 
   return (
     <div className="mx-auto w-full max-w-4xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
@@ -1121,7 +1149,7 @@ export function Settings() {
             className="scroll-mt-24"
             icon={cardIcon("search")}
             title={t("抓包（mitmproxy）")}
-            subtitle={t("在 TUN 模式下把命中范围的 TCP 流量交给本机 mitmproxy 解密，再经回程端口回到 skate 按策略路由。")}
+            subtitle={t("把命中范围的 TCP 流量（TUN 入站与代理端口入站）交给本机 mitmproxy 解密，再经回程端口回到 skate 按策略路由。")}
           >
             <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel-2/30">
               <ToggleRow
@@ -1136,6 +1164,60 @@ export function Settings() {
                   label={t("启用抓包")}
                 />
               </ToggleRow>
+            </div>
+            <div className="mt-3 rounded-xl border border-line bg-panel-2/30 p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[12px] font-medium text-fg">{t("当前抓包范围")}</span>
+                <Badge tone={captureScopeEmpty ? "accent" : "cyan"}>
+                  {captureScopeEmpty
+                    ? t("全部应用")
+                    : t("指定范围 · {p} 个应用 · {d} 个域名", {
+                        p: captureProcessList.length,
+                        d: captureDomainList.length,
+                      })}
+                </Badge>
+                {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate("connections")}
+                    className={cn(smallBtnCls, "ml-auto h-7 px-2 text-[11px]")}
+                  >
+                    <Icon name="activity" className="size-3" />
+                    {t("去活动连接页快速选择")}
+                  </button>
+                )}
+              </div>
+              {captureScopeEmpty ? (
+                <p className="mt-2 text-pretty text-[11px] leading-relaxed text-muted">
+                  {t("未填写进程或域名时，抓包作用于全部应用的 TCP 流量（排除项仍然生效）。在「活动连接」页对任意应用点「抓包」→「仅抓此应用」，即可一键把范围缩小到该应用。")}
+                </p>
+              ) : (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {captureProcessList.map((name) => (
+                    <span
+                      key={`proc:${name}`}
+                      title={name}
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-panel px-2 py-1 text-[11px] text-fg"
+                    >
+                      <Icon name="cpu" className="size-3 shrink-0 text-muted" />
+                      <span className="max-w-44 truncate">{name}</span>
+                    </span>
+                  ))}
+                  {captureDomainList.map((domain) => (
+                    <span
+                      key={`domain:${domain}`}
+                      title={domain}
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-panel px-2 py-1 text-[11px] text-fg"
+                    >
+                      <Icon name="globe" className="size-3 shrink-0 text-muted" />
+                      <span className="max-w-44 truncate">{domain}</span>
+                    </span>
+                  ))}
+                  <span className="w-full text-pretty text-[11px] leading-relaxed text-muted">
+                    {t("只有命中上述应用或域名的 TCP 流量会经过 mitmproxy；进程与域名之间是「任一命中」关系。")}
+                  </span>
+                </div>
+              )}
             </div>
             {form.captureEnabled && status?.running && status?.capture && (
               <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-ok/8 px-2.5 py-2 text-[12px] text-ok">
@@ -1155,7 +1237,7 @@ export function Settings() {
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <Field
                 label={t("抓包进程名（每行一个，可选）")}
-                hint={t("例如 WeChat.exe（Windows）或 WeChat（macOS）；留空且域名也为空时捕获 TUN 下全部 TCP。域名与进程满足任一即抓包。")}
+                hint={t("例如 WeChat.exe（Windows）或 WeChat（macOS）；留空且域名也为空时捕获 TUN 与代理端口的全部 TCP。域名与进程满足任一即抓包。也可以在「活动连接」页按应用一键设为仅抓该应用。")}
               >
                 <textarea
                   value={form.captureProcesses}
@@ -1185,7 +1267,7 @@ export function Settings() {
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <Field
                 label={t("排除抓包（每行一个进程名或应用路径，可选）")}
-                hint={t("命中的应用不经过 mitmproxy，按正常路由转发，适合带有证书固定（SSL pinning）的应用；绝对路径（以 / 或盘符开头，如 /Applications/Lark.app/）按前缀匹配，否则按进程名匹配。也可以在活动连接页点眼睛按钮一键排除。")}
+                hint={t("命中的应用不经过 mitmproxy，按正常路由转发，适合带有证书固定（SSL pinning）的应用；绝对路径（以 / 或盘符开头，如 /Applications/Lark.app/）按前缀匹配，否则按进程名匹配。也可以在「活动连接」页的「抓包」菜单里一键排除。")}
               >
                 <textarea
                   value={form.captureExclude}
@@ -1199,7 +1281,7 @@ export function Settings() {
               </Field>
               <Field
                 label={t("排除抓包域名 / IP（每行一个，可选）")}
-                hint={t("域名按后缀匹配（含子域），IP 按单地址匹配，CIDR 如 10.0.0.0/8 按网段匹配；这些目标不经过 mitmproxy，适合只知道被固定接口、但不想整应用豁免的情况。在活动连接里点连接行末的眼睛按钮可按域名或 IP 一键排除。")}
+                hint={t("域名按后缀匹配（含子域），IP 按单地址匹配，CIDR 如 10.0.0.0/8 按网段匹配；这些目标不经过 mitmproxy，适合只知道被固定接口、但不想整应用豁免的情况。在「活动连接」页的连接行点「抓包」可按域名或 IP 一键排除。")}
               >
                 <textarea
                   value={form.captureExcludeDomains}
@@ -1230,8 +1312,8 @@ export function Settings() {
             <CapturePanel capturePort={status?.capturePort} captureReentryPort={status?.captureReentryPort} />
             <ul className="mt-3 space-y-1 text-[11px] leading-relaxed text-faint">
               <li>{t("• 解密 HTTPS 需要把 mitmproxy 的 CA 证书安装为系统受信任根证书（Windows 需管理员权限）。")}</li>
-              <li>{t("• 使用了证书固定（pinning）的应用会因证书校验失败而无法访问；把它加到上方「排除抓包」，或在活动连接页按应用一键跳过。")}</li>
-              <li>{t("• 抓包开启时会拒绝 TUN 内的 UDP 443（QUIC），让应用回落到 TCP。")}</li>
+              <li>{t("• 使用了证书固定（pinning）的应用会因证书校验失败而无法访问；把它加到上方「排除抓包」，或在「活动连接」页的「抓包」菜单中把它排除。")}</li>
+              <li>{t("• 抓包开启时会拒绝 TUN 与代理端口上的 UDP 443（QUIC），让应用回落到 TCP。")}</li>
               <li>{t("• mitmproxy 解包后的请求会以 mitmproxy 进程身份进入回程端口，按进程分流的规则不会保留原应用进程名。")}</li>
             </ul>
           </Card>
