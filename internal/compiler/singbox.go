@@ -353,6 +353,18 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		ruleSets:   map[string]singbox.RuleSet{},
 		customSets: opts.RuleSets,
 	}
+	// Under TUN with system/anti-poison DNS, the compiled DNS rules mirror the
+	// routing rule order: domains that can reach a proxy (or reject) rule stay
+	// in the fake-ip pool so the proxy outbound receives the original domain,
+	// while domains that only reach direct rules resolve through real DNS.
+	dnsPreset := "anti-poison"
+	if opts.DNS != nil {
+		if p := strings.ToLower(strings.TrimSpace(opts.DNS.Preset)); p != "" {
+			dnsPreset = p
+		}
+	}
+	useTunFakeIP := opts.TUN && (dnsPreset == "system" || dnsPreset == "anti-poison")
+	var tunDNSEntries []tunDNSEntry
 	routeRules := make([]any, 0, len(st.Rules)+2)
 	// Probe traffic always goes through the hidden selector so tests can
 	// measure a single node regardless of user rules.
@@ -384,7 +396,8 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		if !r.Enabled {
 			continue
 		}
-		action, err := actionFor(ruleAction(st, r.Action, previews))
+		effAction := ruleAction(st, r.Action, previews)
+		action, err := actionFor(effAction)
 		if err != nil {
 			return nil, &ValidationError{Errors: []strategy.FieldError{{
 				Path: "rules", Section: "rule", ItemID: r.ID, Index: -1, Message: err.Error(),
@@ -395,6 +408,15 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 			return nil, &ValidationError{Errors: []strategy.FieldError{{
 				Path: "rules", Section: "rule", ItemID: r.ID, Index: -1, Message: err.Error(),
 			}}}
+		}
+		if useTunFakeIP {
+			entries, err := ctx.tunDNSRuleEntries(r.Match, effAction)
+			if err != nil {
+				return nil, &ValidationError{Errors: []strategy.FieldError{{
+					Path: "rules", Section: "rule", ItemID: r.ID, Index: -1, Message: err.Error(),
+				}}}
+			}
+			tunDNSEntries = append(tunDNSEntries, entries...)
 		}
 		for _, cond := range conds {
 			rule := make(map[string]any, len(cond)+len(action))
@@ -455,57 +477,14 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		})
 		route["auto_detect_interface"] = true
 	}
-	// Under TUN, resolve only direct/domestic domains with a real resolver and
-	// hand every other A/AAAA query to a fake-ip pool. The fake IP is mapped
-	// back to the domain before routing, so proxied connections carry the
-	// domain to the remote server instead of a locally (possibly poisoned)
+	// Under TUN, resolve only domains that stay direct/domestic with a real
+	// resolver and hand every other A/AAAA query to a fake-ip pool. The fake IP
+	// is mapped back to the domain before routing, so proxied connections carry
+	// the domain to the remote server instead of a locally (possibly poisoned)
 	// IP answer, which matches what port-mode proxying does.
-	dnsPreset := "anti-poison"
-	if opts.DNS != nil {
-		if p := strings.ToLower(strings.TrimSpace(opts.DNS.Preset)); p != "" {
-			dnsPreset = p
-		}
-	}
 	var tunDNS *singBoxTunDNS
-	if opts.TUN && (dnsPreset == "system" || dnsPreset == "anti-poison") {
-		td := &singBoxTunDNS{}
-		if tag, err := ctx.ensureRuleSet("geosite", "cn"); err == nil {
-			td.ruleSets = append(td.ruleSets, tag)
-		}
-		// Proxy node server domains must resolve with real DNS, otherwise the
-		// outbound itself would dial a fake-ip address.
-		for _, n := range nodes {
-			if server := strings.TrimSpace(n.Server); server != "" && net.ParseIP(strings.Trim(server, "[]")) == nil {
-				td.domains = append(td.domains, server)
-			}
-		}
-		for _, r := range st.Rules {
-			if !r.Enabled || r.Action.Type != model.ActionDirect {
-				continue
-			}
-			switch r.Match.Type {
-			case model.MatchDomain:
-				td.domains = append(td.domains, r.Match.Values...)
-			case model.MatchDomainSuffix:
-				td.suffixes = append(td.suffixes, r.Match.Values...)
-			case model.MatchDomainKeyword:
-				td.keywords = append(td.keywords, r.Match.Values...)
-			case model.MatchDomainRegex:
-				td.regexes = append(td.regexes, r.Match.Values...)
-			case model.MatchGeoSite:
-				if r.Match.Value != "" {
-					if tag, err := ctx.ensureRuleSet("geosite", r.Match.Value); err == nil {
-						td.ruleSets = append(td.ruleSets, tag)
-					}
-				}
-			}
-		}
-		td.ruleSets = uniqueStrings(td.ruleSets)
-		td.domains = uniqueStrings(td.domains)
-		td.suffixes = uniqueStrings(td.suffixes)
-		td.keywords = uniqueStrings(td.keywords)
-		td.regexes = uniqueStrings(td.regexes)
-		tunDNS = td
+	if useTunFakeIP {
+		tunDNS = buildSingBoxTunDNS(nodes, tunDNSEntries)
 	}
 	if len(ctx.ruleOrder) > 0 {
 		list := make([]map[string]any, 0, len(ctx.ruleOrder))
@@ -1372,14 +1351,18 @@ func singBoxPortRanges(raw string) []string {
 	return out
 }
 
-// singBoxTunDNS describes domains that must resolve through a real DNS server
-// under TUN instead of receiving a fake-ip address.
+// tunDNSEntry is one ordered DNS disposition derived from the routing rules.
+// Entries with fake=true keep the domain in the fake-ip pool so a proxy
+// outbound receives the original domain instead of a locally resolved IP;
+// entries with fake=false resolve through a real DNS server.
+type tunDNSEntry struct {
+	match map[string]any
+	fake  bool
+}
+
+// singBoxTunDNS holds the ordered domain dispositions for TUN fake-ip DNS.
 type singBoxTunDNS struct {
-	ruleSets []string
-	domains  []string
-	suffixes []string
-	keywords []string
-	regexes  []string
+	entries []tunDNSEntry
 }
 
 func uniqueStrings(in []string) []string {
@@ -1396,29 +1379,269 @@ func uniqueStrings(in []string) []string {
 	return out
 }
 
-func (t *singBoxTunDNS) rules(realServer string) []map[string]any {
-	out := make([]map[string]any, 0, 6)
-	add := func(field string, values []string) {
-		if len(values) == 0 {
-			return
+// buildSingBoxTunDNS assembles ordered TUN DNS entries. Proxy node server
+// domains are infrastructure, not user traffic: they always resolve through
+// real DNS and are placed ahead of every routing rule so an outbound can
+// never receive a fake-ip address for its own server.
+func buildSingBoxTunDNS(nodes []node.Node, entries []tunDNSEntry) *singBoxTunDNS {
+	td := &singBoxTunDNS{}
+	var domains []string
+	for _, n := range nodes {
+		if server := strings.TrimSpace(n.Server); server != "" && net.ParseIP(strings.Trim(server, "[]")) == nil {
+			domains = append(domains, server)
 		}
-		out = append(out, map[string]any{
-			field:    values,
-			"action": "route",
-			"server": realServer,
-		})
 	}
-	add("rule_set", t.ruleSets)
-	add("domain", t.domains)
-	add("domain_suffix", t.suffixes)
-	add("domain_keyword", t.keywords)
-	add("domain_regex", t.regexes)
+	if domains = uniqueStrings(domains); len(domains) > 0 {
+		td.entries = append(td.entries, tunDNSEntry{match: map[string]any{"domain": domains}})
+	}
+	td.entries = append(td.entries, entries...)
+	return td
+}
+
+// restrictDNSQueryType clones cond and limits it to A/AAAA queries. Logical
+// DNS rules cannot carry query_type themselves, so it is pushed into their
+// non-inverted leaf rules. Inverted logical conditions cannot be restricted
+// without changing their meaning; callers skip them and rely on the trailing
+// fake-ip fallback instead.
+func restrictDNSQueryType(cond map[string]any) (map[string]any, bool) {
+	if invert, _ := cond["invert"].(bool); invert {
+		return nil, false
+	}
+	typ, _ := cond["type"].(string)
+	if strings.EqualFold(typ, "logical") {
+		subs, _ := cond["rules"].([]any)
+		out := make([]any, 0, len(subs))
+		for _, raw := range subs {
+			sub, ok := raw.(map[string]any)
+			if !ok {
+				return nil, false
+			}
+			restricted, ok := restrictDNSQueryType(sub)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, restricted)
+		}
+		cloned := make(map[string]any, len(cond))
+		for k, v := range cond {
+			cloned[k] = v
+		}
+		cloned["rules"] = out
+		return cloned, true
+	}
+	cloned := make(map[string]any, len(cond)+1)
+	for k, v := range cond {
+		cloned[k] = v
+	}
+	cloned["query_type"] = []string{"A", "AAAA"}
+	return cloned, true
+}
+
+func (t *singBoxTunDNS) rules(realServer string) []map[string]any {
+	out := make([]map[string]any, 0, len(t.entries)+1)
+	for _, entry := range t.entries {
+		match := entry.match
+		if entry.fake {
+			var ok bool
+			match, ok = restrictDNSQueryType(match)
+			if !ok {
+				continue
+			}
+		}
+		rule := make(map[string]any, len(match)+2)
+		for k, v := range match {
+			rule[k] = v
+		}
+		rule["action"] = "route"
+		if entry.fake {
+			rule["server"] = "fakeip"
+		} else {
+			rule["server"] = realServer
+		}
+		out = append(out, rule)
+	}
 	out = append(out, map[string]any{
 		"query_type": []string{"A", "AAAA"},
 		"action":     "route",
 		"server":     "fakeip",
 	})
 	return out
+}
+
+// dnsDomainMatch is the domain portion of a routing condition expressed for
+// DNS rule matching. pure is non-nil when the whole condition depends only on
+// the query domain, so the rule action decides the DNS disposition. For mixed
+// conditions (for example domain + port/process) candidates carries every
+// positive domain condition so proxy/reject rules can conservatively keep
+// those domains in fake-ip.
+type dnsDomainMatch struct {
+	pure       map[string]any
+	candidates []map[string]any
+	hasDomain  bool
+}
+
+func isIPRuleSetFile(rs RuleSetFile) bool {
+	switch strings.ToLower(strings.TrimSpace(rs.Kind)) {
+	case "ipcidr", "ip":
+		return true
+	}
+	return false
+}
+
+// tunDNSRuleEntries derives DNS dispositions for one enabled routing rule.
+// The entries must be appended in routing order: DNS rules are first-match,
+// just like route rules, so an earlier proxy rule wins over a later built-in
+// direct rule such as geosite:cn.
+func (c *sbCompileCtx) tunDNSRuleEntries(m model.Match, action model.Action) ([]tunDNSEntry, error) {
+	dm, err := c.domainMatchForDNS(m)
+	if err != nil {
+		return nil, err
+	}
+	if !dm.hasDomain {
+		return nil, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(action.Type)) {
+	case model.ActionDirect:
+		if dm.pure == nil {
+			return nil, nil
+		}
+		return []tunDNSEntry{{match: dm.pure}}, nil
+	case model.ActionProxy, model.ActionReject:
+		if dm.pure != nil {
+			return []tunDNSEntry{{match: dm.pure, fake: true}}, nil
+		}
+		out := make([]tunDNSEntry, 0, len(dm.candidates))
+		for _, candidate := range dm.candidates {
+			out = append(out, tunDNSEntry{match: candidate, fake: true})
+		}
+		return out, nil
+	}
+	return nil, nil
+}
+
+func (c *sbCompileCtx) domainMatchForDNS(m model.Match) (dnsDomainMatch, error) {
+	typ := strings.ToLower(strings.TrimSpace(m.Type))
+	values := cleanValues(m.Values)
+	value := strings.TrimSpace(m.Value)
+	single := func(field string) dnsDomainMatch {
+		cond := map[string]any{field: values}
+		return dnsDomainMatch{pure: cond, candidates: []map[string]any{cond}, hasDomain: true}
+	}
+	switch typ {
+	case model.MatchDomain:
+		if len(values) == 0 {
+			return dnsDomainMatch{}, errors.New("条件缺少值")
+		}
+		return single("domain"), nil
+	case model.MatchDomainSuffix:
+		if len(values) == 0 {
+			return dnsDomainMatch{}, errors.New("条件缺少值")
+		}
+		return single("domain_suffix"), nil
+	case model.MatchDomainKeyword:
+		if len(values) == 0 {
+			return dnsDomainMatch{}, errors.New("条件缺少值")
+		}
+		return single("domain_keyword"), nil
+	case model.MatchDomainRegex:
+		if len(values) == 0 {
+			return dnsDomainMatch{}, errors.New("条件缺少值")
+		}
+		return single("domain_regex"), nil
+	case model.MatchDomainWildcard:
+		if len(values) == 0 {
+			return dnsDomainMatch{}, errors.New("条件缺少值")
+		}
+		regexes := make([]string, 0, len(values))
+		for _, v := range values {
+			regexes = append(regexes, model.DomainWildcardRegex(v))
+		}
+		cond := map[string]any{"domain_regex": regexes}
+		return dnsDomainMatch{pure: cond, candidates: []map[string]any{cond}, hasDomain: true}, nil
+	case model.MatchGeoSite:
+		if value == "" {
+			return dnsDomainMatch{}, errors.New("geosite 条件缺少分类名")
+		}
+		tag, err := c.ensureRuleSet("geosite", value)
+		if err != nil {
+			return dnsDomainMatch{}, err
+		}
+		cond := map[string]any{"rule_set": []string{tag}}
+		return dnsDomainMatch{pure: cond, candidates: []map[string]any{cond}, hasDomain: true}, nil
+	case model.MatchRuleSet:
+		if value == "" {
+			return dnsDomainMatch{}, errors.New("规则集条件缺少规则集 ID")
+		}
+		rs, ok := c.customSets[value]
+		if !ok {
+			return dnsDomainMatch{}, fmt.Errorf("规则集「%s」不存在或未启用", value)
+		}
+		if isIPRuleSetFile(rs) {
+			return dnsDomainMatch{}, nil
+		}
+		tag, err := c.ensureCustomRuleSet(value)
+		if err != nil {
+			return dnsDomainMatch{}, err
+		}
+		cond := map[string]any{"rule_set": []string{tag}}
+		return dnsDomainMatch{pure: cond, candidates: []map[string]any{cond}, hasDomain: true}, nil
+	case model.MatchLogical:
+		return c.logicalDomainMatchForDNS(m)
+	case model.MatchGeoIP, model.MatchIPCIDR, model.MatchIPWildcard, model.MatchIPSuffix,
+		model.MatchPort, model.MatchPortRange, model.MatchNetwork,
+		model.MatchProcessName, model.MatchProcessPath, model.MatchProcessPathRegex:
+		return dnsDomainMatch{}, nil
+	default:
+		return dnsDomainMatch{}, nil
+	}
+}
+
+func (c *sbCompileCtx) logicalDomainMatchForDNS(m model.Match) (dnsDomainMatch, error) {
+	op := strings.ToLower(strings.TrimSpace(m.Op))
+	if len(m.Rules) == 0 {
+		return dnsDomainMatch{}, errors.New("逻辑条件缺少子条件")
+	}
+	if op != "and" && op != "or" && op != "not" {
+		return dnsDomainMatch{}, fmt.Errorf("不支持的逻辑关系 %q", m.Op)
+	}
+	subs := make([]any, 0, len(m.Rules))
+	candidates := make([]map[string]any, 0)
+	hasDomain := false
+	allPure := true
+	for _, sub := range m.Rules {
+		dm, err := c.domainMatchForDNS(sub)
+		if err != nil {
+			return dnsDomainMatch{}, err
+		}
+		if dm.hasDomain {
+			hasDomain = true
+		}
+		if dm.pure != nil {
+			subs = append(subs, dm.pure)
+		} else {
+			allPure = false
+		}
+		// A negated subtree cannot be represented by positive candidate
+		// rules; skip its candidates and let the default fake-ip fallback
+		// handle it.
+		if op != "not" {
+			candidates = append(candidates, dm.candidates...)
+		}
+	}
+	if allPure && len(subs) == len(m.Rules) {
+		mode := op
+		invert := false
+		if op == "not" {
+			mode = "or"
+			invert = true
+		}
+		rule := map[string]any{"type": "logical", "mode": mode, "rules": subs}
+		if invert {
+			rule["invert"] = true
+		}
+		return dnsDomainMatch{pure: rule, candidates: []map[string]any{rule}, hasDomain: true}, nil
+	}
+	return dnsDomainMatch{candidates: candidates, hasDomain: hasDomain}, nil
 }
 
 // tunFakeIPDNSBlock assembles the DNS block for a TUN fake-ip preset.

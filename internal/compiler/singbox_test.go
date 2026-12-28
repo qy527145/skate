@@ -698,10 +698,21 @@ func TestCompileSingBoxTunUsesFakeIPDNS(t *testing.T) {
 		first := rules[0].(map[string]any)
 		firstServer, _ := first["server"].(string)
 		if first["action"] != "route" || !strings.HasPrefix(firstServer, tc.contains) {
-			t.Fatalf("%s: first dns rule = %#v", tc.preset, first)
+			t.Fatalf("%s: first dns rule should resolve node domains with %s: %#v", tc.preset, tc.real, first)
 		}
-		if sets, _ := first["rule_set"].([]any); len(sets) == 0 {
-			t.Fatalf("%s: first dns rule should send cn domains to %s: %#v", tc.preset, tc.real, first)
+		if domains, _ := first["domain"].([]any); len(domains) == 0 || domains[0] != "proxy.test" {
+			t.Fatalf("%s: first dns rule should hold node server domains: %#v", tc.preset, first)
+		}
+		var realRuleSetRule map[string]any
+		for _, raw := range rules {
+			r := raw.(map[string]any)
+			if sets, _ := r["rule_set"].([]any); len(sets) > 0 && r["server"] != "fakeip" {
+				realRuleSetRule = r
+				break
+			}
+		}
+		if realRuleSetRule == nil {
+			t.Fatalf("%s: no real dns rule_set rule in %#v", tc.preset, rules)
 		}
 		// The fake-ip rule handles A/AAAA; a trailing rule sends every other
 		// query type for non-direct domains to the proxied DoH server so they
@@ -749,6 +760,129 @@ func TestCompileSingBoxTunUsesFakeIPDNS(t *testing.T) {
 		if srv := raw.(map[string]any); srv["tag"] == "remote" {
 			t.Fatalf("direct strategy should not emit remote DoH server: %#v", srv)
 		}
+	}
+}
+
+func TestCompileSingBoxTunDNSFollowsRuleOrder(t *testing.T) {
+	st := model.Strategy{
+		ID: "s", Name: "DNS 顺序",
+		Groups: []model.Group{
+			{ID: "g1", Name: "kotei", Mode: model.GroupModeSelect, Source: model.GroupSource{IncludeRegex: []string{".*"}}},
+		},
+		Rules: []model.Rule{
+			{ID: "r1", Enabled: true, Match: model.Match{Type: model.MatchDomainRegex, Values: []string{`^.*\.263\.net$`}}, Action: model.Action{Type: model.ActionProxy, GroupID: "g1"}},
+			{ID: "r2", Enabled: true, Match: model.Match{Type: model.MatchGeoSite, Value: "cn"}, Action: model.Action{Type: model.ActionDirect}},
+			{ID: "r3", Enabled: true, Match: model.Match{Type: model.MatchDomainSuffix, Values: []string{"direct.test"}}, Action: model.Action{Type: model.ActionDirect}},
+			{ID: "r4", Enabled: true, Match: model.Match{Type: model.MatchRuleSet, Value: "builtin:ads"}, Action: model.Action{Type: model.ActionReject}},
+			{ID: "r5", Enabled: true, Match: model.Match{
+				Type: model.MatchLogical, Op: "and",
+				Rules: []model.Match{
+					{Type: model.MatchDomainSuffix, Values: []string{"mixed.test"}},
+					{Type: model.MatchPort, Values: []string{"80"}},
+				},
+			}, Action: model.Action{Type: model.ActionProxy, GroupID: "g1"}},
+			{ID: "r6", Enabled: true, Match: model.Match{Type: model.MatchDomainWildcard, Values: []string{"*.kotei.com.cn"}}, Action: model.Action{Type: model.ActionProxy, GroupID: "g1"}},
+			{ID: "r7", Enabled: true, Match: model.Match{Type: model.MatchIPCIDR, Values: []string{"10.0.0.0/8"}}, Action: model.Action{Type: model.ActionDirect}},
+			{ID: "r8", Enabled: true, Match: model.Match{
+				Type: model.MatchLogical, Op: "or",
+				Rules: []model.Match{
+					{Type: model.MatchDomain, Values: []string{"or.test"}},
+					{Type: model.MatchDomain, Values: []string{"alt.test"}},
+				},
+			}, Action: model.Action{Type: model.ActionProxy, GroupID: "g1"}},
+		},
+		Final: model.Action{Type: model.ActionProxy, GroupID: "g1"},
+	}
+	opts := singBoxOpts(t)
+	opts.TUN = true
+	opts.DNS = &DNSConfig{Preset: "anti-poison"}
+	res, err := CompileStrategy(st, testNodes(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := parseSingBoxJSON(t, res.Config)
+	dns := root["dns"].(map[string]any)
+	rules := dns["rules"].([]any)
+
+	find := func(name string, pred func(map[string]any) bool) int {
+		for i, raw := range rules {
+			if pred(raw.(map[string]any)) {
+				return i
+			}
+		}
+		t.Fatalf("missing dns rule %s in %#v", name, rules)
+		return -1
+	}
+	hasValue := func(rule map[string]any, field, value string) bool {
+		items, _ := rule[field].([]any)
+		for _, item := range items {
+			if s, _ := item.(string); s == value {
+				return true
+			}
+		}
+		return false
+	}
+
+	first := rules[0].(map[string]any)
+	if first["server"] != "ali" || !hasValue(first, "domain", "proxy.test") {
+		t.Fatalf("first dns rule should resolve node domains with real DNS: %#v", first)
+	}
+
+	proxyRegexIdx := find("263 proxy regex", func(r map[string]any) bool {
+		return r["server"] == "fakeip" && hasValue(r, "domain_regex", `^.*\.263\.net$`)
+	})
+	proxyRegexRule := rules[proxyRegexIdx].(map[string]any)
+	if qt, _ := proxyRegexRule["query_type"].([]any); len(qt) != 2 || qt[0] != "A" || qt[1] != "AAAA" {
+		t.Fatalf("proxy domain fakeip rule query_type = %#v", proxyRegexRule["query_type"])
+	}
+
+	geositeIdx := find("geosite cn real", func(r map[string]any) bool {
+		sets, _ := r["rule_set"].([]any)
+		return len(sets) > 0 && r["server"] == "ali"
+	})
+	if proxyRegexIdx > geositeIdx {
+		t.Fatalf("proxy domain dns rule (index %d) must precede geosite direct rule (index %d)", proxyRegexIdx, geositeIdx)
+	}
+
+	directIdx := find("direct domain suffix", func(r map[string]any) bool {
+		return r["server"] == "ali" && hasValue(r, "domain_suffix", "direct.test")
+	})
+	if _, hasQT := rules[directIdx].(map[string]any)["query_type"]; hasQT {
+		t.Fatalf("direct domain dns rule should not be limited to A/AAAA: %#v", rules[directIdx])
+	}
+
+	find("reject rule_set fakeip", func(r map[string]any) bool {
+		sets, _ := r["rule_set"].([]any)
+		return len(sets) > 0 && r["server"] == "fakeip"
+	})
+	find("mixed condition candidate", func(r map[string]any) bool {
+		return r["server"] == "fakeip" && hasValue(r, "domain_suffix", "mixed.test")
+	})
+	find("wildcard proxy domain", func(r map[string]any) bool {
+		return r["server"] == "fakeip" && hasValue(r, "domain_regex", `^.*\.kotei\.com\.cn$`)
+	})
+	logicalIdx := find("logical proxy domain", func(r map[string]any) bool {
+		return r["type"] == "logical" && r["mode"] == "or" && r["server"] == "fakeip"
+	})
+	if subs, _ := rules[logicalIdx].(map[string]any)["rules"].([]any); len(subs) != 2 {
+		t.Fatalf("logical dns rule subrules = %#v", rules[logicalIdx])
+	}
+
+	for _, raw := range rules {
+		r := raw.(map[string]any)
+		if _, ok := r["ip_cidr"]; ok {
+			t.Fatalf("ip-only rule leaked into dns rules: %#v", r)
+		}
+	}
+
+	// The trailing A/AAAA fallback keeps any domain that skipped every explicit
+	// rule in the fake-ip pool, and the last rule is the proxied DoH fallback.
+	fallback := rules[len(rules)-2].(map[string]any)
+	if fallback["server"] != "fakeip" || len(fallback) != 3 {
+		t.Fatalf("fallback fakeip rule = %#v", fallback)
+	}
+	if last := rules[len(rules)-1].(map[string]any); last["server"] != "remote" {
+		t.Fatalf("last dns rule = %#v", last)
 	}
 }
 
