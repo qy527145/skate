@@ -49,20 +49,12 @@ func detectLANInterfaces() ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("枚举网络接口失败：%w", err)
 	}
-	skipPrefixes := []string{"lo", "tun", "tap", "wg", "utun", "skate", "docker", "veth", "virbr"}
 	var out []string
 	for _, iface := range ifaces {
 		if iface.Name == defIface || iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		skip := false
-		for _, prefix := range skipPrefixes {
-			if strings.HasPrefix(iface.Name, prefix) {
-				skip = true
-				break
-			}
-		}
-		if skip {
+		if shouldSkipAutoDetectInterface(iface.Name) {
 			continue
 		}
 		addrs, err := iface.Addrs()

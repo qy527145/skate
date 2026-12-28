@@ -742,8 +742,9 @@ func (r *runtimeManager) gatewayCompileOptions() (*compiler.GatewayConfig, error
 		return nil, fmt.Errorf("网关模式配置无效：%w", err)
 	}
 	return &compiler.GatewayConfig{
-		Interfaces:   resolved.Interfaces,
-		ExcludeCIDRs: resolved.ExcludeCIDRs,
+		Interfaces:        resolved.Interfaces,
+		ExcludeInterfaces: resolved.ExcludeInterfaces,
+		ExcludeCIDRs:      resolved.ExcludeCIDRs,
 	}, nil
 }
 

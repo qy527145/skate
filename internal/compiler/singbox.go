@@ -481,7 +481,9 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		}
 		if gwInfo != nil {
 			tunInbound["interface_name"] = gwInfo.TUNName
-			tunInbound["include_interface"] = gwInfo.Interfaces
+			if len(gwInfo.ExcludeInterfaces) > 0 {
+				tunInbound["exclude_interface"] = gwInfo.ExcludeInterfaces
+			}
 			tunInbound["route_exclude_address"] = gwInfo.ExcludeCIDRs
 		}
 		inbounds = append(inbounds, tunInbound)

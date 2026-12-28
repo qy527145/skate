@@ -47,3 +47,18 @@ func TestResolveErrors(t *testing.T) {
 		t.Fatal("expected invalid CIDR error")
 	}
 }
+
+func TestShouldSkipAutoDetectInterface(t *testing.T) {
+	skip := []string{"lo", "tun0", "tap0", "wg0", "utun3", "skate0", "veth1a2b"}
+	for _, name := range skip {
+		if !shouldSkipAutoDetectInterface(name) {
+			t.Fatalf("%s should be skipped", name)
+		}
+	}
+	include := []string{"br-lan", "eth0", "docker0", "br-1a2b3c4d", "virbr0", "lxcbr0", "podman0", "cni-podman0"}
+	for _, name := range include {
+		if shouldSkipAutoDetectInterface(name) {
+			t.Fatalf("%s should be auto-detected", name)
+		}
+	}
+}

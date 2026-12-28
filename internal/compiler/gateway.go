@@ -23,16 +23,23 @@ const (
 	gatewayMihomoDNS4 = "198.18.0.2"
 )
 
-// GatewayConfig enables router gateway mode: TUN captures traffic arriving
-// from the listed LAN interfaces (kernel policy routing), LAN destinations
-// are excluded from TUN routes, and firewall/NAT rules redirect LAN DNS into
-// the kernel's DNS hijack.
+// GatewayConfig enables router gateway mode: TUN auto_route captures traffic
+// from the router itself and from the listed LAN/container interfaces, while
+// ExcludeInterfaces keeps other ingress out of the TUN. LAN destinations are
+// excluded from TUN routes, and firewall/NAT rules redirect LAN DNS into the
+// kernel's DNS hijack.
 type GatewayConfig struct {
-	// Interfaces are the LAN bridge/interface names whose traffic is
-	// captured (for example br-lan, eth0).
+	// Interfaces are the LAN/container bridge interface names whose traffic
+	// is captured and allowed to forward to the TUN (for example br-lan,
+	// eth0, docker0).
 	Interfaces []string
+	// ExcludeInterfaces are interfaces excluded from TUN auto_route ingress
+	// (WAN and unrelated virtual interfaces). Locally generated traffic has
+	// no such restriction, so router-originated traffic is still captured.
+	ExcludeInterfaces []string
 	// ExcludeCIDRs are destination networks kept on the router's normal
-	// routing path (LANs, multicast, link-local). Filled by Resolve.
+	// routing path (LANs, container subnets, multicast, link-local). Filled
+	// by Resolve.
 	ExcludeCIDRs []string
 	// TUNName overrides the TUN interface name; empty uses
 	// DefaultGatewayTUNName.
@@ -42,10 +49,11 @@ type GatewayConfig struct {
 // GatewayInfo is the resolved gateway configuration recorded in a compiled
 // Result so the runtime can apply firewall rules and DNS DNAT.
 type GatewayInfo struct {
-	Interfaces   []string
-	ExcludeCIDRs []string
-	TUNName      string
-	DNSIPv4      string
+	Interfaces        []string
+	ExcludeInterfaces []string
+	ExcludeCIDRs      []string
+	TUNName           string
+	DNSIPv4           string
 }
 
 func trimList(in []string) []string {
@@ -98,9 +106,10 @@ func gatewayInfo(opts Options, kernel string) (*GatewayInfo, error) {
 		}
 	}
 	return &GatewayInfo{
-		Interfaces:   ifaces,
-		ExcludeCIDRs: excludes,
-		TUNName:      tunName,
-		DNSIPv4:      dns4,
+		Interfaces:        ifaces,
+		ExcludeInterfaces: trimList(opts.Gateway.ExcludeInterfaces),
+		ExcludeCIDRs:      excludes,
+		TUNName:           tunName,
+		DNSIPv4:           dns4,
 	}, nil
 }

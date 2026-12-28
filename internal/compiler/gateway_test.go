@@ -13,8 +13,9 @@ func TestCompileGatewayMihomo(t *testing.T) {
 	opts := baseOpts()
 	opts.TUN = true
 	opts.Gateway = &GatewayConfig{
-		Interfaces:   []string{"br-lan"},
-		ExcludeCIDRs: []string{"192.168.1.0/24", "224.0.0.0/4"},
+		Interfaces:        []string{"br-lan", "docker0"},
+		ExcludeInterfaces: []string{"eth0"},
+		ExcludeCIDRs:      []string{"192.168.1.0/24", "224.0.0.0/4"},
 	}
 	res, err := CompileStrategy(st, testNodes(), opts)
 	if err != nil {
@@ -30,8 +31,11 @@ func TestCompileGatewayMihomo(t *testing.T) {
 	if pc.Tun["device"] != "skate0" {
 		t.Fatalf("tun device = %v", pc.Tun["device"])
 	}
-	if !slices.Contains(anyStrings(pc.Tun["include-interface"]), "br-lan") {
-		t.Fatalf("include-interface = %#v", pc.Tun["include-interface"])
+	if _, ok := pc.Tun["include-interface"]; ok {
+		t.Fatalf("include-interface should not be set: %#v", pc.Tun["include-interface"])
+	}
+	if !slices.Contains(anyStrings(pc.Tun["exclude-interface"]), "eth0") {
+		t.Fatalf("exclude-interface = %#v", pc.Tun["exclude-interface"])
 	}
 	if !slices.Contains(anyStrings(pc.Tun["route-exclude-address"]), "192.168.1.0/24") {
 		t.Fatalf("route-exclude-address = %#v", pc.Tun["route-exclude-address"])
@@ -55,8 +59,9 @@ func TestCompileGatewaySingBox(t *testing.T) {
 	opts.Kernel = KernelSingBox
 	opts.TUN = true
 	opts.Gateway = &GatewayConfig{
-		Interfaces:   []string{"br-lan", "eth1"},
-		ExcludeCIDRs: []string{"192.168.50.0/24"},
+		Interfaces:        []string{"br-lan", "eth1", "docker0"},
+		ExcludeInterfaces: []string{"eth0"},
+		ExcludeCIDRs:      []string{"192.168.50.0/24"},
 	}
 	res, err := CompileStrategy(st, testNodes(), opts)
 	if err != nil {
@@ -83,8 +88,11 @@ func TestCompileGatewaySingBox(t *testing.T) {
 	if tun["interface_name"] != "skate0" {
 		t.Fatalf("interface_name = %v", tun["interface_name"])
 	}
-	if !slices.Contains(anyStrings(tun["include_interface"]), "br-lan") || !slices.Contains(anyStrings(tun["include_interface"]), "eth1") {
-		t.Fatalf("include_interface = %#v", tun["include_interface"])
+	if _, ok := tun["include_interface"]; ok {
+		t.Fatalf("include_interface should not be set: %#v", tun["include_interface"])
+	}
+	if !slices.Contains(anyStrings(tun["exclude_interface"]), "eth0") {
+		t.Fatalf("exclude_interface = %#v", tun["exclude_interface"])
 	}
 	if !slices.Contains(anyStrings(tun["route_exclude_address"]), "192.168.50.0/24") {
 		t.Fatalf("route_exclude_address = %#v", tun["route_exclude_address"])

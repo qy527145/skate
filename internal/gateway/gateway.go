@@ -1,8 +1,11 @@
 // Package gateway implements Linux router gateway mode: it enables IP
 // forwarding, installs iptables rules to redirect LAN DNS into the TUN
 // inbound and allow forwarding between the LAN interfaces and the TUN device.
-// Kernel policy routing (sing-tun include_interface) routes LAN traffic into
-// the TUN without requiring TPROXY support.
+// Kernel policy routing routes traffic from the router itself, its LAN
+// interfaces and local container bridges into the TUN without requiring
+// TPROXY support; destinations inside the configured LAN subnets stay on the
+// normal routing path so LAN-to-LAN and container-to-LAN traffic remains
+// direct.
 package gateway
 
 import (
@@ -24,8 +27,9 @@ type Config struct {
 
 // Resolved is the effective interface/CIDR list derived from settings.
 type Resolved struct {
-	Interfaces   []string
-	ExcludeCIDRs []string
+	Interfaces        []string
+	ExcludeInterfaces []string
+	ExcludeCIDRs      []string
 }
 
 // Manager owns the firewall and sysctl state of gateway mode.
@@ -96,19 +100,67 @@ func Resolve(interfacesRaw, cidrsRaw []string) (Resolved, error) {
 			}
 			cidrs = append(cidrs, p.Masked().String())
 		}
-	} else {
-		derived, err := deriveInterfaceCIDRs(ifaces)
-		if err != nil {
-			return Resolved{}, err
-		}
-		cidrs = derived
 	}
+	// Always keep the subnets attached to the captured interfaces out of the
+	// TUN routes, even when the user supplied custom CIDRs, so LAN-to-LAN and
+	// container-to-LAN traffic stay on the normal routing path.
+	derived, err := deriveInterfaceCIDRs(ifaces)
+	if err != nil {
+		return Resolved{}, err
+	}
+	cidrs = append(cidrs, derived...)
 	if len(cidrs) == 0 {
 		return Resolved{}, errors.New("未能确定局域网网段，请手动填写（例如 192.168.1.0/24）")
 	}
 	cidrs = append(cidrs, specialExcludes...)
 	cidrs = dedupeCIDRs(cidrs)
-	return Resolved{Interfaces: ifaces, ExcludeCIDRs: cidrs}, nil
+	return Resolved{
+		Interfaces:        ifaces,
+		ExcludeInterfaces: otherInterfaces(ifaces),
+		ExcludeCIDRs:      cidrs,
+	}, nil
+}
+
+// autoDetectSkipPrefixes are virtual interface families that never carry
+// forwarded LAN traffic (container veth peers, tunnels, the TUN device).
+// Container bridges (docker0, br-*, virbr*, lxcbr*, ...) are intentionally
+// not skipped so their traffic is captured by gateway mode.
+var autoDetectSkipPrefixes = []string{"lo", "tun", "tap", "wg", "utun", "skate", "veth"}
+
+func shouldSkipAutoDetectInterface(name string) bool {
+	for _, prefix := range autoDetectSkipPrefixes {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// otherInterfaces returns every non-loopback interface that is not captured
+// as a gateway LAN interface. TUN auto_route excludes their ingress so only
+// captured interfaces and locally generated traffic enter the TUN. Loopback
+// must never be excluded: locally generated traffic uses it as its policy
+// routing input interface.
+func otherInterfaces(selected []string) []string {
+	picked := make(map[string]bool, len(selected))
+	for _, name := range selected {
+		picked[name] = true
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, iface := range ifaces {
+		if picked[iface.Name] || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if strings.HasPrefix(iface.Name, "skate") {
+			continue
+		}
+		out = append(out, iface.Name)
+	}
+	return out
 }
 
 func trimList(in []string) []string {

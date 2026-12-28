@@ -1222,22 +1222,23 @@ const EN: Record<string, string> = {
   "• 使用了证书固定（pinning）的应用会因证书校验失败而无法访问；把它加到上方「排除抓包」，或在「活动连接」页的「抓包」菜单中把它排除。":
     "• Apps using certificate pinning will fail certificate validation; add them to “Exclude from capture” above, or exclude them from the Capture menu on the Active connections page.",
   "局域网网关模式（路由器透明代理）": "LAN gateway mode (router transparent proxy)",
-  "接管局域网设备的全部流量；基于 TUN + iptables，无需 TPROXY，需要以 root 权限运行。开启时自动启用 TUN。":
-    "Route all traffic from LAN devices transparently using TUN + iptables, no TPROXY required; requires root. Enabling it also enables TUN.",
+  "接管局域网设备、路由器本机与本地容器（Docker 等）的全部流量，局域网设备之间与容器访问局域网保持直连；基于 TUN + iptables，无需 TPROXY，需要以 root 权限运行。开启时自动启用 TUN。":
+    "Route all traffic from LAN devices, the router itself and local containers (Docker, etc.) transparently with TUN + iptables, no TPROXY required; LAN-to-LAN and container-to-LAN traffic stays direct. Requires root. Enabling it also enables TUN.",
   "局域网网关模式": "LAN gateway mode",
   "局域网接口": "LAN interfaces",
-  "逗号分隔，例如 br-lan, eth0；留空自动识别。": "Comma separated, e.g. br-lan, eth0; leave empty to auto-detect.",
+  "逗号分隔，例如 br-lan, docker0；留空自动识别局域网接口与容器网桥（docker0、br-*、virbr* 等）。":
+    "Comma separated, e.g. br-lan, docker0; leave empty to auto-detect LAN interfaces and container bridges (docker0, br-*, virbr*, etc.).",
   "留空自动识别": "Auto-detect when empty",
   "局域网网段": "LAN subnets",
-  "逗号分隔，例如 192.168.1.0/24；留空按接口地址自动推算。":
-    "Comma separated, e.g. 192.168.1.0/24; leave empty to derive from interface addresses.",
+  "逗号分隔，例如 192.168.1.0/24；留空按接口地址自动推算。各接口所在网段始终用于直连。":
+    "Comma separated, e.g. 192.168.1.0/24; leave empty to derive from interface addresses. Subnets attached to the captured interfaces are always kept direct.",
   "留空自动推算": "Auto-derive when empty",
   "当前生效接口：{ifaces}": "Active interfaces: {ifaces}",
   "网关模式会强制启用 TUN，关闭网关模式后可单独控制。":
     "Gateway mode forces TUN on; disable gateway mode to control TUN separately.",
   "网关模式已强制启用 TUN。": "Gateway mode forces TUN on.",
-  "接管局域网设备流量（TUN + iptables，需 root）；接口与网段在设置中配置。":
-    "Route LAN device traffic (TUN + iptables, root required); configure interfaces and subnets in Settings.",
+  "接管局域网设备、本机与本地容器流量（TUN + iptables，需 root）；接口与网段在设置中配置。":
+    "Route LAN device, router-local and local container traffic (TUN + iptables, root required); configure interfaces and subnets in Settings.",
   "网关": "Gateway",
   "局域网网关模式已开启并生效": "LAN gateway mode enabled and active",
   "局域网网关模式已关闭": "LAN gateway mode disabled",

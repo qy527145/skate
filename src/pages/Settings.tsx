@@ -1107,7 +1107,7 @@ export function Settings({
                   <ToggleRow
                     icon="wifi"
                     title={t("局域网网关模式（路由器透明代理）")}
-                    description={t("接管局域网设备的全部流量；基于 TUN + iptables，无需 TPROXY，需要以 root 权限运行。开启时自动启用 TUN。")}
+                    description={t("接管局域网设备、路由器本机与本地容器（Docker 等）的全部流量，局域网设备之间与容器访问局域网保持直连；基于 TUN + iptables，无需 TPROXY，需要以 root 权限运行。开启时自动启用 TUN。")}
                   >
                     <Toggle
                       checked={form.gatewayMode}
@@ -1118,7 +1118,7 @@ export function Settings({
                   </ToggleRow>
                   {form.gatewayMode && (
                     <div className="grid gap-3 px-4 py-4 sm:grid-cols-2">
-                      <Field label={t("局域网接口")} hint={t("逗号分隔，例如 br-lan, eth0；留空自动识别。")}>
+                      <Field label={t("局域网接口")} hint={t("逗号分隔，例如 br-lan, docker0；留空自动识别局域网接口与容器网桥（docker0、br-*、virbr* 等）。")}>
                         <input
                           className={inputCls}
                           value={form.gatewayInterfaces}
@@ -1127,7 +1127,7 @@ export function Settings({
                           onBlur={(e) => void saveGatewayFields(e.target.value, form.gatewayLanCidrs)}
                         />
                       </Field>
-                      <Field label={t("局域网网段")} hint={t("逗号分隔，例如 192.168.1.0/24；留空按接口地址自动推算。")}>
+                      <Field label={t("局域网网段")} hint={t("逗号分隔，例如 192.168.1.0/24；留空按接口地址自动推算。各接口所在网段始终用于直连。")}>
                         <input
                           className={inputCls}
                           value={form.gatewayLanCidrs}

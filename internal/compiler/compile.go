@@ -565,7 +565,9 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 		}
 		if gwInfo != nil {
 			tunBlock["device"] = gwInfo.TUNName
-			tunBlock["include-interface"] = gwInfo.Interfaces
+			if len(gwInfo.ExcludeInterfaces) > 0 {
+				tunBlock["exclude-interface"] = gwInfo.ExcludeInterfaces
+			}
 			tunBlock["route-exclude-address"] = gwInfo.ExcludeCIDRs
 		}
 		// TUN 流量进入内核时只有目标 IP，需要靠 DNS 映射与嗅探还原
