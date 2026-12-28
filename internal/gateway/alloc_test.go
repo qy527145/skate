@@ -42,6 +42,12 @@ func TestAllocateAvoidsOccupiedAndClientRanges(t *testing.T) {
 	if fake4.Overlaps(mustPrefix(t, "198.18.0.0/15")) || fake6.Overlaps(mustPrefix(t, "fdfe:dcba:9876::/96")) {
 		t.Fatalf("fake range collides with client-local default: %+v", plan)
 	}
+	// A fake IP must never land in a built-in DIRECT CIDR.
+	for _, direct := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "127.0.0.0/8"} {
+		if fake4.Overlaps(mustPrefix(t, direct)) {
+			t.Fatalf("fake range %s overlaps built-in DIRECT CIDR %s", fake4, direct)
+		}
+	}
 	// Deterministic: a second allocation with the same input returns the
 	// same plan so reloads keep addresses stable.
 	again, err := allocateAddrs(append(occupied, clientLocalRanges...), true)

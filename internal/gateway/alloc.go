@@ -119,15 +119,13 @@ func ipv4TunCandidates() []netip.Prefix {
 	return out
 }
 
-// ipv4FakeCandidates uses 100.64.0.0/10 (shared address space) first: it is
-// outside 198.18.0.0/15 that local TUN clients claim as their own fake-IP
-// pool, and is not routed on the public Internet. The rest of 198.18.0.0/15
-// is intentionally never used.
+// ipv4FakeCandidates uses 198.20.0.0/16 upwards. It stays outside
+// 198.18.0.0/15 (every local TUN client's default fake-IP pool) and outside
+// every built-in DIRECT CIDR (10/8, 172.16/12, 192.168/16, 169.254/16,
+// 100.64/10, 127/8): a fake IP inside a DIRECT ip_cidr rule would be routed
+// straight instead of entering the proxy.
 func ipv4FakeCandidates() []netip.Prefix {
 	var out []netip.Prefix
-	for b2 := 64; b2 <= 127; b2++ {
-		out = append(out, netip.PrefixFrom(netip.AddrFrom4([4]byte{100, byte(b2), 0, 0}), 16))
-	}
 	for b2 := 20; b2 <= 254; b2++ {
 		out = append(out, netip.PrefixFrom(netip.AddrFrom4([4]byte{198, byte(b2), 0, 0}), 16))
 	}
