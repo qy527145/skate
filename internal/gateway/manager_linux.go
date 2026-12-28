@@ -84,7 +84,9 @@ func deleteJumps(ipt, table, parent, target string) {
 	}
 	for _, line := range strings.Split(out, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 5 || fields[0] != "-A" || fields[1] != parent {
+		// "-A FORWARD -j SKATE_GATEWAY_FWD" has only 4 fields; matching the
+		// jump itself needs at least "-A", parent, "-j", target.
+		if len(fields) < 4 || fields[0] != "-A" || fields[1] != parent {
 			continue
 		}
 		jump := false
@@ -100,6 +102,21 @@ func deleteJumps(ipt, table, parent, target string) {
 		args := append([]string{"-t", table, "-D", parent}, fields[2:]...)
 		_ = iptablesRun(ipt, args...)
 	}
+}
+
+// ensureChain creates the chain if missing and flushes any stale rules. It
+// works around iptables' "Chain already exists" error when a chain survives a
+// partial cleanup from an earlier failed or interrupted apply.
+func ensureChain(ipt, table, chain string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := runCmd(ctx, ipt, "-t", table, "-N", chain); err != nil {
+		// Chain may already exist: verify with -S before failing.
+		if _, serr := runCmd(ctx, ipt, "-t", table, "-S", chain); serr != nil {
+			return err
+		}
+	}
+	return iptablesRun(ipt, "-t", table, "-F", chain)
 }
 
 func cleanupRules(ipt string) {
@@ -122,7 +139,7 @@ func cleanupRules6(ipt string) {
 
 func applyRules(ipt string, cfg Config) error {
 	dnsTarget := cfg.DNSIPv4 + ":53"
-	if err := iptablesRun(ipt, "-t", "nat", "-N", gatewayDNSChain); err != nil {
+	if err := ensureChain(ipt, "nat", gatewayDNSChain); err != nil {
 		return err
 	}
 	if err := iptablesRun(ipt, "-t", "nat", "-A", gatewayDNSChain, "-p", "udp", "--dport", "53", "-j", "DNAT", "--to-destination", dnsTarget); err != nil {
@@ -139,7 +156,7 @@ func applyRules(ipt string, cfg Config) error {
 			return err
 		}
 	}
-	if err := iptablesRun(ipt, "-t", "filter", "-N", gatewayFwdChain); err != nil {
+	if err := ensureChain(ipt, "filter", gatewayFwdChain); err != nil {
 		return err
 	}
 	for _, iface := range cfg.Interfaces {
@@ -157,7 +174,7 @@ func applyRules(ipt string, cfg Config) error {
 // IPv6 gateway DNS address and LAN<->TUN forwarding is accepted.
 func applyRules6(ipt string, cfg Config) error {
 	dnsTarget := "[" + cfg.DNSIPv6 + "]:53"
-	if err := iptablesRun(ipt, "-t", "nat", "-N", gatewayDNS6Chain); err != nil {
+	if err := ensureChain(ipt, "nat", gatewayDNS6Chain); err != nil {
 		return err
 	}
 	if err := iptablesRun(ipt, "-t", "nat", "-A", gatewayDNS6Chain, "-p", "udp", "--dport", "53", "-j", "DNAT", "--to-destination", dnsTarget); err != nil {
@@ -174,7 +191,7 @@ func applyRules6(ipt string, cfg Config) error {
 			return err
 		}
 	}
-	if err := iptablesRun(ipt, "-t", "filter", "-N", gatewayFwd6Chain); err != nil {
+	if err := ensureChain(ipt, "filter", gatewayFwd6Chain); err != nil {
 		return err
 	}
 	for _, iface := range cfg.Interfaces {
