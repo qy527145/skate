@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -804,9 +805,16 @@ func singBoxExperimental(opts Options, storeFakeIP bool) map[string]any {
 	}
 	exp := map[string]any{"clash_api": api}
 	if storeFakeIP {
+		path := "cache.db"
+		if strings.TrimSpace(opts.WorkDir) != "" {
+			// The embedded web server inherits whatever cwd it was launched
+			// from; an absolute path under the kernel home keeps cache.db
+			// writable (or at least inside the data dir) regardless of cwd.
+			path = filepath.Join(opts.WorkDir, "cache.db")
+		}
 		exp["cache_file"] = map[string]any{
 			"enabled":      true,
-			"path":         "cache.db",
+			"path":         path,
 			"store_fakeip": true,
 		}
 	}

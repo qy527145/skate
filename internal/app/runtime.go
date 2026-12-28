@@ -722,6 +722,7 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 		AllowLan:    r.core.allowLanSetting(),
 		GeoDir:      filepath.Join(base, "singbox", "geo"),
 		RuleSetDir:  filepath.Join(base, "singbox", "rulesets"),
+		WorkDir:     filepath.Join(base, "singbox"),
 		RuleSets:    ruleSets,
 	})
 	if err != nil {

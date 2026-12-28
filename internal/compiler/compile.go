@@ -59,6 +59,9 @@ type Options struct {
 	// for sing-box. RuleSetDir is where generated .srs files are cached.
 	GeoDir     string
 	RuleSetDir string
+	// WorkDir is the writable kernel home directory (state/cache files such
+	// as sing-box cache.db are written there instead of the process cwd).
+	WorkDir string
 	// RuleSets maps rule_set condition IDs to the on-disk cache file that
 	// holds their rendered content (domain / ipcidr rule lists). The files
 	// are written by the app layer before compilation.
