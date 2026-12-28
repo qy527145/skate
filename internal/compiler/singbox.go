@@ -466,17 +466,30 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		"rules": routeRules,
 		"final": finalTarget,
 	}
+	gwInfo, err := gatewayInfo(opts, KernelSingBox)
+	if err != nil {
+		return nil, err
+	}
 	if opts.TUN {
-		inbounds = append(inbounds, map[string]any{
+		tunInbound := map[string]any{
 			"type":         "tun",
 			"tag":          singbox.TunInboundTag,
 			"address":      []string{"172.19.0.1/30", "fdfe:dcba:9876::1/126"},
 			"auto_route":   true,
 			"strict_route": true,
 			"stack":        "system",
-		})
+		}
+		if gwInfo != nil {
+			tunInbound["interface_name"] = gwInfo.TUNName
+			tunInbound["include_interface"] = gwInfo.Interfaces
+			tunInbound["route_exclude_address"] = gwInfo.ExcludeCIDRs
+		}
+		inbounds = append(inbounds, tunInbound)
 		route["auto_detect_interface"] = true
+	} else {
+		gwInfo = nil
 	}
+	res.Gateway = gwInfo
 	// Under TUN, resolve only domains that stay direct/domestic with a real
 	// resolver and hand every other A/AAAA query to a fake-ip pool. The fake IP
 	// is mapped back to the domain before routing, so proxied connections carry

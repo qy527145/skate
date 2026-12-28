@@ -267,6 +267,9 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
   const { status, error, busy, traffic, samples } = runtime;
   const [prefSystemProxy, setPrefSystemProxy] = useState(false);
   const [prefTun, setPrefTun] = useState(false);
+  const [prefGateway, setPrefGateway] = useState(false);
+  const [prefGatewayIfaces, setPrefGatewayIfaces] = useState("");
+  const [prefGatewayCidrs, setPrefGatewayCidrs] = useState("");
   const [prefCapture, setPrefCapture] = useState(false);
   const [prefAllowLan, setPrefAllowLan] = useState(false);
   const [prefPort, setPrefPort] = useState(7890);
@@ -289,6 +292,9 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
       .then((all) => {
         setPrefSystemProxy(all.systemProxy === "1");
         setPrefTun(all.tunMode === "1");
+        setPrefGateway(all.gatewayMode === "1");
+        setPrefGatewayIfaces(all.gatewayInterfaces || "");
+        setPrefGatewayCidrs(all.gatewayLanCidrs || "");
         setPrefCapture(all.captureEnabled === "1");
         setPrefAllowLan(all.allowLan === "1");
         const parsed = Number(all.mixedPort);
@@ -325,6 +331,8 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
   const sysSupported = status?.systemProxySupported ?? false;
   const sysChecked = running ? (status?.systemProxy ?? false) : prefLoaded && prefSystemProxy;
   const tunChecked = running ? (status?.tun ?? false) : prefLoaded && prefTun;
+  const gatewaySupported = status?.gatewaySupported ?? false;
+  const gatewayChecked = running ? (status?.gateway ?? false) : prefLoaded && prefGateway;
   const captureChecked = running ? (status?.captureEnabled ?? false) : prefLoaded && prefCapture;
   const allowLanChecked = status?.allowLan ?? (prefLoaded && prefAllowLan);
   const currentPort = running && status?.mixedPort ? status.mixedPort : prefPort;
@@ -409,6 +417,12 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
       setPrefTun(next);
       void SettingsService.set("tunMode", next ? "1" : "0").catch(() => {});
     }
+  };
+
+  const toggleGateway = async () => {
+    const next = !gatewayChecked;
+    const res = await runtime.setGateway(next, prefGatewayIfaces, prefGatewayCidrs);
+    if (res) setPrefGateway(!!res.gateway);
   };
 
   const toggleCapture = async () => {
@@ -625,6 +639,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                         </Badge>
                       )}
                       {running && status.tun && <Badge tone="cyan">TUN</Badge>}
+                      {running && status.gateway && <Badge tone="cyan">{t("网关")}</Badge>}
                     </div>
                     <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
                       <span
@@ -711,10 +726,36 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
               </div>
 
               <div className="flex flex-col justify-center gap-1 rounded-xl border border-line bg-bg/40 p-1.5">
-                <ToggleLine icon="layers" title={t("TUN 模式")} description={t("接管全部系统流量，切换会重启内核。")}>
-                  <Toggle checked={tunChecked} disabled={busy} onChange={() => void toggleTun()} label={t("TUN 模式")} />
+                <ToggleLine
+                  icon="layers"
+                  title={t("TUN 模式")}
+                  description={gatewayChecked ? t("网关模式已强制启用 TUN。") : t("接管全部系统流量，切换会重启内核。")}
+                >
+                  <Toggle
+                    checked={tunChecked || gatewayChecked}
+                    disabled={busy || gatewayChecked}
+                    onChange={() => void toggleTun()}
+                    label={t("TUN 模式")}
+                  />
                 </ToggleLine>
                 <div className="h-px bg-line" />
+                {gatewaySupported && (
+                  <>
+                    <ToggleLine
+                      icon="wifi"
+                      title={t("局域网网关模式")}
+                      description={t("接管局域网设备流量（TUN + iptables，需 root）；接口与网段在设置中配置。")}
+                    >
+                      <Toggle
+                        checked={gatewayChecked}
+                        disabled={busy}
+                        onChange={() => void toggleGateway()}
+                        label={t("局域网网关模式")}
+                      />
+                    </ToggleLine>
+                    <div className="h-px bg-line" />
+                  </>
+                )}
                 <ToggleLine
                   icon="search"
                   title={t("抓包")}

@@ -58,6 +58,11 @@ export function useRuntime() {
   const setStrategy = useCallback((strategy: string) => run(() => RuntimeService.setStrategy(strategy)), [run]);
   const setSystemProxy = useCallback((enabled: boolean) => run(() => RuntimeService.setSystemProxy(enabled)), [run]);
   const setTun = useCallback((enabled: boolean) => run(() => RuntimeService.setTun(enabled)), [run]);
+  const setGateway = useCallback(
+    (enabled: boolean, interfaces: string, cidrs: string) =>
+      run(() => RuntimeService.setGateway(enabled, interfaces, cidrs)),
+    [run],
+  );
   const setCaptureAndMitmweb = useCallback(
     (enabled: boolean) => run(() => RuntimeService.setCaptureAndMitmweb(enabled)),
     [run],
@@ -120,6 +125,7 @@ export function useRuntime() {
     setStrategy,
     setSystemProxy,
     setTun,
+    setGateway,
     setCapture,
     setCaptureAndMitmweb,
     setAllowLan,

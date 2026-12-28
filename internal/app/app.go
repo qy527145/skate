@@ -13,6 +13,7 @@ import (
 
 	"skate/internal/capture"
 	"skate/internal/core/mihomo"
+	"skate/internal/gateway"
 	"skate/internal/store"
 	"skate/internal/sysproxy"
 )
@@ -28,6 +29,7 @@ type Core struct {
 	rtm     *runtimeManager
 	sys     *sysproxy.Manager
 	cap     *capture.Manager
+	gw      *gateway.Manager
 
 	proxyRecoveredAt int64
 
@@ -113,8 +115,13 @@ func (c *Core) Open() error {
 	if c.sys == nil {
 		c.sys = sysproxy.New(filepath.Join(c.dataDir, "system-proxy.json"))
 	}
+	c.gw = gateway.New(filepath.Join(c.dataDir, "gateway.json"))
+	gw := c.gw
 	sys := c.sys
 	c.mu.Unlock()
+	if gw != nil {
+		gw.Recover()
+	}
 
 	if err := c.ensureGroups(); err != nil {
 		return fmt.Errorf("初始化代理组数据失败：%w", err)
@@ -178,6 +185,12 @@ func (c *Core) sysproxyManager() *sysproxy.Manager {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.sys
+}
+
+func (c *Core) gatewayManager() *gateway.Manager {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gw
 }
 
 func (c *Core) proxyRecovered() bool {
@@ -286,7 +299,7 @@ func (s *SettingsService) Set(key, value string) error {
 	if key == settingKernel {
 		value = normalizeKernelSetting(value)
 	}
-	if key == settingTunMode || key == settingAllowLan || key == settingCaptureEnabled || key == settingRewriteEnabled {
+	if key == settingTunMode || key == settingGatewayMode || key == settingAllowLan || key == settingCaptureEnabled || key == settingRewriteEnabled {
 		if value == "1" {
 			value = "1"
 		} else {

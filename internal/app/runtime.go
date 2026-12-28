@@ -22,6 +22,7 @@ import (
 	"skate/internal/compiler"
 	"skate/internal/core/mihomo"
 	"skate/internal/core/singbox"
+	"skate/internal/gateway"
 	"skate/internal/model"
 	"skate/internal/node"
 	"skate/internal/strategy"
@@ -39,6 +40,9 @@ const (
 	settingDNSFallback           = "dnsFallback"
 	settingKernel                = "kernel"
 	settingTunMode               = "tunMode"
+	settingGatewayMode           = "gatewayMode"
+	settingGatewayInterfaces     = "gatewayInterfaces"
+	settingGatewayLanCidrs       = "gatewayLanCidrs"
 	settingAllowLan              = "allowLan"
 	settingAutoStart             = "autoStartProxy"
 	settingCaptureEnabled        = "captureEnabled"
@@ -91,6 +95,10 @@ type RuntimeStatus struct {
 	Kernel               string      `json:"kernel,omitempty"`
 	KernelVersion        string      `json:"kernelVersion,omitempty"`
 	TUN                  bool        `json:"tun"`
+	Gateway              bool        `json:"gateway"`
+	GatewaySupported     bool        `json:"gatewaySupported"`
+	GatewayInterfaces    []string    `json:"gatewayInterfaces,omitempty"`
+	GatewayLanCidrs      []string    `json:"gatewayLanCidrs,omitempty"`
 	Capture              bool        `json:"capture"`
 	CaptureEnabled       bool        `json:"captureEnabled"`
 	CapturePort          int         `json:"capturePort,omitempty"`
@@ -249,6 +257,10 @@ func (c *Core) kernelSetting() string {
 
 func (c *Core) tunSetting() bool {
 	return c.getSetting(settingTunMode, "0") == "1"
+}
+
+func (c *Core) gatewaySetting() bool {
+	return c.getSetting(settingGatewayMode, "0") == "1"
 }
 
 func (c *Core) allowLanSetting() bool {
@@ -672,7 +684,11 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 		return nil, model.Strategy{}, err
 	}
 	base := r.core.dataDir
-	tun := r.core.tunSetting()
+	gatewayCfg, err := r.gatewayCompileOptions()
+	if err != nil {
+		return nil, model.Strategy{}, err
+	}
+	tun := r.core.tunSetting() || gatewayCfg != nil
 	capture, captureWarning := r.resolveCapture(mixedPort, probePort)
 	allRuleSets, err := NewRuleSetService(r.core).PrepareRuleSets()
 	if err != nil {
@@ -692,6 +708,7 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 		Selections:  sel,
 		Kernel:      kernel,
 		TUN:         tun,
+		Gateway:     gatewayCfg,
 		Capture:     capture,
 		AllowLan:    r.core.allowLanSetting(),
 		GeoDir:      filepath.Join(base, "singbox", "geo"),
@@ -703,6 +720,57 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 	}
 	res.CaptureWarning = captureWarning
 	return res, row.Data, nil
+}
+
+// gatewayCompileOptions resolves the LAN gateway settings for compilation.
+// It returns nil when gateway mode is disabled.
+func (r *runtimeManager) gatewayCompileOptions() (*compiler.GatewayConfig, error) {
+	if !r.core.gatewaySetting() {
+		return nil, nil
+	}
+	if !gateway.Supported() {
+		return nil, errors.New("局域网网关模式仅支持 Linux")
+	}
+	if !IsElevated() {
+		return nil, errors.New("局域网网关模式需要以 root 权限运行（路由器上请用 root 或 systemd 启动）")
+	}
+	resolved, err := gateway.Resolve(
+		compiler.SplitList(r.core.getSetting(settingGatewayInterfaces, "")),
+		compiler.SplitList(r.core.getSetting(settingGatewayLanCidrs, "")),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("网关模式配置无效：%w", err)
+	}
+	return &compiler.GatewayConfig{
+		Interfaces:   resolved.Interfaces,
+		ExcludeCIDRs: resolved.ExcludeCIDRs,
+	}, nil
+}
+
+func (r *runtimeManager) applyGateway(plan *compiler.Result) error {
+	if plan == nil || plan.Gateway == nil {
+		return nil
+	}
+	mgr := r.core.gatewayManager()
+	if mgr == nil {
+		return errors.New("局域网网关管理器未初始化")
+	}
+	return mgr.Apply(gateway.Config{
+		Interfaces:   plan.Gateway.Interfaces,
+		ExcludeCIDRs: plan.Gateway.ExcludeCIDRs,
+		TUNName:      plan.Gateway.TUNName,
+		DNSIPv4:      plan.Gateway.DNSIPv4,
+	})
+}
+
+func (r *runtimeManager) stopGateway() {
+	mgr := r.core.gatewayManager()
+	if mgr == nil {
+		return
+	}
+	if err := mgr.Stop(); err != nil && r.core.logs != nil {
+		r.core.logs.app("warn", "清理局域网网关规则失败：%v", err)
+	}
 }
 
 // resolveCapture decides whether capture rules should be compiled. Capture
@@ -777,6 +845,7 @@ func (r *runtimeManager) startKernelLocked(plan *compiler.Result) error {
 }
 
 func (r *runtimeManager) stopKernelLocked() {
+	r.stopGateway()
 	r.stopCaptureWatcher()
 	r.stopTrafficSampler()
 	if r.core.logs != nil {
@@ -855,6 +924,7 @@ func (r *runtimeManager) start(strategyID string, systemProxy bool) (RuntimeStat
 // port. Stale listeners (for example a just-exited helper's controller) can
 // otherwise linger and make the next start fail with "address already in use".
 func (r *runtimeManager) resetRuntimeLocked() {
+	r.stopGateway()
 	terminateRuntime(r.runtimePtr())
 	r.mu.Lock()
 	r.rt = nil
@@ -1153,10 +1223,27 @@ func (r *runtimeManager) reloadRunningLocked() error {
 	if rt == nil {
 		return errors.New("内核未运行")
 	}
+	if plan.Gateway != nil {
+		r.stopGateway()
+	}
 	if err := rt.Reload(newPlan.Config); err != nil {
+		if plan.Gateway != nil {
+			_ = r.applyGateway(plan)
+		}
 		return err
 	}
 	r.syncTunDNS(rt, newPlan.TUN)
+	if newPlan.Gateway != nil {
+		if err := r.applyGateway(newPlan); err != nil {
+			if rerr := rt.Reload(plan.Config); rerr == nil {
+				r.syncTunDNS(rt, plan.TUN)
+				if plan.Gateway != nil {
+					_ = r.applyGateway(plan)
+				}
+			}
+			return err
+		}
+	}
 	if r.core.logs != nil {
 		r.core.logs.attach(rt, r.logLevel())
 	}
@@ -1301,6 +1388,7 @@ func (r *runtimeManager) switchRuntimeLocked(strategyID string, oldPlan *compile
 	if err != nil {
 		return fmt.Errorf("切换内核失败：%w", err)
 	}
+	r.stopGateway()
 	oldRT := r.runtimePtr()
 	// When both kernels run in the elevated helper, keep the authorized helper
 	// process and let it switch kernels in place instead of terminating it and
@@ -1324,6 +1412,8 @@ func (r *runtimeManager) switchRuntimeLocked(strategyID string, oldPlan *compile
 				r.mu.Unlock()
 				return fmt.Errorf("切换内核失败：%v（恢复原内核也失败：%v）", err, restoreErr)
 			}
+		} else if oldPlan.Gateway != nil {
+			_ = r.applyGateway(oldPlan)
 		}
 		return fmt.Errorf("切换内核失败：%w", err)
 	}
@@ -1432,6 +1522,15 @@ func (r *runtimeManager) startPreparedLocked(rt kernelRuntime, plan *compiler.Re
 	r.mu.Unlock()
 	if plan.TUN {
 		r.syncTunDNS(rt, true)
+	}
+	if plan.Gateway != nil {
+		if err := r.applyGateway(plan); err != nil {
+			_ = rt.Stop()
+			if plan.TUN {
+				r.syncTunDNS(rt, false)
+			}
+			return fmt.Errorf("配置局域网网关失败：%w", err)
+		}
 	}
 	if r.core.logs != nil {
 		for _, w := range plan.Warnings {
@@ -1907,12 +2006,28 @@ func (r *runtimeManager) status() RuntimeStatus {
 	if (running || probeOnly) && rtKernel != "" {
 		kernelName = rtKernel
 	}
-	tunActive := r.core.tunSetting()
+	tunActive := r.core.tunSetting() || r.core.gatewaySetting()
+	gatewayActive := r.core.gatewaySetting()
 	captureEnabled := r.core.captureEnabledSetting()
 	allowLan := r.core.allowLanSetting()
+	var gatewayIfaces, gatewayCidrs []string
 	if running && plan != nil {
 		tunActive = plan.TUN
 		allowLan = plan.AllowLan
+		gatewayActive = plan.Gateway != nil
+		if plan.Gateway != nil {
+			gatewayIfaces = plan.Gateway.Interfaces
+			gatewayCidrs = plan.Gateway.ExcludeCIDRs
+		}
+	}
+	if gatewayActive && len(gatewayIfaces) == 0 {
+		if resolved, err := gateway.Resolve(
+			compiler.SplitList(r.core.getSetting(settingGatewayInterfaces, "")),
+			compiler.SplitList(r.core.getSetting(settingGatewayLanCidrs, "")),
+		); err == nil {
+			gatewayIfaces = resolved.Interfaces
+			gatewayCidrs = resolved.ExcludeCIDRs
+		}
 	}
 	lanIP := lanIPv4()
 	st := RuntimeStatus{
@@ -1926,6 +2041,10 @@ func (r *runtimeManager) status() RuntimeStatus {
 		Kernel:               kernelName,
 		KernelVersion:        kernelVersion,
 		TUN:                  tunActive,
+		Gateway:              gatewayActive,
+		GatewaySupported:     gateway.Supported(),
+		GatewayInterfaces:    gatewayIfaces,
+		GatewayLanCidrs:      gatewayCidrs,
 		Capture:              captureActive && running,
 		CaptureEnabled:       captureEnabled,
 		CapturePort:          capturePort,
@@ -2180,6 +2299,60 @@ func (s *RuntimeService) SetSystemProxy(enabled bool) (RuntimeStatus, error) {
 // SetTun turns TUN mode on or off, applying it immediately when running.
 func (s *RuntimeService) SetTun(enabled bool) (RuntimeStatus, error) {
 	return s.core.rtm.setTun(enabled)
+}
+
+// SetGateway turns router LAN gateway mode on or off and updates its
+// interface/CIDR configuration, applying it immediately when the proxy is
+// running.
+func (s *RuntimeService) SetGateway(enabled bool, interfaces, cidrs string) (RuntimeStatus, error) {
+	return s.core.rtm.setGateway(enabled, interfaces, cidrs)
+}
+
+func (r *runtimeManager) setGateway(enabled bool, interfaces, cidrs string) (RuntimeStatus, error) {
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	defer r.core.notifyState()
+	interfaces = strings.TrimSpace(interfaces)
+	cidrs = strings.TrimSpace(cidrs)
+	prevEnabled := r.core.getSetting(settingGatewayMode, "0")
+	prevIfaces := r.core.getSetting(settingGatewayInterfaces, "")
+	prevCidrs := r.core.getSetting(settingGatewayLanCidrs, "")
+	if enabled {
+		if !gateway.Supported() {
+			return r.status(), errors.New("局域网网关模式仅支持 Linux")
+		}
+		if !IsElevated() {
+			return r.status(), errors.New("局域网网关模式需要以 root 权限运行（路由器上请用 root 或 systemd 启动）")
+		}
+		if _, err := gateway.Resolve(compiler.SplitList(interfaces), compiler.SplitList(cidrs)); err != nil {
+			return r.status(), fmt.Errorf("网关模式配置无效：%w", err)
+		}
+	}
+	if err := r.core.setSetting(settingGatewayMode, boolString(enabled)); err != nil {
+		return r.status(), err
+	}
+	if err := r.core.setSetting(settingGatewayInterfaces, interfaces); err != nil {
+		return r.status(), err
+	}
+	if err := r.core.setSetting(settingGatewayLanCidrs, cidrs); err != nil {
+		return r.status(), err
+	}
+	r.mu.Lock()
+	running := r.running && !r.probeOnly && r.plan != nil
+	r.mu.Unlock()
+	if running {
+		if _, err := r.reloadCurrentLocked(); err != nil {
+			_ = r.core.setSetting(settingGatewayMode, prevEnabled)
+			_ = r.core.setSetting(settingGatewayInterfaces, prevIfaces)
+			_ = r.core.setSetting(settingGatewayLanCidrs, prevCidrs)
+			r.setError(err)
+			return r.status(), err
+		}
+		if r.core.logs != nil {
+			r.core.logs.app("info", "局域网网关模式已%s", map[bool]string{true: "开启", false: "关闭"}[enabled])
+		}
+	}
+	return r.status(), nil
 }
 
 // SetCapture turns packet capture on or off, applying it immediately when

@@ -611,6 +611,10 @@ export interface RuntimeStatus {
   kernel?: string;
   kernelVersion?: string;
   tun: boolean;
+  gateway: boolean;
+  gatewaySupported: boolean;
+  gatewayInterfaces?: string[];
+  gatewayLanCidrs?: string[];
   capture: boolean;
   captureEnabled: boolean;
   capturePort?: number;
@@ -967,6 +971,7 @@ export const RuntimeService = {
   setAllowLan: bind<[boolean], RuntimeStatus>("RuntimeService.SetAllowLan", (arg0: boolean) => [arg0]),
   setCapture: bind<[boolean], RuntimeStatus>("RuntimeService.SetCapture", (arg0: boolean) => [arg0]),
   setCaptureAndMitmweb: bind<[boolean], RuntimeStatus>("RuntimeService.SetCaptureAndMitmweb", (arg0: boolean) => [arg0]),
+  setGateway: bind<[boolean, string, string], RuntimeStatus>("RuntimeService.SetGateway", (arg0: boolean, arg1: string, arg2: string) => [arg0, arg1, arg2]),
   setMixedPort: bind<[number], RuntimeStatus>("RuntimeService.SetMixedPort", (arg0: number) => [arg0]),
   setStrategy: bind<[string], RuntimeStatus>("RuntimeService.SetStrategy", (arg0: string) => [arg0]),
   setSystemProxy: bind<[boolean], RuntimeStatus>("RuntimeService.SetSystemProxy", (arg0: boolean) => [arg0]),

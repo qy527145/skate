@@ -1221,6 +1221,27 @@ const EN: Record<string, string> = {
     "Domains match as suffixes (including subdomains), bare IPs match a single address, and CIDRs such as 10.0.0.0/8 match the whole range. These targets skip mitmproxy, which helps when the pinned endpoints are known but the whole app should stay captured. Click Capture on a connection row on the Active connections page to exclude its domain or IP in one click.",
   "• 使用了证书固定（pinning）的应用会因证书校验失败而无法访问；把它加到上方「排除抓包」，或在「活动连接」页的「抓包」菜单中把它排除。":
     "• Apps using certificate pinning will fail certificate validation; add them to “Exclude from capture” above, or exclude them from the Capture menu on the Active connections page.",
+  "局域网网关模式（路由器透明代理）": "LAN gateway mode (router transparent proxy)",
+  "接管局域网设备的全部流量；基于 TUN + iptables，无需 TPROXY，需要以 root 权限运行。开启时自动启用 TUN。":
+    "Route all traffic from LAN devices transparently using TUN + iptables, no TPROXY required; requires root. Enabling it also enables TUN.",
+  "局域网网关模式": "LAN gateway mode",
+  "局域网接口": "LAN interfaces",
+  "逗号分隔，例如 br-lan, eth0；留空自动识别。": "Comma separated, e.g. br-lan, eth0; leave empty to auto-detect.",
+  "留空自动识别": "Auto-detect when empty",
+  "局域网网段": "LAN subnets",
+  "逗号分隔，例如 192.168.1.0/24；留空按接口地址自动推算。":
+    "Comma separated, e.g. 192.168.1.0/24; leave empty to derive from interface addresses.",
+  "留空自动推算": "Auto-derive when empty",
+  "当前生效接口：{ifaces}": "Active interfaces: {ifaces}",
+  "网关模式会强制启用 TUN，关闭网关模式后可单独控制。":
+    "Gateway mode forces TUN on; disable gateway mode to control TUN separately.",
+  "网关模式已强制启用 TUN。": "Gateway mode forces TUN on.",
+  "接管局域网设备流量（TUN + iptables，需 root）；接口与网段在设置中配置。":
+    "Route LAN device traffic (TUN + iptables, root required); configure interfaces and subnets in Settings.",
+  "网关": "Gateway",
+  "局域网网关模式已开启并生效": "LAN gateway mode enabled and active",
+  "局域网网关模式已关闭": "LAN gateway mode disabled",
+  "局域网网关模式已保存，开启代理后生效": "LAN gateway mode saved; it takes effect when the proxy starts",
 };
 
 export function translate(lang: Lang, zh: string, params?: Record<string, string | number>): string {

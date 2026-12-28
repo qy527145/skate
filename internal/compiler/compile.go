@@ -37,6 +37,10 @@ type Options struct {
 	Kernel string
 	// TUN enables a TUN inbound that captures all system traffic.
 	TUN bool
+	// Gateway enables router gateway mode: the TUN inbound captures traffic
+	// from the configured LAN interfaces and excludes LAN destinations, and
+	// the runtime installs firewall/DNS rules for LAN clients.
+	Gateway *GatewayConfig
 	// DNSIPv4Only suppresses AAAA answers when the host has no globally
 	// routable IPv6 address. Clients otherwise prefer AAAA records the
 	// machine cannot reach, and every direct connection fails with
@@ -166,7 +170,9 @@ type Result struct {
 	// fills it in and surfaces it to the UI.
 	CaptureWarning string
 	AllowLan       bool
-	Warnings       []string
+	// Gateway is non-nil when LAN gateway mode is compiled into this plan.
+	Gateway  *GatewayInfo
+	Warnings []string
 }
 
 // ValidationError wraps strategy field errors produced before compiling.
@@ -535,6 +541,10 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 	res.Final = finalTarget
 	rules = append(rules, "MATCH,"+finalTarget)
 
+	gwInfo, err := gatewayInfo(opts, KernelMihomo)
+	if err != nil {
+		return nil, err
+	}
 	dnsCfg := opts.DNS
 	if opts.TUN && dnsCfg == nil {
 		dnsCfg = &DNSConfig{Preset: "anti-poison"}
@@ -552,6 +562,11 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 			"auto-route":            true,
 			"auto-detect-interface": true,
 			"dns-hijack":            []string{"any:53", "tcp://any:53"},
+		}
+		if gwInfo != nil {
+			tunBlock["device"] = gwInfo.TUNName
+			tunBlock["include-interface"] = gwInfo.Interfaces
+			tunBlock["route-exclude-address"] = gwInfo.ExcludeCIDRs
 		}
 		// TUN 流量进入内核时只有目标 IP，需要靠 DNS 映射与嗅探还原
 		// 域名，才能命中域名类规则并把域名交给远端代理解析。
@@ -576,6 +591,7 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 		}
 	}
 	res.TUN = opts.TUN
+	res.Gateway = gwInfo
 	res.Capture = capture != nil && !capture.Fallback
 	if capture != nil {
 		res.CapturePort = capture.Port

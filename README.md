@@ -128,7 +128,7 @@
 
 ### Web 端（无界面服务端）
 
-React 前端与全部 Go 服务也支持以无界面方式运行，适合部署在 Linux 主机、软路由或容器中（当前提供控制台、混合端口与 TUN 本机代理；局域网透明代理网关模式尚未内置）：
+React 前端与全部 Go 服务也支持以无界面方式运行，适合部署在 Linux 主机、软路由或容器中；Linux 下支持「局域网网关模式」为局域网设备提供透明代理（无需 TPROXY）：
 
 ```bash
 bun run web:build                 # 构建当前平台服务端（前端内嵌进单文件二进制）
@@ -152,6 +152,17 @@ bun run web:dev -- --data-dir /tmp/skate-dev                 # 开发：Go API(8
 - `--assets-dir`：从磁盘目录提供前端资源，默认使用构建时内嵌的前端。
 
 Web 端隐藏了桌面专属能力（托盘、开机自启、退出应用、应用内自动更新、原生文件对话框），备份与诊断报告改为浏览器下载/上传。系统代理目前仅 macOS/Windows 支持；Linux 上可使用 TUN 模式（以 root 运行或在有 polkit 的桌面会话下提权）或手动把流量指向混合端口。
+
+### 局域网网关模式（路由器透明代理）
+
+在 Linux 路由/软路由上以 root 运行 skate（`skate serve` 或桌面端均可），在 **设置 → 基础 → 局域网网关模式** 开启：
+
+- 基于 TUN + 内核策略路由（`include-interface` / `route-exclude-address`）接管局域网接口流量，不需要 TPROXY；同时使用 `iptables` 配置 DNS 劫持（将局域网 53 端口的 UDP/TCP 查询 DNAT 到 TUN 内置 DNS）和 `FORWARD` 放行规则，并自动开启 IPv4/IPv6 转发（退出或关闭时恢复）。
+- 需要系统具备 `/dev/net/tun`、`iptables` 与 `/proc/sys/net/ipv4/ip_forward`；运行用户需要 root 权限（路由器上通常由 root 或 systemd 启动，非 root 会明确提示）。
+- 「局域网接口」如 `br-lan, eth0`，留空自动识别（排除默认出口接口和 tun/docker/veth 等虚拟接口）；「局域网网段」如 `192.168.1.0/24`（可多个），留空按接口地址自动推算；局域网网段会被排除在 TUN 路由之外，局域网互访、管理页面保持直连。
+- 将局域网设备的网关和 DNS 指向路由器（或在 DHCP 中下发路由器地址）即可透明代理全部 TCP/UDP 流量；路由器自身流量不经过 TUN，避免代理节点回环。
+- sing-box 与 mihomo 内核均支持；对不接受 TPROXY 的路由器更友好。
+- 抓包/响应改写同样作用于经 TUN 进入的局域网流量。
 
 ## 数据与隐私
 
@@ -199,6 +210,7 @@ bun run build:web
 - `internal/core/clashapi`：mihomo 与 sing-box 共用的 Clash API 客户端。
 - `internal/core/mihomo` / `internal/core/singbox`：mihomo 与 sing-box 内嵌适配（生命周期、控制器 API、连接与日志、sing-box `.srs` 规则集生成）。
 - `internal/kernelhost`：TUN 模式下的提权辅助进程（macOS osascript / Linux pkexec / Windows UAC 或 `SkateKernelService` 服务）、控制协议与清理逻辑。
+- `internal/gateway`：Linux 局域网网关模式（接口/网段探测、iptables DNS 劫持与转发放行、IP 转发开关与崩溃清理）。
 - `scripts/mygo.mjs` / `scripts/go.mjs` / `scripts/web.mjs` / `scripts/singbox-tags.mjs`：桌面与 Web 构建脚本，以及 sing-box 构建标记与 CGO 默认值注入。
 - `src/lib/rpc.ts`：前端传输无关的 RPC 客户端；桌面走 mygo 桥，浏览器走 `/api/rpc` 与 `/api/rpc/stream`。
 - `internal/probe` / `internal/sysproxy` / `internal/store`：测活测速、系统代理、SQLite 存储。

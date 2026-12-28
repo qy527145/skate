@@ -74,6 +74,9 @@ interface SettingsForm {
   mixedPort: string;
   systemProxy: boolean;
   tunMode: boolean;
+  gatewayMode: boolean;
+  gatewayInterfaces: string;
+  gatewayLanCidrs: string;
   allowLan: boolean;
   closeToTray: boolean;
   autoStartProxy: boolean;
@@ -97,6 +100,9 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
     mixedPort: all.mixedPort || "7890",
     systemProxy: all.systemProxy === "1",
     tunMode: all.tunMode === "1",
+    gatewayMode: all.gatewayMode === "1",
+    gatewayInterfaces: all.gatewayInterfaces || "",
+    gatewayLanCidrs: all.gatewayLanCidrs || "",
     allowLan: all.allowLan === "1",
     closeToTray: all.closeToTray !== "0",
     autoStartProxy: all.autoStartProxy === "1",
@@ -487,6 +493,52 @@ export function Settings({
       setNotice(st.running ? t("TUN 模式已切换并生效") : t("TUN 模式已保存，开启代理后生效"));
     } catch (e) {
       setForm((f) => ({ ...f, tunMode: prev }));
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const toggleGateway = async () => {
+    const prev = form.gatewayMode;
+    const next = !prev;
+    setForm((f) => ({ ...f, gatewayMode: next }));
+    setBusy("gateway");
+    setError(null);
+    setNotice(null);
+    try {
+      const st = await RuntimeService.setGateway(next, form.gatewayInterfaces.trim(), form.gatewayLanCidrs.trim());
+      setStatus(st);
+      setNotice(
+        st.running
+          ? next
+            ? t("局域网网关模式已开启并生效")
+            : t("局域网网关模式已关闭")
+          : next
+            ? t("局域网网关模式已保存，开启代理后生效")
+            : t("局域网网关模式已关闭"),
+      );
+    } catch (e) {
+      setForm((f) => ({ ...f, gatewayMode: prev }));
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const saveGatewayFields = async (interfacesVal: string, cidrsVal: string) => {
+    const nextIfaces = interfacesVal.trim();
+    const nextCidrs = cidrsVal.trim();
+    if (nextIfaces === form.gatewayInterfaces.trim() && nextCidrs === form.gatewayLanCidrs.trim()) return;
+    setBusy("gateway");
+    setError(null);
+    setNotice(null);
+    try {
+      const st = await RuntimeService.setGateway(form.gatewayMode, nextIfaces, nextCidrs);
+      setStatus(st);
+      setForm((f) => ({ ...f, gatewayInterfaces: nextIfaces, gatewayLanCidrs: nextCidrs }));
+      setNotice(t("已保存"));
+    } catch (e) {
       setError(errorMessage(e));
     } finally {
       setBusy(null);
@@ -1037,15 +1089,62 @@ export function Settings({
               <ToggleRow
                 icon="layers"
                 title={t("TUN 模式")}
-                description={t("接管系统全部流量。启用或关闭时会重启内核，macOS 会请求管理员权限。")}
+                description={
+                  form.gatewayMode
+                    ? t("网关模式会强制启用 TUN，关闭网关模式后可单独控制。")
+                    : t("接管系统全部流量。启用或关闭时会重启内核，macOS 会请求管理员权限。")
+                }
               >
                 <Toggle
-                  checked={form.tunMode}
-                  disabled={busy === "tun"}
+                  checked={form.tunMode || form.gatewayMode}
+                  disabled={busy === "tun" || form.gatewayMode}
                   onChange={() => void toggleTun()}
                   label={t("TUN 模式")}
                 />
               </ToggleRow>
+              {(status?.gatewaySupported ?? info?.os === "linux") && (
+                <>
+                  <ToggleRow
+                    icon="wifi"
+                    title={t("局域网网关模式（路由器透明代理）")}
+                    description={t("接管局域网设备的全部流量；基于 TUN + iptables，无需 TPROXY，需要以 root 权限运行。开启时自动启用 TUN。")}
+                  >
+                    <Toggle
+                      checked={form.gatewayMode}
+                      disabled={busy === "gateway"}
+                      onChange={() => void toggleGateway()}
+                      label={t("局域网网关模式")}
+                    />
+                  </ToggleRow>
+                  {form.gatewayMode && (
+                    <div className="grid gap-3 px-4 py-4 sm:grid-cols-2">
+                      <Field label={t("局域网接口")} hint={t("逗号分隔，例如 br-lan, eth0；留空自动识别。")}>
+                        <input
+                          className={inputCls}
+                          value={form.gatewayInterfaces}
+                          placeholder={t("留空自动识别")}
+                          onChange={(e) => setForm((f) => ({ ...f, gatewayInterfaces: e.target.value }))}
+                          onBlur={(e) => void saveGatewayFields(e.target.value, form.gatewayLanCidrs)}
+                        />
+                      </Field>
+                      <Field label={t("局域网网段")} hint={t("逗号分隔，例如 192.168.1.0/24；留空按接口地址自动推算。")}>
+                        <input
+                          className={inputCls}
+                          value={form.gatewayLanCidrs}
+                          placeholder={t("留空自动推算")}
+                          onChange={(e) => setForm((f) => ({ ...f, gatewayLanCidrs: e.target.value }))}
+                          onBlur={(e) => void saveGatewayFields(form.gatewayInterfaces, e.target.value)}
+                        />
+                      </Field>
+                      {status?.gateway && (status.gatewayInterfaces?.length ?? 0) > 0 && (
+                        <p className="text-[11px] leading-relaxed text-faint sm:col-span-2">
+                          {t("当前生效接口：{ifaces}", { ifaces: (status.gatewayInterfaces ?? []).join(", ") })}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
               {!serverMode && (
                 <>
                   <ToggleRow
