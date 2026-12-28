@@ -9,7 +9,8 @@
 //
 // Linux targets understand x86 (amd64, 386) and ARM (arm64, armv7/armv6/armv5).
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { createConnection } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SINGBOX_BASE_TAGS, SINGBOX_CGO_TAGS, mergeTags, platformArg } from "./singbox-tags.mjs";
@@ -118,31 +119,198 @@ function build(args) {
   }
 }
 
-function dev(args) {
+function devListen(extra) {
+  for (let i = 0; i < extra.length; i++) {
+    if (extra[i] === "--listen" && extra[i + 1]) return extra[i + 1];
+    if (extra[i].startsWith("--listen=")) return extra[i].slice("--listen=".length);
+  }
+  return process.env.SKATE_WEB_LISTEN || "127.0.0.1:8080";
+}
+
+function connectHostPort(listen) {
+  const idx = listen.lastIndexOf(":");
+  let host = idx >= 0 ? listen.slice(0, idx) : listen;
+  const port = Number(idx >= 0 ? listen.slice(idx + 1) : "8080");
+  if (!host || host === "0.0.0.0" || host === "[::]") host = "127.0.0.1";
+  if (host === "::" || host === "[::1]") host = "::1";
+  return { host, port: Number.isInteger(port) ? port : 8080 };
+}
+
+function killTree(child, signal = "SIGTERM") {
+  if (!child || child.exitCode !== null) return;
+  try {
+    // A detached child leads its own process group; kill go run's compiled
+    // binary together with it.
+    if (process.platform !== "win32" && child.pid) process.kill(-child.pid, signal);
+    else child.kill(signal);
+  } catch {
+    try {
+      child.kill(signal);
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+function portOpen(host, port) {
+  return new Promise((resolve) => {
+    const sock = createConnection({ host, port });
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      sock.destroy();
+      resolve(ok);
+    };
+    sock.setTimeout(400);
+    sock.once("connect", () => finish(true));
+    sock.once("error", () => finish(false));
+    sock.once("timeout", () => finish(false));
+  });
+}
+
+function waitForPort(host, port, timeoutMs, proc) {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolve, reject) => {
+    const attempt = () => {
+      if (proc.exitCode !== null) {
+        reject(new Error(`后端进程已退出（code ${proc.exitCode}）`));
+        return;
+      }
+      if (Date.now() > deadline) {
+        reject(new Error(`等待后端启动超时（${host}:${port}）`));
+        return;
+      }
+      const sock = createConnection({ host, port });
+      let settled = false;
+      const retry = () => {
+        sock.destroy();
+        if (settled) return;
+        settled = true;
+        setTimeout(attempt, 250);
+      };
+      sock.setTimeout(500);
+      sock.once("connect", () => {
+        if (settled) return;
+        settled = true;
+        sock.end();
+        resolve();
+      });
+      sock.once("error", retry);
+      sock.once("timeout", retry);
+    };
+    attempt();
+  });
+}
+
+// latestGoMtime returns the newest modification time among Go sources and
+// module files, so web:dev can reuse its compiled backend when nothing
+// backend-side changed (linking the embedded kernels takes ~15s).
+function latestGoMtime() {
+  let newest = 0;
+  const skip = new Set([".git", "node_modules", "build", ".mygo", "dist", "docs", ".agents", "resources"]);
+  const visitFile = (file) => {
+    try {
+      const t = statSync(file).mtimeMs;
+      if (t > newest) newest = t;
+    } catch {
+      // Ignore files removed while walking.
+    }
+  };
+  for (const name of ["go.mod", "go.sum"]) visitFile(join(root, name));
+  const walk = (dir) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (skip.has(entry.name)) continue;
+        walk(join(dir, entry.name));
+      } else if (entry.isFile() && entry.name.endsWith(".go")) {
+        visitFile(join(dir, entry.name));
+      }
+    }
+  };
+  walk(root);
+  return newest;
+}
+
+function ensureDevBackend(target) {
+  const outDir = join(root, "build/web/.dev");
+  mkdirSync(outDir, { recursive: true });
+  const bin = join(outDir, `skate-dev-${target.label}`);
+  const needsBuild = !existsSync(bin) || statSync(bin).mtimeMs < latestGoMtime();
+  if (!needsBuild) {
+    console.log("[web] Go 源码未变化，复用已编译的后端");
+    return bin;
+  }
+  console.log("[web] 编译后端（首次或 Go 源码有变化，需要十几秒）…");
+  const go = spawnSync("go", ["build", "-ldflags", "-s -w", "-o", bin, "."], {
+    stdio: "inherit",
+    env: goEnv(target),
+  });
+  if (go.error) {
+    console.error(go.error);
+    process.exit(1);
+  }
+  if (go.status !== 0) process.exit(go.status ?? 1);
+  return bin;
+}
+
+async function dev(args) {
   const target = parseTarget(hostPlatform());
   const extra = args.filter((a) => !a.startsWith("-platform"));
-  console.log("[web] 启动 Go 服务（127.0.0.1:8080）与 Vite（http://localhost:5173）…");
+  const listen = devListen(extra);
+  const { host, port } = connectHostPort(listen);
+  if (await portOpen(host, port)) {
+    console.error(`[web] 端口 ${host}:${port} 已被占用；请先停止占用它的进程，或用 --listen 指定其他地址`);
+    process.exit(1);
+  }
+  const backend = ensureDevBackend(target);
+  console.log(`[web] 启动 Go 服务（${listen}）…`);
   const server = spawn(
-    "go",
-    ["run", ".", "serve", "--listen", "127.0.0.1:8080", ...extra],
-    { stdio: "inherit", env: goEnv(target) },
+    backend,
+    ["serve", "--listen", "127.0.0.1:8080", ...extra],
+    { stdio: "inherit", detached: process.platform !== "win32" },
   );
-  const vite = spawn(process.execPath, ["run", "dev:web"], { stdio: "inherit" });
+  let vite = null;
+  let stopping = false;
   const stop = () => {
-    server.kill("SIGINT");
-    vite.kill("SIGINT");
+    stopping = true;
+    killTree(server, "SIGINT");
+    if (vite) killTree(vite, "SIGINT");
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
-  vite.on("exit", (code) => {
-    server.kill("SIGINT");
-    process.exit(code ?? 0);
-  });
   server.on("exit", (code) => {
+    if (stopping) return;
     // The API server going away leaves the UI without a backend.
-    vite.kill("SIGINT");
+    if (vite) killTree(vite, "SIGINT");
     process.exit(code ?? 0);
   });
+
+  // Go compiles the embedded kernels before the API starts listening (often
+  // 10-20s). Wait for it before starting Vite so the dev proxy does not log
+  // ECONNREFUSED for every early /api request.
+  try {
+    await waitForPort(host, port, 180000, server);
+    if (stopping || server.exitCode !== null) return;
+    console.log("[web] 后端已就绪，启动 Vite（http://localhost:5173）…");
+    vite = spawn(process.execPath, ["run", "dev:web"], { stdio: "inherit" });
+    vite.on("exit", (code) => {
+      stopping = true;
+      killTree(server, "SIGINT");
+      process.exit(code ?? 0);
+    });
+  } catch (err) {
+    console.error(`[web] ${err.message}`);
+    stopping = true;
+    killTree(server, "SIGINT");
+    process.exit(1);
+  }
 }
 
 function serve(args) {
