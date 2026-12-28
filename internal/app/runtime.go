@@ -1532,10 +1532,43 @@ func (r *runtimeManager) syncTunDNS(rt kernelRuntime, tun bool) {
 	}
 }
 
+// isTunRouteTransient reports whether a kernel start error is the known
+// transient route failure right after a TUN device is (re)created. On Linux
+// the IPv6 address assigned to the new TUN stays tentative during DAD for up
+// to ~1s; sing-tun installs routes via that gateway immediately, and the
+// kernel rejects them with ENETUNREACH/EHOSTUNREACH ("no route to host").
+// A short retry succeeds once DAD finishes.
+func isTunRouteTransient(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "add route") ||
+		strings.Contains(msg, "set routes") ||
+		strings.Contains(msg, "no route to host")
+}
+
+// startKernelWithRetry starts the kernel, retrying transient TUN route
+// failures caused by IPv6 DAD on a freshly created device.
+func startKernelWithRetry(rt kernelRuntime, plan *compiler.Result) error {
+	const attempts = 4
+	var lastErr error
+	for i := 0; i < attempts; i++ {
+		if lastErr = rt.Start(plan.Config); lastErr == nil {
+			return nil
+		}
+		if !isTunRouteTransient(lastErr) || i == attempts-1 {
+			return lastErr
+		}
+		time.Sleep(1200 * time.Millisecond)
+	}
+	return lastErr
+}
+
 // startPreparedLocked starts an already constructed runtime and waits for its
 // controller. Logs are re-attached on success.
 func (r *runtimeManager) startPreparedLocked(rt kernelRuntime, plan *compiler.Result) error {
-	if err := rt.Start(plan.Config); err != nil {
+	if err := startKernelWithRetry(rt, plan); err != nil {
 		return fmt.Errorf("启动内核失败：%w", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
