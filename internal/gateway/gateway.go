@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -36,7 +37,16 @@ type Config struct {
 type Resolved struct {
 	Interfaces        []string
 	ExcludeInterfaces []string
-	ExcludeCIDRs      []string
+	// LanCIDRs are the LAN subnets kept direct (configured plus derived from
+	// the captured interfaces, without special-purpose ranges).
+	LanCIDRs []string
+	// ExcludeCIDRs is LanCIDRs plus special-purpose ranges, written to the
+	// TUN route exclusions.
+	ExcludeCIDRs []string
+	// Mode is the detected deployment topology: "router" when a separate LAN
+	// interface is captured, or "bypass" for a single-interface bypass router
+	// whose captured interface is also the default-route interface.
+	Mode string
 }
 
 // Manager owns the firewall and sysctl state of gateway mode.
@@ -116,16 +126,33 @@ func Resolve(interfacesRaw, cidrsRaw []string) (Resolved, error) {
 		return Resolved{}, err
 	}
 	cidrs = append(cidrs, derived...)
-	if len(cidrs) == 0 {
+	lan := dedupeCIDRs(cidrs)
+	if len(lan) == 0 {
 		return Resolved{}, errors.New("未能确定局域网网段，请手动填写（例如 192.168.1.0/24）")
 	}
-	cidrs = append(cidrs, specialExcludes...)
-	cidrs = dedupeCIDRs(cidrs)
+	excludes := dedupeCIDRs(append(append([]string{}, lan...), specialExcludes...))
 	return Resolved{
 		Interfaces:        ifaces,
 		ExcludeInterfaces: otherInterfaces(ifaces),
-		ExcludeCIDRs:      cidrs,
+		LanCIDRs:          lan,
+		ExcludeCIDRs:      excludes,
+		Mode:              classifyTopology(ifaces),
 	}, nil
+}
+
+// classifyTopology reports whether the captured interfaces look like a main
+// router (separate LAN interface(s), default route on another interface) or a
+// single-interface bypass router (the captured interface carries the default
+// route to the upstream main router).
+func classifyTopology(ifaces []string) string {
+	def, err := defaultRouteInterface()
+	if err != nil || def == "" {
+		return ""
+	}
+	if slices.Contains(ifaces, def) {
+		return "bypass"
+	}
+	return "router"
 }
 
 // autoDetectSkipPrefixes are virtual interface families that never carry

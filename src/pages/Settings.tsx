@@ -246,6 +246,7 @@ export function Settings({
   const serverMode = info?.mode === "server";
   const [status, setStatus] = useState<RuntimeStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [gatewayAdvancedOpen, setGatewayAdvancedOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -925,6 +926,13 @@ export function Settings({
   const captureProcessList = splitCaptureList(form.captureProcesses);
   const captureDomainList = splitCaptureList(form.captureDomains);
   const captureScopeEmpty = captureProcessList.length === 0 && captureDomainList.length === 0;
+  const gatewayIfacesText = (status?.gatewayInterfaces ?? []).join(", ");
+  const gatewayCidrsText = (status?.gatewayLanCidrs ?? []).join(", ");
+  const gatewayMode = status?.gatewayMode;
+  const gatewayModeLabel =
+    gatewayMode === "bypass" ? t("旁路由（单臂）") : gatewayMode === "router" ? t("主路由") : t("自动识别");
+  const gatewayHasCustom = form.gatewayInterfaces.trim() !== "" || form.gatewayLanCidrs.trim() !== "";
+  const showGatewayAdvanced = gatewayAdvancedOpen || gatewayHasCustom;
 
   return (
     <div className="mx-auto w-full max-w-4xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
@@ -1117,29 +1125,53 @@ export function Settings({
                     />
                   </ToggleRow>
                   {form.gatewayMode && (
-                    <div className="grid gap-3 px-4 py-4 sm:grid-cols-2">
-                      <Field label={t("局域网接口")} hint={t("逗号分隔，例如 br-lan, docker0；留空自动识别局域网接口与容器网桥（docker0、br-*、virbr* 等），单网口旁路由会自动使用默认出口接口。")}>
-                        <input
-                          className={inputCls}
-                          value={form.gatewayInterfaces}
-                          placeholder={t("留空自动识别")}
-                          onChange={(e) => setForm((f) => ({ ...f, gatewayInterfaces: e.target.value }))}
-                          onBlur={(e) => void saveGatewayFields(e.target.value, form.gatewayLanCidrs)}
-                        />
-                      </Field>
-                      <Field label={t("局域网网段")} hint={t("逗号分隔，例如 192.168.1.0/24；留空按接口地址自动推算。各接口所在网段始终用于直连。")}>
-                        <input
-                          className={inputCls}
-                          value={form.gatewayLanCidrs}
-                          placeholder={t("留空自动推算")}
-                          onChange={(e) => setForm((f) => ({ ...f, gatewayLanCidrs: e.target.value }))}
-                          onBlur={(e) => void saveGatewayFields(form.gatewayInterfaces, e.target.value)}
-                        />
-                      </Field>
-                      {status?.gateway && (status.gatewayInterfaces?.length ?? 0) > 0 && (
-                        <p className="text-[11px] leading-relaxed text-faint sm:col-span-2">
-                          {t("当前生效接口：{ifaces}", { ifaces: (status.gatewayInterfaces ?? []).join(", ") })}
+                    <div className="space-y-3 px-4 py-4">
+                      <div className="rounded-xl border border-line bg-panel-2/40 px-3.5 py-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge tone={gatewayMode === "bypass" ? "cyan" : gatewayMode === "router" ? "ok" : "neutral"}>
+                            {gatewayModeLabel}
+                          </Badge>
+                          <span className="text-[12px] font-medium text-fg">
+                            {gatewayIfacesText
+                              ? t("已自动识别：接口 {ifaces}，局域网网段 {cidrs}", {
+                                  ifaces: gatewayIfacesText,
+                                  cidrs: gatewayCidrsText || t("自动推算"),
+                                })
+                              : t("正在自动识别局域网接口与网段…")}
+                          </span>
+                        </div>
+                        <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
+                          {t("默认无需填写：单网口设备会自动识别为旁路由，多网口路由器会自动识别为主路由；局域网设备把网关与 DNS 指向本机 IP 即可，网段内互访保持直连。")}
                         </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 text-[12px] font-medium text-accent hover:underline"
+                        onClick={() => setGatewayAdvancedOpen((v) => !v)}
+                      >
+                        {showGatewayAdvanced ? t("收起手动配置") : t("手动指定接口与网段（高级）")}
+                      </button>
+                      {showGatewayAdvanced && (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <Field label={t("局域网接口")} hint={t("不填则使用上方自动识别结果；逗号分隔，例如 br-lan, docker0。")}>
+                            <input
+                              className={inputCls}
+                              value={form.gatewayInterfaces}
+                              placeholder={gatewayIfacesText || t("留空自动识别")}
+                              onChange={(e) => setForm((f) => ({ ...f, gatewayInterfaces: e.target.value }))}
+                              onBlur={(e) => void saveGatewayFields(e.target.value, form.gatewayLanCidrs)}
+                            />
+                          </Field>
+                          <Field label={t("局域网网段")} hint={t("不填则按接口地址自动推算；逗号分隔，例如 192.168.1.0/24。")}>
+                            <input
+                              className={inputCls}
+                              value={form.gatewayLanCidrs}
+                              placeholder={gatewayCidrsText || t("留空自动推算")}
+                              onChange={(e) => setForm((f) => ({ ...f, gatewayLanCidrs: e.target.value }))}
+                              onBlur={(e) => void saveGatewayFields(form.gatewayInterfaces, e.target.value)}
+                            />
+                          </Field>
+                        </div>
                       )}
                     </div>
                   )}

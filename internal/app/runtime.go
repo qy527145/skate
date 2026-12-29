@@ -99,6 +99,7 @@ type RuntimeStatus struct {
 	GatewaySupported     bool        `json:"gatewaySupported"`
 	GatewayInterfaces    []string    `json:"gatewayInterfaces,omitempty"`
 	GatewayLanCidrs      []string    `json:"gatewayLanCidrs,omitempty"`
+	GatewayMode          string      `json:"gatewayMode,omitempty"`
 	Capture              bool        `json:"capture"`
 	CaptureEnabled       bool        `json:"captureEnabled"`
 	CapturePort          int         `json:"capturePort,omitempty"`
@@ -2085,22 +2086,23 @@ func (r *runtimeManager) status() RuntimeStatus {
 	captureEnabled := r.core.captureEnabledSetting()
 	allowLan := r.core.allowLanSetting()
 	var gatewayIfaces, gatewayCidrs []string
+	var gatewayMode string
 	if running && plan != nil {
 		tunActive = plan.TUN
 		allowLan = plan.AllowLan
 		gatewayActive = plan.Gateway != nil
 		if plan.Gateway != nil {
 			gatewayIfaces = plan.Gateway.Interfaces
-			gatewayCidrs = plan.Gateway.ExcludeCIDRs
 		}
 	}
-	if gatewayActive && len(gatewayIfaces) == 0 {
+	if gatewayActive {
 		if resolved, err := gateway.Resolve(
 			compiler.SplitList(r.core.getSetting(settingGatewayInterfaces, "")),
 			compiler.SplitList(r.core.getSetting(settingGatewayLanCidrs, "")),
 		); err == nil {
 			gatewayIfaces = resolved.Interfaces
-			gatewayCidrs = resolved.ExcludeCIDRs
+			gatewayCidrs = resolved.LanCIDRs
+			gatewayMode = resolved.Mode
 		}
 	}
 	lanIP := lanIPv4()
@@ -2119,6 +2121,7 @@ func (r *runtimeManager) status() RuntimeStatus {
 		GatewaySupported:     gateway.Supported(),
 		GatewayInterfaces:    gatewayIfaces,
 		GatewayLanCidrs:      gatewayCidrs,
+		GatewayMode:          gatewayMode,
 		Capture:              captureActive && running,
 		CaptureEnabled:       captureEnabled,
 		CapturePort:          capturePort,

@@ -1236,11 +1236,24 @@ const EN: Record<string, string> = {
     "Comma separated, e.g. 192.168.1.0/24; leave empty to derive from interface addresses. Subnets attached to the captured interfaces are always kept direct.",
   "留空自动推算": "Auto-derive when empty",
   "当前生效接口：{ifaces}": "Active interfaces: {ifaces}",
+  "旁路由（单臂）": "Bypass router (single-arm)",
+  "主路由": "Main router",
+  "已自动识别：接口 {ifaces}，局域网网段 {cidrs}": "Auto-detected: interface {ifaces}, LAN subnets {cidrs}",
+  "自动推算": "auto-derived",
+  "正在自动识别局域网接口与网段…": "Detecting LAN interfaces and subnets…",
+  "默认无需填写：单网口设备会自动识别为旁路由，多网口路由器会自动识别为主路由；局域网设备把网关与 DNS 指向本机 IP 即可，网段内互访保持直连。":
+    "No configuration needed by default: single-NIC devices are detected as a bypass router and multi-NIC routers as a main router. Point LAN devices' gateway and DNS at this machine; traffic inside the LAN stays direct.",
+  "收起手动配置": "Hide manual settings",
+  "手动指定接口与网段（高级）": "Manually set interfaces and subnets (advanced)",
+  "不填则使用上方自动识别结果；逗号分隔，例如 br-lan, docker0。":
+    "Leave empty to use the auto-detected values above; comma-separated, e.g. br-lan, docker0.",
+  "不填则按接口地址自动推算；逗号分隔，例如 192.168.1.0/24。":
+    "Leave empty to derive from interface addresses; comma-separated, e.g. 192.168.1.0/24.",
   "网关模式会强制启用 TUN，关闭网关模式后可单独控制。":
     "Gateway mode forces TUN on; disable gateway mode to control TUN separately.",
   "网关模式已强制启用 TUN。": "Gateway mode forces TUN on.",
-  "接管局域网设备、本机与本地容器流量（TUN + iptables，需 root）；接口与网段在设置中配置。":
-    "Route LAN device, router-local and local container traffic (TUN + iptables, root required); configure interfaces and subnets in Settings.",
+  "接管局域网设备、本机与本地容器流量（自动识别主路由/旁路由）；接口与网段在设置中自动推算。":
+    "Route LAN device, router-local and local container traffic (auto-detects main router / bypass router); interfaces and subnets are derived automatically in Settings.",
   "网关": "Gateway",
   "局域网网关模式已开启并生效": "LAN gateway mode enabled and active",
   "局域网网关模式已关闭": "LAN gateway mode disabled",

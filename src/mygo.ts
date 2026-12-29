@@ -615,6 +615,7 @@ export interface RuntimeStatus {
   gatewaySupported: boolean;
   gatewayInterfaces?: string[];
   gatewayLanCidrs?: string[];
+  gatewayMode?: string;
   capture: boolean;
   captureEnabled: boolean;
   capturePort?: number;

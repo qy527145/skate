@@ -744,7 +744,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                     <ToggleLine
                       icon="wifi"
                       title={t("局域网网关模式")}
-                      description={t("接管局域网设备、本机与本地容器流量（TUN + iptables，需 root）；接口与网段在设置中配置。")}
+                      description={t("接管局域网设备、本机与本地容器流量（自动识别主路由/旁路由）；接口与网段在设置中自动推算。")}
                     >
                       <Toggle
                         checked={gatewayChecked}
