@@ -329,7 +329,7 @@ func serveControl(ln net.Listener, state *hostState, spec Spec, stopCh chan<- st
 			_ = c.SetDeadline(time.Now().Add(90 * time.Second))
 			switch req.Cmd {
 			case "ping":
-				writeControlResponse(c, nil)
+				_ = json.NewEncoder(c).Encode(controlResponse{OK: true, Protocol: protocolVersion})
 			case "reload":
 				path := req.ConfigPath
 				if path == "" {

@@ -23,10 +23,16 @@ type controlRequest struct {
 	GatewayStatePath string          `json:"gatewayStatePath,omitempty"`
 }
 
+// protocolVersion identifies the helper control protocol. It is bumped when
+// new commands are added so an updated app does not adopt a resident helper
+// launched by an older binary (which would reject the new commands).
+const protocolVersion = 2
+
 type controlResponse struct {
-	OK     bool   `json:"ok"`
-	Error  string `json:"error,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	OK       bool   `json:"ok"`
+	Error    string `json:"error,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Protocol int    `json:"protocol,omitempty"`
 }
 
 // SendControl sends one command to a running kernel helper.
@@ -80,9 +86,17 @@ func CheckPort(addr, secret string, port int, timeout time.Duration) (string, er
 	return resp.Reason, err
 }
 
-// Ping checks that a kernel helper is accepting control commands.
+// Ping checks that a kernel helper is accepting control commands and speaks
+// the current control protocol.
 func Ping(addr, secret string, timeout time.Duration) error {
-	return SendControl(addr, secret, "ping", "", timeout)
+	resp, err := sendControlRequestWithResponse(addr, controlRequest{Secret: secret, Cmd: "ping"}, timeout)
+	if err != nil {
+		return err
+	}
+	if resp.Protocol != protocolVersion {
+		return fmt.Errorf("内核辅助进程协议版本不匹配（%d，需要 %d）", resp.Protocol, protocolVersion)
+	}
+	return nil
 }
 
 // Reload asks the kernel helper to apply a config file.
