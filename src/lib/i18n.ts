@@ -1418,6 +1418,18 @@ const RULE_TEXT_EXACT: Record<string, string> = {
   "删除节点": "Delete node",
   "确定从节点池删除「{name}」吗？依赖它的代理组将不再包含该节点。":
     "Delete \"{name}\" from the node pool? Proxy groups that rely on it will no longer include it.",
+  "批量选择": "Select",
+  "完成选择": "Done",
+  "批量操作": "Batch actions",
+  "删除所选": "Delete selected",
+  "批量删除节点": "Delete selected nodes",
+  "确定从节点池删除选中的 {n} 个节点吗？依赖它们的代理组将不再包含这些节点。":
+    "Delete the {n} selected nodes from the node pool? Proxy groups that rely on them will no longer include them.",
+  "已删除 {n} 个节点": "Deleted {n} nodes",
+  "选择「{name}」": "Select \"{name}\"",
+  "单击选中或取消": "Click to select or deselect",
+  "点击节点或复选框选中；可全选当前列表并批量删除所选节点。":
+    "Click a node or its checkbox to select it; select all in the current list and delete the selected nodes in one go.",
   "删除订阅": "Delete subscription",
   "基本信息": "Basic info",
   "启用后配置 SNI、指纹与证书校验。": "Configure SNI, fingerprint and certificate checks when enabled.",

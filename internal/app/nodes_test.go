@@ -85,6 +85,35 @@ func TestNodeEnableRenameDelete(t *testing.T) {
 	}
 }
 
+func TestDeleteNodesBatch(t *testing.T) {
+	svc, _ := newTestNodesService(t)
+	if _, err := svc.ImportLinks(twoLinks); err != nil {
+		t.Fatal(err)
+	}
+	nodes, _ := svc.ListNodes()
+	if len(nodes) != 2 {
+		t.Fatalf("nodes = %d", len(nodes))
+	}
+	if n, err := svc.DeleteNodes(nil); err != nil || n != 0 {
+		t.Fatalf("empty delete = %d, %v", n, err)
+	}
+	// Deleting a stale id alongside a live one removes the live node and
+	// counts only the rows that existed.
+	if n, err := svc.DeleteNodes([]string{nodes[0].ID, "missing"}); err != nil || n != 1 {
+		t.Fatalf("delete = %d, %v", n, err)
+	}
+	left, _ := svc.ListNodes()
+	if len(left) != 1 || left[0].ID != nodes[1].ID {
+		t.Fatalf("left = %+v", left)
+	}
+	if n, err := svc.DeleteNodes([]string{nodes[1].ID}); err != nil || n != 1 {
+		t.Fatalf("delete = %d, %v", n, err)
+	}
+	if left, _ := svc.ListNodes(); len(left) != 0 {
+		t.Fatalf("left = %d", len(left))
+	}
+}
+
 func TestSubscriptionAddRefreshPreservesOverrides(t *testing.T) {
 	body := twoLinks
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

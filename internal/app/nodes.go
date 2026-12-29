@@ -1005,6 +1005,53 @@ func (s *NodesService) DeleteNode(id string) error {
 	return nil
 }
 
+// DeleteNodes removes several nodes in one transaction and returns how many
+// rows were deleted. IDs that no longer exist are ignored so a batch delete
+// stays idempotent when the selection is stale.
+func (s *NodesService) DeleteNodes(ids []string) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	st, err := s.core.db()
+	if err != nil {
+		return 0, err
+	}
+	tx, err := st.DB().Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	deleted := 0
+	// Chunk to stay well under SQLite's variable limit.
+	const chunk = 200
+	for start := 0; start < len(ids); start += chunk {
+		end := start + chunk
+		if end > len(ids) {
+			end = len(ids)
+		}
+		part := ids[start:end]
+		args := make([]any, len(part))
+		for i, id := range part {
+			args[i] = id
+		}
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(part)), ",")
+		res, err := tx.Exec(`DELETE FROM nodes WHERE id IN (`+ph+`)`, args...)
+		if err != nil {
+			return 0, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			deleted += int(n)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	if deleted > 0 {
+		s.reloadAfterNodeChange()
+	}
+	return deleted, nil
+}
+
 // NodeTestResult pairs a node with its stored test results.
 type NodeTestResult struct {
 	NodeID string              `json:"nodeId"`

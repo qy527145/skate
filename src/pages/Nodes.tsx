@@ -19,6 +19,7 @@ import {
   Select,
   Spinner,
   cn,
+  dangerBtnCls,
   inputCls,
   primaryBtnCls,
   smBtn,
@@ -211,6 +212,9 @@ export function Nodes() {
   const [editUseProxy, setEditUseProxy] = useState(false);
   const [editEnabled, setEditEnabled] = useState(true);
   const [savingSub, setSavingSub] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [deletingSelected, setDeletingSelected] = useState(false);
 
   const subName = useMemo(() => {
     const m = new Map(subscriptions.map((s) => [s.id, s.name]));
@@ -317,6 +321,74 @@ export function Nodes() {
     setDetailNode(n);
     setCopiedLink(null);
     setReveal({});
+  };
+
+  // Batch selection: the selection is keyed by node ID and pruned whenever the
+  // node pool changes, so a refresh or delete never leaves stale IDs behind.
+  useEffect(() => {
+    setSelected((prev) => {
+      if (prev.size === 0) return prev;
+      const alive = new Set(nodes.map((n) => n.id));
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (alive.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [nodes]);
+
+  const exitSelecting = () => {
+    setSelecting(false);
+    setSelected(new Set());
+  };
+
+  const toggleSelected = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const activeNodeIds = useMemo(() => activeNodes.map((n) => n.id), [activeNodes]);
+  const allActiveSelected = activeNodeIds.length > 0 && activeNodeIds.every((id) => selected.has(id));
+  const toggleSelectAllVisible = () => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allActiveSelected) {
+        for (const id of activeNodeIds) next.delete(id);
+      } else {
+        for (const id of activeNodeIds) next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const removeSelected = async () => {
+    const ids = [...selected];
+    if (ids.length === 0) return;
+    const ok = await confirm({
+      title: t("批量删除节点"),
+      message: t("确定从节点池删除选中的 {n} 个节点吗？依赖它们的代理组将不再包含这些节点。", { n: ids.length }),
+      confirmLabel: t("删除"),
+      danger: true,
+    });
+    if (!ok) return;
+    setDeletingSelected(true);
+    setNotice(null);
+    try {
+      const n = await NodesService.deleteNodes(ids);
+      setSelected(new Set());
+      await reload();
+      setNotice(t("已删除 {n} 个节点", { n }));
+    } catch (e) {
+      setNotice(errorMessage(e));
+    } finally {
+      setDeletingSelected(false);
+    }
   };
 
   const copyShareLink = async (n: NodeModel) => {
@@ -888,8 +960,53 @@ export function Nodes() {
                     {t(a.label)}
                   </button>
                 ))}
+                <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={() => (selecting ? exitSelecting() : setSelecting(true))}
+                  aria-pressed={selecting}
+                  className={cn(
+                    "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium transition-colors",
+                    selecting
+                      ? "bg-accent/12 text-accent"
+                      : "text-muted hover:bg-panel-2 hover:text-fg",
+                  )}
+                >
+                  <Icon name={selecting ? "x" : "check"} className="size-3.5" />
+                  {selecting ? t("完成选择") : t("批量选择")}
+                </button>
               </div>
             </div>
+            {selecting && (
+              <div
+                role="region"
+                aria-label={t("批量操作")}
+                className="flex flex-wrap items-center gap-2 rounded-xl border border-accent/25 bg-accent/[0.06] px-2.5 py-1.5"
+              >
+                <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] font-medium text-fg">
+                  <input
+                    type="checkbox"
+                    checked={allActiveSelected}
+                    onChange={toggleSelectAllVisible}
+                    aria-label={allActiveSelected ? t("取消全选") : t("全选")}
+                    className="size-3.5 accent-[var(--color-accent)]"
+                  />
+                  {allActiveSelected ? t("取消全选") : t("全选")}
+                </label>
+                <span className="text-[12px] text-muted tabular-nums">
+                  {t("已选 {n} 个", { n: selected.size })}
+                </span>
+                <button
+                  type="button"
+                  disabled={selected.size === 0 || deletingSelected}
+                  onClick={() => void removeSelected()}
+                  className={cn(dangerBtnCls, smBtn, "ml-auto")}
+                >
+                  {deletingSelected ? <Spinner className="size-3" /> : <Icon name="trash" className="size-3.5" />}
+                  {t("删除所选")}
+                </button>
+              </div>
+            )}
           </div>
 
           {task && (
@@ -936,6 +1053,7 @@ export function Nodes() {
                         <li
                           key={n.id}
                           onContextMenu={(e) => {
+                            if (selecting) return;
                             e.preventDefault();
                             e.stopPropagation();
                             const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -945,13 +1063,23 @@ export function Nodes() {
                           }}
                           className={cn(
                             "group flex items-center gap-2 px-3 py-1.5 transition-colors hover:bg-panel-2/50",
-                            !n.enabled && "opacity-60",
+                            !n.enabled && !selecting && "opacity-60",
+                            selecting && selected.has(n.id) && "bg-accent/[0.07]",
                           )}
                         >
+                          {selecting && (
+                            <input
+                              type="checkbox"
+                              checked={selected.has(n.id)}
+                              onChange={() => toggleSelected(n.id)}
+                              aria-label={t("选择「{name}」", { name: n.name })}
+                              className="size-3.5 shrink-0 cursor-pointer accent-[var(--color-accent)]"
+                            />
+                          )}
                           <button
                             type="button"
-                            onClick={() => openDetail(n)}
-                            title={t("查看节点详情")}
+                            onClick={() => (selecting ? toggleSelected(n.id) : openDetail(n))}
+                            title={selecting ? t("单击选中或取消") : t("查看节点详情")}
                             className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
                           >
                             <span className="grid h-6 w-12 shrink-0 place-items-center rounded-md border border-line bg-panel-2/70 font-mono text-[9px] font-medium uppercase tracking-wide text-muted">
@@ -985,7 +1113,9 @@ export function Nodes() {
             </div>
           )}
           <p className="mt-3 px-1 text-[11px] leading-relaxed text-faint">
-            {t("点击节点查看详情；右键节点或订阅可复制、测试、编辑、启停或删除。按 Ctrl+V 可直接粘贴节点分享链接，批量测试作用于全部启用节点。")}
+            {selecting
+              ? t("点击节点或复选框选中；可全选当前列表并批量删除所选节点。")
+              : t("点击节点查看详情；右键节点或订阅可复制、测试、编辑、启停或删除。按 Ctrl+V 可直接粘贴节点分享链接，批量测试作用于全部启用节点。")}
           </p>
         </>
       )}

@@ -895,6 +895,12 @@ export const NodesService = {
   cloneNode: bind<[string], Node>("NodesService.CloneNode", (id: string) => [id]),
   /** DeleteNode removes one node. */
   deleteNode: bind<[string], void>("NodesService.DeleteNode", (id: string) => [id]),
+  /**
+   * DeleteNodes removes several nodes in one transaction and returns how many
+   * rows were deleted. IDs that no longer exist are ignored so a batch delete
+   * stays idempotent when the selection is stale.
+   */
+  deleteNodes: bind<[string[]], number>("NodesService.DeleteNodes", (ids: string[]) => [ids]),
   /** DeleteSubscription removes a subscription and its nodes. */
   deleteSubscription: bind<[string], void>("NodesService.DeleteSubscription", (id: string) => [id]),
   /** ImportLinks parses and saves pasted share links as standalone nodes. */
