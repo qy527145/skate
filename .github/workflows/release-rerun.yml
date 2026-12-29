@@ -1,0 +1,64 @@
+name: Release 重试
+
+# macOS arm64（macos-15 / macos-26）托管 runner 容量不足时，作业会在 15 分钟内
+# 拿不到机器、以 0 个步骤执行被取消（actions/runner-images#15291）。这样 Release
+# 的 macOS 构建直接失败、release job 被跳过，发版就只能靠手动重跑。
+#
+# 这里监听 Release 工作流完成事件：如果失败/取消的作业全都是「一个步骤都没跑、
+# 没有分配 runner」的获取失败，就自动 `gh run rerun --failed` 重试失败作业及其
+# 依赖（release job）；只要有任何作业执行过步骤后失败，就是真实构建错误，不重试。
+# 最多自动重试到第 MAX_ATTEMPTS 次，超过后交给人处理。
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: 仅重试 runner 获取失败
+        env:
+          # 同 Release 工作流：仓库若把默认 GITHUB_TOKEN 限制成只读，用 RELEASE_TOKEN。
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$ATTEMPT" -ge 8 ]; then
+            echo "已自动重试到第 $ATTEMPT 次，停止自动重试，请人工检查 Actions 日志"
+            exit 0
+          fi
+          # 只看失败/取消/超时的作业；若全部都是 steps 为空、未分配 runner 的获取失败，
+          # 判定为 runner 容量问题；否则视为真实失败，不自动重试。
+          decision=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" --paginate \
+            | jq -rs '
+              [.[].jobs[]
+               | select(.status == "completed"
+                        and (.conclusion == "failure"
+                             or .conclusion == "cancelled"
+                             or .conclusion == "timed_out"
+                             or .conclusion == "startup_failure"))] as $failed
+              | ($failed
+                 | map(select((.steps | length) == 0
+                              and ((.runner_name // "") == "")
+                              and ((.runner_id // 0) == 0)))) as $acq
+              | if ($failed | length) > 0 and ($acq | length) == ($failed | length)
+                then "retry"
+                else "skip"
+                end')
+
+          if [ "$decision" != "retry" ]; then
+            echo "存在执行过步骤的失败作业或没有失败作业，判定为真实失败，不自动重试"
+            exit 0
+          fi
+
+          echo "第 $ATTEMPT 次尝试因 runner 分配失败被取消，自动重试失败作业"
+          gh run rerun "$RUN_ID" --failed --repo "$GH_REPO"

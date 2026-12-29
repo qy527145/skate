@@ -77,6 +77,14 @@ Linux 尚未实测，流水线暂不构建。
 
 ## 常见问题
 
+- **macOS 构建一直 `Job is waiting for a hosted runner to come online`，约 15 分钟后
+  被取消**：GitHub 托管 macOS arm64 runner 间歇性容量不足（见
+  `actions/runner-images#15291`），作业在分配到机器前就被取消，日志里没有任何步骤。
+  `.github/workflows/release-rerun.yml` 会在 Release 失败后自动检查：如果失败/取消
+  的作业全部是「0 步骤、未分配 runner」的获取失败，就自动重跑失败作业及其依赖（最多
+  到第 8 次尝试）；有步骤执行后失败的属于真实构建错误，不会自动重试。超时仍未成功时
+  在 Actions 页面手动 Re-run 即可，也可在 Actions → Release → Run workflow 用同一个
+  tag 重新触发（`release` job 会覆盖已有 Release 的附件）。
 - **Release 里只有安装包，没有 `update-*.json`**：构建时没有私钥。检查
   `MYGO_UPDATER_PRIVATE_KEY` 是否配置、是否与 `updates.publicKey` 匹配；工作流的
   「收集产物」步骤会因此直接失败。
