@@ -591,7 +591,9 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 			"dns-hijack":            []string{"any:53", "tcp://any:53"},
 		}
 		if gwInfo != nil {
-			tunBlock["device"] = gwInfo.TUNName
+			if gwInfo.TUNName != "" {
+				tunBlock["device"] = gwInfo.TUNName
+			}
 			if len(gwInfo.ExcludeInterfaces) > 0 {
 				tunBlock["exclude-interface"] = gwInfo.ExcludeInterfaces
 			}

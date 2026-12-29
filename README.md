@@ -128,7 +128,7 @@
 
 ### Web 端（无界面服务端）
 
-React 前端与全部 Go 服务也支持以无界面方式运行，适合部署在 Linux 主机、软路由或容器中；Linux 下支持「局域网网关模式」为局域网设备提供透明代理（无需 TPROXY）：
+React 前端与全部 Go 服务也支持以无界面方式运行，适合部署在 Linux 主机、软路由或容器中；Linux 与 macOS 下支持「局域网网关模式」为局域网设备提供透明代理（无需 TPROXY）：
 
 ```bash
 bun run web:build                 # 构建当前平台服务端（前端内嵌进单文件二进制）
@@ -162,10 +162,10 @@ Web 端隐藏了桌面专属能力（托盘、开机自启、退出应用、应�
 
 ### 局域网网关模式（路由器透明代理）
 
-在 Linux 路由/软路由上以 root 运行 skate（`skate serve` 或桌面端均可），在 **设置 → 基础 → 局域网网关模式** 开启：
+在 Linux 路由/软路由或 macOS 主机上以 root 运行 skate（`skate serve` 或桌面端均可），在 **设置 → 基础 → 局域网网关模式** 开启：
 
-- 基于 TUN + 内核策略路由（`exclude-interface` / `route-exclude-address`）接管路由器本机、局域网接口与本地容器网桥的流量，不需要 TPROXY；同时使用 `iptables` 配置 DNS 劫持（将局域网/容器 53 端口的 UDP/TCP 查询 DNAT 到 TUN 内置 DNS）和 `FORWARD` 放行规则，并自动开启 IPv4/IPv6 转发（退出或关闭时恢复）。
-- 需要系统具备 `/dev/net/tun`、`iptables` 与 `/proc/sys/net/ipv4/ip_forward`；运行用户需要 root 权限（路由器上通常由 root 或 systemd 启动，非 root 会明确提示）。
+- 基于 TUN + 路由接管路由器本机、局域网接口与本地容器网桥的流量，不需要 TPROXY；Linux 使用 `iptables` 配置 DNS 劫持（将局域网/容器 53 端口的 UDP/TCP 查询 DNAT 到 TUN 内置 DNS）和 `FORWARD` 放行规则，macOS 使用 `pf`（`rdr` 重定向 53 端口到 TUN 内置 DNS，锚点位于系统 `com.apple/*` 命名空间）与 `pass` 规则，并自动开启 IPv4/IPv6 转发（退出或关闭时恢复）。
+- 需要 root 权限（非 root 会明确提示）。Linux 需要 `/dev/net/tun`、`iptables` 与 `/proc/sys/net/ipv4/ip_forward`；macOS 需要系统自带的 `pfctl`/`route`/`sysctl`，TUN 接口名由系统分配为 `utunN`（自动按 TUN 地址识别，不再固定为 `skate0`），并依赖默认 `/etc/pf.conf` 中的 `com.apple/*` 锚点引用。Windows 暂不支持局域网网关模式。
 - 「局域网接口」如 `br-lan, eth0, docker0`，留空自动识别（排除默认出口接口和 tun/wg/veth 等虚拟接口，包含 `docker0`、`br-*`、`virbr*` 等容器网桥）；若没有独立的局域网接口，而默认出口接口本身是私有网段地址且默认网关与其同网段，则自动识别为单臂旁路由并使用该接口（主路由即使 WAN 为私有地址，也因存在独立 LAN 接口而不会误判）；「局域网网段」如 `192.168.1.0/24`（可多个），留空按接口地址自动推算；各接口所在网段始终会被排除在 TUN 路由之外，局域网互访、容器访问局域网与管理页面保持直连。
 - 将局域网设备的网关和 DNS 指向路由器（或在 DHCP 中下发路由器地址）即可透明代理全部 TCP/UDP 流量；旁路由部署时由主路由 DHCP 下发或逐台设备指向旁路由地址，旁路由无需再开 DHCP，且客户端 IPv6 默认路由仍需来自旁路由才能真正走代理；路由器自身流量（系统更新、本机命令等）与 Docker 等本地容器流量同样按 skate 策略分流。路由器上对 WAN 开放的入站服务（如远程管理）如需保持直连，应通过防火墙限制或另行配置。
 - 显式填写「局域网接口」时不会自动加入容器网桥，需要把 `docker0` / `br-*` 等一并填入（其子网会自动加入直连网段）；留空则由 skate 自动识别。
@@ -218,7 +218,7 @@ bun run build:web
 - `internal/core/clashapi`：mihomo 与 sing-box 共用的 Clash API 客户端。
 - `internal/core/mihomo` / `internal/core/singbox`：mihomo 与 sing-box 内嵌适配（生命周期、控制器 API、连接与日志、sing-box `.srs` 规则集生成）。
 - `internal/kernelhost`：TUN 模式下的提权辅助进程（macOS osascript / Linux pkexec / Windows UAC 或 `SkateKernelService` 服务）、控制协议与清理逻辑。
-- `internal/gateway`：Linux 局域网网关模式（接口/网段探测、iptables DNS 劫持与转发放行、IP 转发开关与崩溃清理）。
+- `internal/gateway`：Linux/macOS 局域网网关模式（接口/网段与主路由/旁路由探测、iptables 或 pf 的 DNS 劫持与转发放行、IP 转发开关与崩溃清理）。
 - `scripts/mygo.mjs` / `scripts/go.mjs` / `scripts/web.mjs` / `scripts/singbox-tags.mjs`：桌面与 Web 构建脚本，以及 sing-box 构建标记与 CGO 默认值注入。
 - `src/lib/rpc.ts`：前端传输无关的 RPC 客户端；桌面走 mygo 桥，浏览器走 `/api/rpc` 与 `/api/rpc/stream`。
 - `internal/probe` / `internal/sysproxy` / `internal/store`：测活测速、系统代理、SQLite 存储。

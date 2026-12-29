@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"runtime"
 	"strings"
 )
 
@@ -110,7 +111,10 @@ func gatewayInfo(opts Options, kernel string) (*GatewayInfo, error) {
 		return nil, errors.New("局域网网关模式至少需要一个局域网接口")
 	}
 	tunName := strings.TrimSpace(opts.Gateway.TUNName)
-	if tunName == "" {
+	if tunName == "" && runtime.GOOS != "darwin" {
+		// macOS utun names are assigned by the system (utunN); leaving the
+		// name empty lets the kernel pick the next free one and the gateway
+		// manager discovers it by its TUN address.
 		tunName = DefaultGatewayTUNName
 	}
 	raw, err := parseGatewayPlan(opts.GatewayPlan)

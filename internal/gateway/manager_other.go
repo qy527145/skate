@@ -1,10 +1,10 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package gateway
 
 import "errors"
 
-var errUnsupported = errors.New("局域网网关模式仅支持 Linux")
+var errUnsupported = errors.New("局域网网关模式仅支持 Linux 与 macOS")
 
 // Apply is unsupported outside Linux.
 func (m *Manager) Apply(Config) error { return errUnsupported }

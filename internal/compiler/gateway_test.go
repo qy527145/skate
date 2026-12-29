@@ -2,12 +2,20 @@ package compiler
 
 import (
 	"encoding/json"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"skate/internal/strategy"
 )
+
+func expectedGatewayTUNName() string {
+	if runtime.GOOS == "darwin" {
+		return ""
+	}
+	return DefaultGatewayTUNName
+}
 
 func TestCompileGatewayMihomo(t *testing.T) {
 	st, _ := strategy.Builtin(strategy.BuiltinGlobalID)
@@ -25,11 +33,15 @@ func TestCompileGatewayMihomo(t *testing.T) {
 	if res.Gateway == nil {
 		t.Fatal("result Gateway is nil")
 	}
-	if res.Gateway.TUNName != "skate0" || res.Gateway.DNSIPv4 != "198.18.0.2" {
+	if res.Gateway.TUNName != expectedGatewayTUNName() || res.Gateway.DNSIPv4 != "198.18.0.2" {
 		t.Fatalf("gateway info = %+v", res.Gateway)
 	}
 	pc := parseYAML(t, res.Config)
-	if pc.Tun["device"] != "skate0" {
+	if expectedGatewayTUNName() == "" {
+		if _, ok := pc.Tun["device"]; ok {
+			t.Fatalf("device should be omitted on macOS: %v", pc.Tun["device"])
+		}
+	} else if pc.Tun["device"] != expectedGatewayTUNName() {
 		t.Fatalf("tun device = %v", pc.Tun["device"])
 	}
 	if _, ok := pc.Tun["include-interface"]; ok {
@@ -68,7 +80,7 @@ func TestCompileGatewaySingBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Gateway == nil || res.Gateway.DNSIPv4 != "172.19.0.2" || res.Gateway.TUNName != "skate0" {
+	if res.Gateway == nil || res.Gateway.DNSIPv4 != "172.19.0.2" || res.Gateway.TUNName != expectedGatewayTUNName() {
 		t.Fatalf("gateway info = %+v", res.Gateway)
 	}
 	var cfg map[string]any
@@ -86,7 +98,11 @@ func TestCompileGatewaySingBox(t *testing.T) {
 	if tun == nil {
 		t.Fatal("tun inbound missing")
 	}
-	if tun["interface_name"] != "skate0" {
+	if expectedGatewayTUNName() == "" {
+		if _, ok := tun["interface_name"]; ok {
+			t.Fatalf("interface_name should be omitted on macOS: %v", tun["interface_name"])
+		}
+	} else if tun["interface_name"] != expectedGatewayTUNName() {
 		t.Fatalf("interface_name = %v", tun["interface_name"])
 	}
 	if _, ok := tun["include_interface"]; ok {

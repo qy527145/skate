@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package gateway
 
@@ -8,9 +8,9 @@ import "errors"
 func Supported() bool { return false }
 
 func defaultRouteInterface() (string, error) {
-	return "", errors.New("网关模式仅支持 Linux")
+	return "", errors.New("网关模式仅支持 Linux 与 macOS")
 }
 
 func detectLANInterfaces() ([]string, error) {
-	return nil, errors.New("网关模式仅支持 Linux")
+	return nil, errors.New("网关模式仅支持 Linux 与 macOS")
 }

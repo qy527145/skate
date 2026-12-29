@@ -739,7 +739,7 @@ func (r *runtimeManager) gatewayCompileOptions() (*compiler.GatewayConfig, error
 		return nil, nil
 	}
 	if !gateway.Supported() {
-		return nil, errors.New("局域网网关模式仅支持 Linux")
+		return nil, errors.New("局域网网关模式仅支持 Linux 与 macOS")
 	}
 	if !IsElevated() {
 		return nil, errors.New("局域网网关模式需要以 root 权限运行（路由器上请用 root 或 systemd 启动）")
@@ -786,6 +786,8 @@ func (r *runtimeManager) applyGateway(plan *compiler.Result) error {
 		Interfaces:   plan.Gateway.Interfaces,
 		ExcludeCIDRs: plan.Gateway.ExcludeCIDRs,
 		TUNName:      plan.Gateway.TUNName,
+		TUNIPv4:      plan.Gateway.TUNIPv4,
+		TUNIPv6:      plan.Gateway.TUNIPv6,
 		DNSIPv4:      plan.Gateway.DNSIPv4,
 		DNSIPv6:      plan.Gateway.DNSIPv6,
 	})
@@ -2380,7 +2382,7 @@ func (r *runtimeManager) setGateway(enabled bool, interfaces, cidrs string) (Run
 	prevCidrs := r.core.getSetting(settingGatewayLanCidrs, "")
 	if enabled {
 		if !gateway.Supported() {
-			return r.status(), errors.New("局域网网关模式仅支持 Linux")
+			return r.status(), errors.New("局域网网关模式仅支持 Linux 与 macOS")
 		}
 		if !IsElevated() {
 			return r.status(), errors.New("局域网网关模式需要以 root 权限运行（路由器上请用 root 或 systemd 启动）")

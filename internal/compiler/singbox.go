@@ -482,7 +482,9 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		}
 		if gwInfo != nil {
 			tunInbound["address"] = []string{gwInfo.TUNIPv4, gwInfo.TUNIPv6}
-			tunInbound["interface_name"] = gwInfo.TUNName
+			if gwInfo.TUNName != "" {
+				tunInbound["interface_name"] = gwInfo.TUNName
+			}
 			if len(gwInfo.ExcludeInterfaces) > 0 {
 				tunInbound["exclude_interface"] = gwInfo.ExcludeInterfaces
 			}

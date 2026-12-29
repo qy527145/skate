@@ -1,4 +1,4 @@
-// Package gateway implements Linux router gateway mode: it enables IP
+// Package gateway implements Linux/macOS router gateway mode: it enables IP
 // forwarding, installs iptables rules to redirect LAN DNS into the TUN
 // inbound and allow forwarding between the LAN interfaces and the TUN device.
 // Kernel policy routing routes traffic from the router itself, its LAN
@@ -22,7 +22,11 @@ type Config struct {
 	Interfaces   []string
 	ExcludeCIDRs []string
 	TUNName      string
-	DNSIPv4      string
+	// TUNIPv4/TUNIPv6 are the addresses assigned to the TUN device. macOS
+	// discovers the auto-named utun interface through them.
+	TUNIPv4 string
+	TUNIPv6 string
+	DNSIPv4 string
 	// DNSIPv6 is the IPv6 address LAN AAAA DNS queries are DNATed to.
 	// Empty disables IPv6 DNS redirection (legacy callers).
 	DNSIPv6 string
