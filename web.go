@@ -36,8 +36,10 @@ func runServer(args []string) {
 	fl := flag.NewFlagSet("skate serve", flag.ExitOnError)
 	listen := fl.String("listen", envOr("SKATE_WEB_LISTEN", "127.0.0.1:8080"), "HTTP 监听地址，例如 127.0.0.1:8080 或 0.0.0.0:8080")
 	dataDir := fl.String("data-dir", envOr("SKATE_DATA_DIR", ""), "数据目录（默认与桌面端相同：~/.skate）")
-	password := fl.String("password", envOr("SKATE_WEB_PASSWORD", ""), "HTTP Basic 认证密码（非本机监听时必须设置）")
-	insecure := fl.Bool("insecure", false, "允许非本机监听且不设置密码")
+	password := fl.String("password", envOr("SKATE_WEB_PASSWORD", ""), "已废弃：Web 控制台已移除密码鉴权（保留参数以兼容旧启动脚本）")
+	insecure := fl.Bool("insecure", false, "已废弃：Web 控制台已默认无需鉴权")
+	_ = password
+	_ = insecure
 	assetsDir := fl.String("assets-dir", "", "从指定目录提供前端资源（默认使用内嵌资源）")
 	_ = fl.Parse(args)
 
@@ -57,11 +59,8 @@ func runServer(args []string) {
 	if err != nil {
 		log.Fatalf("无效的监听地址 %q：%v", *listen, err)
 	}
-	if !isLoopbackListen(host) && *password == "" {
-		if !*insecure {
-			log.Fatalf("监听非本机地址 %s 需要设置 --password 或环境变量 SKATE_WEB_PASSWORD；如确实无需鉴权请显式加 --insecure", *listen)
-		}
-		log.Printf("警告：正在无鉴权监听非本机地址 %s，局域网内任何人都可以访问控制台", *listen)
+	if !isLoopbackListen(host) {
+		log.Printf("正在无鉴权监听非本机地址 %s（Web 控制台已移除密码鉴权，仅建议在家庭局域网使用）", *listen)
 	}
 
 	core := app.NewCore("")
@@ -72,7 +71,7 @@ func runServer(args []string) {
 	}
 	defer core.Close()
 
-	cfg := webui.Config{Password: *password}
+	cfg := webui.Config{}
 	if *assetsDir != "" {
 		cfg.Assets = os.DirFS(*assetsDir)
 	}

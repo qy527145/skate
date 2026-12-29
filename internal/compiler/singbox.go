@@ -112,6 +112,14 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 	if err != nil {
 		return nil, err
 	}
+	gwInfo, err := gatewayInfo(opts, KernelSingBox)
+	if err != nil {
+		return nil, err
+	}
+	redirectTCP := gwInfo != nil && gwInfo.RedirectPort > 0
+	if capture != nil && redirectTCP {
+		capture.Redirect = true
+	}
 	if opts.LogLevel == "" {
 		opts.LogLevel = "warning"
 	}
@@ -376,9 +384,15 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 	if opts.TUN {
 		// TUN 入站拿到的是纯 IP 包：先嗅探协议还原域名，供后续域名规则
 		// 匹配，再把发往 53 端口的 DNS 查询交给内置 DNS 处理。
+		// 混合网关模式下，LAN TCP 经 REDIRECT 进入 redirect inbound，
+		// 同样需要嗅探还原域名（UDP 与路由器本机 TCP 仍走 TUN）。
+		sniffInbounds := []string{singbox.TunInboundTag}
+		if redirectTCP {
+			sniffInbounds = append(sniffInbounds, singbox.RedirectInboundTag)
+		}
 		routeRules = append(routeRules,
 			map[string]any{
-				"inbound": []string{singbox.TunInboundTag},
+				"inbound": sniffInbounds,
 				"action":  "sniff",
 			},
 			map[string]any{
@@ -467,10 +481,6 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		"rules": routeRules,
 		"final": finalTarget,
 	}
-	gwInfo, err := gatewayInfo(opts, KernelSingBox)
-	if err != nil {
-		return nil, err
-	}
 	if opts.TUN {
 		tunInbound := map[string]any{
 			"type":         "tun",
@@ -495,6 +505,21 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		}
 		inbounds = append(inbounds, tunInbound)
 		route["auto_detect_interface"] = true
+		// Hybrid gateway path: LAN TCP is DNATed to redirect inbound listeners
+		// instead of going through the TUN stack, keeping the per-packet cost
+		// close to the old iptables REDIRECT setup while UDP/QUIC and the
+		// router's own TCP still use TUN.
+		if redirectTCP {
+			// One dual-stack redirect listener (listen :: accepts both IPv4 and
+			// IPv6 as long as net.ipv6.bindv6only=0, the Linux default).
+			inbounds = append(inbounds, map[string]any{
+				"type":        "redirect",
+				"tag":         singbox.RedirectInboundTag,
+				"listen":      "::",
+				"listen_port": gwInfo.RedirectPort,
+				"reuse_addr":  true,
+			})
+		}
 	} else {
 		gwInfo = nil
 	}
@@ -527,11 +552,13 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		}
 		route["rule_set"] = list
 	}
-	// Always identify the local process behind a connection: the 活动连接
-	// page groups and routes by app, which needs process info even when no
-	// process rule is configured. sing-box only searches processes when this
-	// is set (or a process rule exists).
-	route["find_process"] = true
+	// Process lookup is only enabled when a process rule or a process-scoped
+	// capture filter needs it: on a router the lookup fails for every
+	// connection (netlink process search is unsupported), which wastes CPU
+	// and floods the log on every connection.
+	if strategyNeedsProcess(st.Rules) || captureNeedsProcess(capture) {
+		route["find_process"] = true
+	}
 
 	dnsCfg := opts.DNS
 	if opts.TUN && dnsCfg == nil {

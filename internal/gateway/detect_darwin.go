@@ -14,6 +14,10 @@ import (
 // Supported reports whether gateway mode is supported on this platform.
 func Supported() bool { return true }
 
+// RedirectSupported reports whether the TCP REDIRECT acceleration path is
+// available. macOS uses pf and keeps the pure TUN path.
+func RedirectSupported() bool { return false }
+
 // readRouteDefault queries the default route for the given address family via
 // `route -n get`. The output is stable across macOS releases:
 //

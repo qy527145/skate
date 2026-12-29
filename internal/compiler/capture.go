@@ -66,6 +66,11 @@ type CaptureConfig struct {
 	// listening on Port, so traffic falls back to normal strategy routing
 	// but the reentry port stays ready for when mitmproxy starts.
 	Fallback bool
+	// Redirect includes the gateway TCP REDIRECT inbound in the capture
+	// scope. The compiler sets it when the hybrid gateway redirect path is
+	// enabled so captured LAN TCP arriving through the redirect listener is
+	// still handed to mitmproxy.
+	Redirect bool
 }
 
 // normalizeCapture validates opts.Capture and returns a cleaned copy with
@@ -270,8 +275,14 @@ func (c *CaptureConfig) scopeEmpty() bool {
 // the user-facing mixed proxy port. The reentry listener is excluded by its
 // own inbound type (SOCKS4/SOCKS5/HTTP), so decrypted traffic is never
 // captured again. The TUN inbound only exists in the config when TUN is on,
-// so the rule never matches an absent inbound.
-const mihomoCaptureInboundRule = "IN-TYPE,TUN/HTTP/SOCKS4/SOCKS5"
+// so the rule never matches an absent inbound. When the gateway hybrid path
+// redirects TCP to the kernel's redirect inbound, REDIR is included too.
+func mihomoCaptureInboundRule(c *CaptureConfig) string {
+	if c != nil && c.Redirect {
+		return "IN-TYPE,TUN/HTTP/SOCKS4/SOCKS5/REDIR"
+	}
+	return "IN-TYPE,TUN/HTTP/SOCKS4/SOCKS5"
+}
 
 // mihomoCaptureRules returns the rules prepended to the mihomo rule list.
 // Capture matches TCP traffic from the TUN inbound and from the user-facing
@@ -283,19 +294,20 @@ func mihomoCaptureRules(c *CaptureConfig) ([]string, error) {
 		return nil, nil
 	}
 	excludes := c.mihomoExcludeRules()
+	inboundRule := mihomoCaptureInboundRule(c)
 	lines := make([]string, 0, 4)
 	appendScope := func(scope model.Match) error {
 		inner, err := compileMatchInner(scope)
 		if err != nil {
 			return err
 		}
-		subs := []string{mihomoCaptureInboundRule, "NETWORK,TCP", inner}
+		subs := []string{inboundRule, "NETWORK,TCP", inner}
 		subs = append(subs, excludes...)
 		lines = append(lines, "AND,"+wrapGroup(subs, false)+","+CaptureOutboundName)
 		return nil
 	}
 	if c.AllTCP || c.scopeEmpty() {
-		subs := []string{mihomoCaptureInboundRule, "NETWORK,TCP"}
+		subs := []string{inboundRule, "NETWORK,TCP"}
 		subs = append(subs, excludes...)
 		lines = append(lines, "AND,"+wrapGroup(subs, false)+","+CaptureOutboundName)
 	} else {
@@ -314,7 +326,7 @@ func mihomoCaptureRules(c *CaptureConfig) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
-			subs := []string{mihomoCaptureInboundRule, "NETWORK,TCP", inner}
+			subs := []string{inboundRule, "NETWORK,TCP", inner}
 			lines = append(lines, "AND,"+wrapGroup(subs, false)+","+CaptureOutboundName)
 		}
 	}
@@ -323,7 +335,7 @@ func mihomoCaptureRules(c *CaptureConfig) ([]string, error) {
 	// rewrite-only configuration rejects QUIC just for its own hosts so
 	// unrelated apps keep using HTTP/3.
 	if c.AllTCP || len(c.Processes) > 0 || len(c.Domains) > 0 {
-		quic := []string{mihomoCaptureInboundRule, "NETWORK,UDP", "DST-PORT,443"}
+		quic := []string{inboundRule, "NETWORK,UDP", "DST-PORT,443"}
 		quic = append(quic, excludes...)
 		lines = append(lines, "AND,"+wrapGroup(quic, false)+",REJECT")
 	} else if len(c.RewriteDomains) > 0 {
@@ -331,7 +343,7 @@ func mihomoCaptureRules(c *CaptureConfig) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		quic := []string{mihomoCaptureInboundRule, "NETWORK,UDP", "DST-PORT,443", inner}
+		quic := []string{inboundRule, "NETWORK,UDP", "DST-PORT,443", inner}
 		lines = append(lines, "AND,"+wrapGroup(quic, false)+",REJECT")
 	}
 	return lines, nil
@@ -340,8 +352,15 @@ func mihomoCaptureRules(c *CaptureConfig) ([]string, error) {
 // singBoxCaptureInbounds lists the inbounds capture matches: the TUN inbound
 // (only present when TUN is on) and the user-facing skate proxy mixed inbound.
 // The capture-reentry inbound is excluded so decrypted traffic is never
-// captured again.
-var singBoxCaptureInbounds = []string{singbox.TunInboundTag, singbox.MixedInboundTag}
+// captured again. With the hybrid gateway redirect path, the redirect inbound
+// tags are included as well.
+func singBoxCaptureInbounds(c *CaptureConfig) []string {
+	out := []string{singbox.TunInboundTag, singbox.MixedInboundTag}
+	if c != nil && c.Redirect {
+		out = append(out, singbox.RedirectInboundTag)
+	}
+	return out
+}
 
 // singBoxCaptureRules returns the route rules prepended before the user
 // rules for sing-box. Like mihomo, capture matches TCP traffic from the TUN
@@ -352,6 +371,7 @@ func singBoxCaptureRules(c *CaptureConfig) []map[string]any {
 		return nil
 	}
 	excludes := c.singBoxExcludeRules()
+	inboundsList := singBoxCaptureInbounds(c)
 	// rule wraps a condition and its action. With exclusions it becomes a
 	// logical AND of the condition and the inverted exclusion rules.
 	rule := func(cond map[string]any, action map[string]any) map[string]any {
@@ -373,7 +393,7 @@ func singBoxCaptureRules(c *CaptureConfig) []map[string]any {
 	}
 	base := func() map[string]any {
 		return map[string]any{
-			"inbound": singBoxCaptureInbounds,
+			"inbound": inboundsList,
 			"network": []string{"tcp"},
 		}
 	}
@@ -401,7 +421,7 @@ func singBoxCaptureRules(c *CaptureConfig) []map[string]any {
 		}
 	}
 	quicCond := map[string]any{
-		"inbound": singBoxCaptureInbounds,
+		"inbound": inboundsList,
 		"network": []string{"udp"},
 		"port":    []uint16{443},
 	}
@@ -412,4 +432,22 @@ func singBoxCaptureRules(c *CaptureConfig) []map[string]any {
 	}
 	rules = append(rules, rule(quicCond, map[string]any{"action": "reject"}))
 	return rules
+}
+
+
+// captureNeedsProcess reports whether the capture scope or its exclusions
+// reference processes, so the kernel must look up process names.
+func captureNeedsProcess(c *CaptureConfig) bool {
+	if c == nil || c.Fallback {
+		return false
+	}
+	if len(c.Processes) > 0 {
+		return true
+	}
+	for _, e := range c.Exclude {
+		if !isExcludePath(e) {
+			return true
+		}
+	}
+	return false
 }

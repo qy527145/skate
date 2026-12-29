@@ -179,6 +179,10 @@ type runtimeManager struct {
 	// taken), capturePort is updated and the kernel reloaded.
 	capturePort        int
 	captureReentryPort int
+	// redirectPort is the local port used by the gateway hybrid TCP REDIRECT
+	// path. It is allocated once per gateway plan (non-ephemeral range) so
+	// the compiled kernel listeners and the gateway firewall rules agree.
+	redirectPort int
 
 	trafficUp     int64
 	trafficDown   int64
@@ -209,7 +213,10 @@ func (r *runtimeManager) logLevel() string {
 	if v := strings.TrimSpace(r.core.getSetting(settingLogLevel, "")); v != "" {
 		return v
 	}
-	return "info"
+	// Default to warning: info-level per-connection logs write hundreds of MB
+	// per day on a busy gateway and add measurable CPU load. Users can still
+	// choose info/debug in settings when troubleshooting.
+	return "warning"
 }
 
 // dnsConfig reads the DNS preset settings for compilation.
@@ -347,6 +354,48 @@ func (r *runtimeManager) ensureCapturePorts(reserved ...int) (int, int) {
 func (r *runtimeManager) releaseCapturePorts() {
 	r.mu.Lock()
 	r.capturePort, r.captureReentryPort = 0, 0
+	r.mu.Unlock()
+}
+
+// ensureRedirectPort returns the TCP REDIRECT listener port for the gateway
+// hybrid path, allocating a free loopback port on first use. The port is kept
+// for the lifetime of the runtime so kernel reloads keep matching firewall
+// rules; reserved lists ports that must not be chosen (mixed, probe, capture).
+func (r *runtimeManager) ensureRedirectPort(reserved ...int) int {
+	r.mu.Lock()
+	if r.redirectPort > 0 {
+		p := r.redirectPort
+		r.mu.Unlock()
+		return p
+	}
+	r.mu.Unlock()
+	skip := map[int]bool{}
+	for _, p := range reserved {
+		if p > 0 {
+			skip[p] = true
+		}
+	}
+	if p, err := mihomo.ManagedPort(); err == nil && !skip[p] {
+		r.mu.Lock()
+		r.redirectPort = p
+		r.mu.Unlock()
+		return p
+	}
+	// Fall back to probing the managed range directly.
+	for i := 0; i < 64; i++ {
+		if p, err := mihomo.ManagedPort(); err == nil && !skip[p] {
+			r.mu.Lock()
+			r.redirectPort = p
+			r.mu.Unlock()
+			return p
+		}
+	}
+	return 0
+}
+
+func (r *runtimeManager) releaseRedirectPort() {
+	r.mu.Lock()
+	r.redirectPort = 0
 	r.mu.Unlock()
 }
 
@@ -691,6 +740,13 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 	if err != nil {
 		return nil, model.Strategy{}, err
 	}
+	if gatewayCfg != nil && gateway.RedirectSupported() {
+		skip := []int{mixedPort, probePort}
+		if cp, cr := r.capturePorts(); cp > 0 {
+			skip = append(skip, cp, cr)
+		}
+		gatewayCfg.RedirectPort = r.ensureRedirectPort(skip...)
+	}
 	tun := r.core.tunSetting() || gatewayCfg != nil
 	capture, captureWarning := r.resolveCapture(mixedPort, probePort)
 	allRuleSets, err := NewRuleSetService(r.core).PrepareRuleSets()
@@ -786,6 +842,7 @@ func (r *runtimeManager) applyGateway(plan *compiler.Result) error {
 		TUNIPv6:      plan.Gateway.TUNIPv6,
 		DNSIPv4:      plan.Gateway.DNSIPv4,
 		DNSIPv6:      plan.Gateway.DNSIPv6,
+		RedirectPort: plan.Gateway.RedirectPort,
 	}
 	// When TUN runs in the elevated helper (non-root desktop app), gateway
 	// rules must be installed by that root process as well.
@@ -910,6 +967,7 @@ func (r *runtimeManager) stopKernelLocked() {
 	r.captureActive = false
 	r.captureWarn = ""
 	r.mu.Unlock()
+	r.releaseRedirectPort()
 }
 
 func (r *runtimeManager) setError(err error) {

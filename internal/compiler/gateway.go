@@ -45,6 +45,11 @@ type GatewayConfig struct {
 	// TUNName overrides the TUN interface name; empty uses
 	// DefaultGatewayTUNName.
 	TUNName string
+	// RedirectPort enables the TCP REDIRECT acceleration path: LAN/container
+	// TCP is DNATed to the kernel's dual-stack redirect inbound instead of
+	// being routed through the TUN stack, while UDP and DNS stay on TUN. Zero
+	// keeps pure TUN.
+	RedirectPort int
 }
 
 // GatewayPlan carries the non-overlapping prefixes chosen by the runtime for
@@ -73,6 +78,9 @@ type GatewayInfo struct {
 	TUNIPv6  string
 	FakeIPv4 string
 	FakeIPv6 string
+	// RedirectPort is the TCP redirect listener port when the REDIRECT
+	// acceleration path is active; zero means pure TUN.
+	RedirectPort int
 }
 
 // AddrPlan returns the effective plan in the shape Options.GatewayPlan uses.
@@ -183,6 +191,7 @@ func gatewayInfo(opts Options, kernel string) (*GatewayInfo, error) {
 		TUNIPv6:           eff.TUNIPv6,
 		FakeIPv4:          eff.FakeIPv4,
 		FakeIPv6:          eff.FakeIPv6,
+		RedirectPort:      opts.Gateway.RedirectPort,
 	}, nil
 }
 

@@ -14,6 +14,11 @@ import (
 // Supported reports whether gateway mode is supported on this platform.
 func Supported() bool { return true }
 
+// RedirectSupported reports whether the TCP REDIRECT acceleration path
+// (iptables REDIRECT into the kernel redirect inbound) is available. It is
+// Linux-only; macOS uses pf and keeps the pure TUN path.
+func RedirectSupported() bool { return true }
+
 func readDefaultRoute() (defaultRoute, error) {
 	data, err := os.ReadFile("/proc/net/route")
 	if err != nil {

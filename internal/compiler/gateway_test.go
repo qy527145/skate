@@ -215,3 +215,76 @@ func TestGatewayValidation(t *testing.T) {
 		t.Fatal("expected error when excluded CIDR contains the gateway DNS address")
 	}
 }
+
+func TestCompileGatewayHybridRedirect(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinGlobalID)
+
+	// sing-box: redirect inbound + sniff scope on the redirect inbound.
+	sbOpts := baseOpts()
+	sbOpts.Kernel = KernelSingBox
+	sbOpts.RuleSetDir = t.TempDir()
+	sbOpts.GeoDir = t.TempDir()
+	sbOpts.TUN = true
+	sbOpts.Gateway = &GatewayConfig{
+		Interfaces:        []string{"br-lan"},
+		ExcludeInterfaces: []string{"eth0"},
+		ExcludeCIDRs:      []string{"192.168.31.0/24"},
+		RedirectPort:      23456,
+	}
+	res, err := CompileStrategy(st, testNodes(), sbOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Gateway == nil || res.Gateway.RedirectPort != 23456 {
+		t.Fatalf("gateway info = %+v", res.Gateway)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(res.Config, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	var found map[string]any
+	for _, raw := range cfg["inbounds"].([]any) {
+		ib := raw.(map[string]any)
+		if ib["type"] == "redirect" {
+			found = ib
+		}
+	}
+	if found == nil || found["tag"] != "redirect-in" || found["listen"] != "::" || int(found["listen_port"].(float64)) != 23456 {
+		t.Fatalf("redirect inbound = %#v", found)
+	}
+	rules := cfg["route"].(map[string]any)["rules"].([]any)
+	sniff := rules[1].(map[string]any)
+	in, _ := sniff["inbound"].([]any)
+	if len(in) != 2 || in[0] != "tun-in" || in[1] != "redirect-in" {
+		t.Fatalf("sniff rule inbounds = %#v", sniff)
+	}
+
+	// mihomo: redir listener + hybrid capture scope includes REDIR.
+	mOpts := baseOpts()
+	mOpts.TUN = true
+	mOpts.Capture = &CaptureConfig{Port: 18080, ReentryPort: 18081}
+	mOpts.Gateway = &GatewayConfig{
+		Interfaces:        []string{"br-lan"},
+		ExcludeInterfaces: []string{"eth0"},
+		ExcludeCIDRs:      []string{"192.168.31.0/24"},
+		RedirectPort:      23456,
+	}
+	mres, err := CompileStrategy(st, testNodes(), mOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc := parseYAML(t, mres.Config)
+	var redir map[string]any
+	for _, l := range pc.Listeners {
+		if l["name"] == "skate-redirect" {
+			redir = l
+		}
+	}
+	if redir == nil || redir["type"] != "redir" || redir["listen"] != "::" || redir["port"] != 23456 {
+		t.Fatalf("mihomo redirect listener = %#v", redir)
+	}
+	joined := strings.Join(pc.Rules, "\n")
+	if !strings.Contains(joined, "IN-TYPE,TUN/HTTP/SOCKS4/SOCKS5/REDIR") {
+		t.Fatalf("hybrid capture rule missing REDIR:\n%s", joined)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -20,6 +21,13 @@ const (
 	gatewayDNS6Chain = "SKATE_GATEWAY_DNS6"
 	gatewayFwdChain  = "SKATE_GATEWAY_FWD"
 	gatewayFwd6Chain = "SKATE_GATEWAY_FWD6"
+	// gatewayRedirChain and gatewayRedir6Chain hold the IPv4/IPv6 TCP
+	// REDIRECT rules used by the hybrid gateway path (TCP via redirect
+	// listener, UDP via TUN).
+	gatewayRedirChain  = "SKATE_GATEWAY_REDIR"
+	gatewayRedir6Chain = "SKATE_GATEWAY_REDIR6"
+	// gatewayInChain holds INPUT accepts for DNATed redirect connections.
+	gatewayInChain = "SKATE_GATEWAY_IN"
 
 	procIPv4Forward = "/proc/sys/net/ipv4/ip_forward"
 	procIPv6Forward = "/proc/sys/net/ipv6/conf/all/forwarding"
@@ -119,22 +127,46 @@ func ensureChain(ipt, table, chain string) error {
 	return iptablesRun(ipt, "-t", table, "-F", chain)
 }
 
+// ensureChainKeep creates the chain when missing without flushing an existing
+// one, so IPv4 and IPv6 rules can share the input accept chain.
+func ensureChainKeep(ipt, table, chain string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := runCmd(ctx, ipt, "-t", table, "-S", chain); err == nil {
+		return nil
+	}
+	_, err := runCmd(ctx, ipt, "-t", table, "-N", chain)
+	return err
+}
+
 func cleanupRules(ipt string) {
 	deleteJumps(ipt, "nat", "PREROUTING", gatewayDNSChain)
+	deleteJumps(ipt, "nat", "PREROUTING", gatewayRedirChain)
 	deleteJumps(ipt, "filter", "FORWARD", gatewayFwdChain)
+	deleteJumps(ipt, "filter", "INPUT", gatewayInChain)
 	_ = iptablesRun(ipt, "-t", "nat", "-F", gatewayDNSChain)
 	_ = iptablesRun(ipt, "-t", "nat", "-X", gatewayDNSChain)
+	_ = iptablesRun(ipt, "-t", "nat", "-F", gatewayRedirChain)
+	_ = iptablesRun(ipt, "-t", "nat", "-X", gatewayRedirChain)
 	_ = iptablesRun(ipt, "-t", "filter", "-F", gatewayFwdChain)
 	_ = iptablesRun(ipt, "-t", "filter", "-X", gatewayFwdChain)
+	_ = iptablesRun(ipt, "-t", "filter", "-F", gatewayInChain)
+	_ = iptablesRun(ipt, "-t", "filter", "-X", gatewayInChain)
 }
 
 func cleanupRules6(ipt string) {
 	deleteJumps(ipt, "nat", "PREROUTING", gatewayDNS6Chain)
+	deleteJumps(ipt, "nat", "PREROUTING", gatewayRedir6Chain)
 	deleteJumps(ipt, "filter", "FORWARD", gatewayFwd6Chain)
+	deleteJumps(ipt, "filter", "INPUT", gatewayInChain)
 	_ = iptablesRun(ipt, "-t", "nat", "-F", gatewayDNS6Chain)
 	_ = iptablesRun(ipt, "-t", "nat", "-X", gatewayDNS6Chain)
+	_ = iptablesRun(ipt, "-t", "nat", "-F", gatewayRedir6Chain)
+	_ = iptablesRun(ipt, "-t", "nat", "-X", gatewayRedir6Chain)
 	_ = iptablesRun(ipt, "-t", "filter", "-F", gatewayFwd6Chain)
 	_ = iptablesRun(ipt, "-t", "filter", "-X", gatewayFwd6Chain)
+	_ = iptablesRun(ipt, "-t", "filter", "-F", gatewayInChain)
+	_ = iptablesRun(ipt, "-t", "filter", "-X", gatewayInChain)
 }
 
 func applyRules(ipt string, cfg Config) error {
@@ -167,7 +199,61 @@ func applyRules(ipt string, cfg Config) error {
 			return err
 		}
 	}
+	if cfg.RedirectPort > 0 {
+		if err := applyRedirect4(ipt, cfg); err != nil {
+			return err
+		}
+	}
 	return iptablesRun(ipt, "-t", "filter", "-I", "FORWARD", "1", "-j", gatewayFwdChain)
+}
+
+// applyRedirect4 installs the IPv4 TCP REDIRECT rules of the hybrid gateway
+// path: LAN/container TCP is DNATed to the kernel's local redirect listener
+// instead of being forwarded through the TUN stack, while UDP and DNS keep
+// using TUN. Destinations that resolve to the router itself (addrtype LOCAL)
+// and the gateway exclusion CIDRs (LANs, private/special ranges) are returned
+// untouched. Only traffic arriving on the gateway interfaces is matched, so
+// locally generated connections (including the kernel's own outbound sockets)
+// never loop into the redirect listener.
+func applyRedirect4(ipt string, cfg Config) error {
+	if err := ensureChain(ipt, "nat", gatewayRedirChain); err != nil {
+		return err
+	}
+	if err := iptablesRun(ipt, "-t", "nat", "-A", gatewayRedirChain, "-m", "addrtype", "--dst-type", "LOCAL", "-j", "RETURN"); err != nil {
+		return err
+	}
+	for _, cidr := range cfg.ExcludeCIDRs {
+		if strings.Contains(cidr, ":") {
+			continue
+		}
+		if err := iptablesRun(ipt, "-t", "nat", "-A", gatewayRedirChain, "-d", cidr, "-j", "RETURN"); err != nil {
+			return err
+		}
+	}
+	if err := iptablesRun(ipt, "-t", "nat", "-A", gatewayRedirChain, "-p", "tcp", "--dport", "53", "-j", "RETURN"); err != nil {
+		return err
+	}
+	// REDIRECT rewrites the destination port to the redirect listener; the
+	// original destination stays in conntrack for SO_ORIGINAL_DST.
+	if err := iptablesRun(ipt, "-t", "nat", "-A", gatewayRedirChain, "-p", "tcp", "-j", "REDIRECT", "--to-ports", strconv.Itoa(cfg.RedirectPort)); err != nil {
+		return err
+	}
+	for _, iface := range cfg.Interfaces {
+		if err := iptablesRun(ipt, "-t", "nat", "-A", "PREROUTING", "-i", iface, "-p", "tcp", "-j", gatewayRedirChain); err != nil {
+			return err
+		}
+	}
+	// The DNATed packets are delivered locally and traverse INPUT. fw3's LAN
+	// and docker zones accept DNAT traffic, but the miot input policy drops
+	// everything except a couple of broadcast rules, so explicitly accept the
+	// redirect listener's DNATed connections on the gateway interfaces.
+	if err := ensureChain(ipt, "filter", gatewayInChain); err != nil {
+		return err
+	}
+	if err := iptablesRun(ipt, "-t", "filter", "-A", gatewayInChain, "-p", "tcp", "--dport", strconv.Itoa(cfg.RedirectPort), "-m", "conntrack", "--ctstate", "DNAT", "-j", "ACCEPT"); err != nil {
+		return err
+	}
+	return iptablesRun(ipt, "-t", "filter", "-I", "INPUT", "1", "-j", gatewayInChain)
 }
 
 // applyRules6 mirrors applyRules for IPv6: LAN DNS queries are DNATed to the
@@ -202,7 +288,54 @@ func applyRules6(ipt string, cfg Config) error {
 			return err
 		}
 	}
+	if cfg.RedirectPort > 0 {
+		if err := applyRedirect6(ipt, cfg); err != nil {
+			return err
+		}
+	}
 	return iptablesRun(ipt, "-t", "filter", "-I", "FORWARD", "1", "-j", gatewayFwd6Chain)
+}
+
+// applyRedirect6 mirrors applyRedirect4 for IPv6. The redirect listener is
+// dual-stack, so both families use the same local port.
+func applyRedirect6(ipt string, cfg Config) error {
+	if err := ensureChain(ipt, "nat", gatewayRedir6Chain); err != nil {
+		return err
+	}
+	if err := iptablesRun(ipt, "-t", "nat", "-A", gatewayRedir6Chain, "-m", "addrtype", "--dst-type", "LOCAL", "-j", "RETURN"); err != nil {
+		return err
+	}
+	for _, cidr := range cfg.ExcludeCIDRs {
+		if !strings.Contains(cidr, ":") {
+			continue
+		}
+		if err := iptablesRun(ipt, "-t", "nat", "-A", gatewayRedir6Chain, "-d", cidr, "-j", "RETURN"); err != nil {
+			return err
+		}
+	}
+	if err := iptablesRun(ipt, "-t", "nat", "-A", gatewayRedir6Chain, "-p", "tcp", "--dport", "53", "-j", "RETURN"); err != nil {
+		return err
+	}
+	if err := iptablesRun(ipt, "-t", "nat", "-A", gatewayRedir6Chain, "-p", "tcp", "-j", "REDIRECT", "--to-ports", strconv.Itoa(cfg.RedirectPort)); err != nil {
+		return err
+	}
+	for _, iface := range cfg.Interfaces {
+		if err := iptablesRun(ipt, "-t", "nat", "-A", "PREROUTING", "-i", iface, "-p", "tcp", "-j", gatewayRedir6Chain); err != nil {
+			return err
+		}
+	}
+	if err := ensureChainKeep(ipt, "filter", gatewayInChain); err != nil {
+		return err
+	}
+	if err := iptablesRun(ipt, "-t", "filter", "-A", gatewayInChain, "-p", "tcp", "--dport", strconv.Itoa(cfg.RedirectPort), "-m", "conntrack", "--ctstate", "DNAT", "-j", "ACCEPT"); err != nil {
+		return err
+	}
+	// Insert only when the IPv4 pass did not already add the jump.
+	out, err := iptablesOutput(ipt, "-S", "INPUT")
+	if err == nil && !strings.Contains(out, "-j "+gatewayInChain) {
+		return iptablesRun(ipt, "-t", "filter", "-I", "INPUT", "1", "-j", gatewayInChain)
+	}
+	return nil
 }
 
 func readProcString(path string) (string, bool) {

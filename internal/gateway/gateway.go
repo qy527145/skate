@@ -31,6 +31,11 @@ type Config struct {
 	// DNSIPv6 is the IPv6 address LAN AAAA DNS queries are DNATed to.
 	// Empty disables IPv6 DNS redirection (legacy callers).
 	DNSIPv6 string `json:"dnsIpv6,omitempty"`
+	// RedirectPort enables the hybrid gateway path: LAN/container TCP is
+	// DNATed (REDIRECT) to the kernel's dual-stack redirect inbound instead of
+	// being routed through the TUN stack. UDP and DNS keep using TUN. Zero
+	// disables the redirect path.
+	RedirectPort int `json:"redirectPort,omitempty"`
 }
 
 // Resolved is the effective interface/CIDR list derived from settings.

@@ -282,6 +282,14 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 	if err != nil {
 		return nil, err
 	}
+	gwInfo, err := gatewayInfo(opts, KernelMihomo)
+	if err != nil {
+		return nil, err
+	}
+	redirectTCP := gwInfo != nil && gwInfo.RedirectPort > 0
+	if capture != nil && redirectTCP {
+		capture.Redirect = true
+	}
 	if opts.LogLevel == "" {
 		opts.LogLevel = "warning"
 	}
@@ -554,10 +562,6 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 	res.Final = finalTarget
 	rules = append(rules, "MATCH,"+finalTarget)
 
-	gwInfo, err := gatewayInfo(opts, KernelMihomo)
-	if err != nil {
-		return nil, err
-	}
 	dnsCfg := opts.DNS
 	if opts.TUN && dnsCfg == nil {
 		dnsCfg = &DNSConfig{Preset: "anti-poison"}
@@ -649,17 +653,32 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 			"port":   capture.ReentryPort,
 		})
 	}
+	if redirectTCP {
+		// Hybrid gateway path: LAN/container TCP is redirected here by
+		// iptables instead of going through the TUN stack.
+		listeners = append(listeners, map[string]any{
+			"name":   mihomo.RedirectListenerName,
+			"type":   "redir",
+			"listen": "::",
+			"port":   gwInfo.RedirectPort,
+		})
+	}
 	ruleProviders := buildRuleProviders(opts.RuleSets)
-	// FindProcessMode stays "always" so the 活动连接 page can show and route by
-	// app: mihomo defaults to "strict", which only looks up the process when a
-	// process rule needs it.
+	// Process lookup is only enabled when something actually needs it (a
+	// process rule or a process-scoped capture filter). "strict" lets mihomo
+	// look up processes lazily only when a process rule is matched; "always"
+	// forces a lookup for every connection.
+	findProcessMode := "strict"
+	if strategyNeedsProcess(st.Rules) || captureNeedsProcess(capture) {
+		findProcessMode = "always"
+	}
 	cfg := yamlConfig{
 		MixedPort:          opts.MixedPort,
 		AllowLan:           opts.AllowLan,
 		BindAddress:        bindAddress,
 		Mode:               "rule",
 		LogLevel:           opts.LogLevel,
-		FindProcessMode:    "always",
+		FindProcessMode:    findProcessMode,
 		IPv6:               gwPlan.TUNIPv6 != "",
 		ExternalController: opts.Controller,
 		Secret:             opts.Secret,

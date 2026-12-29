@@ -311,3 +311,32 @@ func RuleSetFilesFor(s model.Strategy, all map[string]RuleSetFile) map[string]Ru
 	}
 	return out
 }
+
+
+// matchNeedsProcess reports whether a match condition can require process
+// information (process name / path / path regex), recursing into logical
+// matches.
+func matchNeedsProcess(m model.Match) bool {
+	switch strings.ToLower(strings.TrimSpace(m.Type)) {
+	case model.MatchProcessName, model.MatchProcessPath, model.MatchProcessPathRegex:
+		return true
+	case model.MatchLogical:
+		for _, sub := range m.Rules {
+			if matchNeedsProcess(sub) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// strategyNeedsProcess reports whether any enabled rule in the strategy needs
+// process information.
+func strategyNeedsProcess(rules []model.Rule) bool {
+	for _, r := range rules {
+		if r.Enabled && matchNeedsProcess(r.Match) {
+			return true
+		}
+	}
+	return false
+}

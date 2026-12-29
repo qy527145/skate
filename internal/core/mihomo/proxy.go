@@ -15,6 +15,9 @@ const (
 	ProbeGroupName = "__skate_probe__"
 	// ProbeListenerName is the mixed listener bound to the probe group.
 	ProbeListenerName = "skate-probe"
+	// RedirectListenerName is the TCP REDIRECT listener used by the gateway
+	// hybrid mode (TCP via iptables REDIRECT, UDP via TUN).
+	RedirectListenerName = "skate-redirect"
 	// DefaultMixedPort is the preferred local mixed port.
 	DefaultMixedPort = 7890
 	// DefaultTestURL is the default URL used for delay and url-test probes.

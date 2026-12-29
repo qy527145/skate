@@ -3,7 +3,6 @@
 package webui
 
 import (
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,8 +21,8 @@ const maxRPCBody = 64 << 20
 
 // Config configures the web handler.
 type Config struct {
-	// Password enables HTTP Basic auth when non-empty. Any username is
-	// accepted; only the password is checked.
+	// Password is deprecated and ignored: the web console no longer uses HTTP
+	// Basic auth (home LAN deployment). Kept so existing call sites compile.
 	Password string
 	// Assets overrides the embedded frontend (useful for local development
 	// with --assets-dir).
@@ -33,7 +32,6 @@ type Config struct {
 type server struct {
 	registry *Registry
 	assets   fs.FS
-	password string
 }
 
 // New builds the HTTP handler for the web host.
@@ -46,7 +44,7 @@ func New(core *app.Core, cfg Config) (http.Handler, error) {
 	if assets == nil {
 		assets = EmbeddedAssets()
 	}
-	s := &server{registry: reg, assets: assets, password: cfg.Password}
+	s := &server{registry: reg, assets: assets}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/rpc", s.handleRPC)
 	mux.HandleFunc("/api/rpc/stream", s.handleStream)
@@ -54,22 +52,7 @@ func New(core *app.Core, cfg Config) (http.Handler, error) {
 		http.NotFound(w, r)
 	})
 	mux.HandleFunc("/", s.handleStatic)
-	return s.withAuth(mux), nil
-}
-
-func (s *server) withAuth(next http.Handler) http.Handler {
-	if s.password == "" {
-		return next
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, pass, ok := r.BasicAuth()
-		if !ok || subtle.ConstantTimeCompare([]byte(pass), []byte(s.password)) != 1 {
-			w.Header().Set("WWW-Authenticate", `Basic realm="skate", charset="UTF-8"`)
-			http.Error(w, "需要登录", http.StatusUnauthorized)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+	return mux, nil
 }
 
 func sameOrigin(r *http.Request) bool {

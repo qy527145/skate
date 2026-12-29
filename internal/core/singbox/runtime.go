@@ -36,6 +36,10 @@ const (
 	MixedInboundTag = "mixed-in"
 	// TunInboundTag is the tag of the optional TUN inbound.
 	TunInboundTag = "tun-in"
+	// RedirectInboundTag is the tag of the TCP REDIRECT inbound used by
+	// the gateway hybrid mode (TCP via iptables REDIRECT, UDP via TUN).
+	// The listener is dual-stack (::) so it serves both IPv4 and IPv6.
+	RedirectInboundTag = "redirect-in"
 	// DefaultMixedPort is the preferred local mixed port.
 	DefaultMixedPort = 7890
 	// DefaultTestURL is the default URL used for delay and url-test probes.

@@ -151,30 +151,22 @@ func TestStreamHTTP(t *testing.T) {
 	}
 }
 
-func TestAuthAndOrigin(t *testing.T) {
+func TestOriginAndContentType(t *testing.T) {
 	core := testCore(t)
-	h, _ := New(core, Config{Password: "secret"})
+	h, _ := New(core, Config{})
 
+	// The web console is intentionally unauthenticated on the home LAN; the
+	// RPC endpoint still rejects cross-origin requests and bad content types.
 	req := httptest.NewRequest(http.MethodPost, "/api/rpc", strings.NewReader(`{"method":"AppService.Info","args":[]}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("unauthorized status = %d", rec.Code)
-	}
-
-	req = httptest.NewRequest(http.MethodPost, "/api/rpc", strings.NewReader(`{"method":"AppService.Info","args":[]}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.SetBasicAuth("skate", "secret")
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("authorized status = %d", rec.Code)
+		t.Fatalf("plain rpc status = %d", rec.Code)
 	}
 
 	req = httptest.NewRequest(http.MethodPost, "/api/rpc", strings.NewReader(`{"method":"AppService.Info","args":[]}`))
 	req.Header.Set("Content-Type", "text/plain")
-	req.SetBasicAuth("skate", "secret")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnsupportedMediaType {
@@ -184,7 +176,6 @@ func TestAuthAndOrigin(t *testing.T) {
 	req = httptest.NewRequest(http.MethodPost, "/api/rpc", strings.NewReader(`{"method":"AppService.Info","args":[]}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", "http://evil.example")
-	req.SetBasicAuth("skate", "secret")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
