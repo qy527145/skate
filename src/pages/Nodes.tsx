@@ -393,16 +393,17 @@ export function Nodes() {
           );
           const res = await NodesService.importLinks(text);
           const fresh = new Set(
-            res.nodes
+            (res.nodes ?? [])
               .map((n) => n.fingerprint ?? "")
               .filter((fp) => fp !== "" && !existing.has(fp)),
           );
+          const failed = (res.errors ?? []).length;
           if (fresh.size > 0) await reload();
           if (fresh.size === 0) {
             setNotice(tRef.current("剪贴板中的节点已存在，未新增"));
-          } else if (res.errors.length > 0) {
+          } else if (failed > 0) {
             setNotice(
-              tRef.current("已粘贴导入 {n} 个节点，{failed} 条无效", { n: fresh.size, failed: res.errors.length }),
+              tRef.current("已粘贴导入 {n} 个节点，{failed} 条无效", { n: fresh.size, failed }),
             );
           } else {
             setNotice(tRef.current("已粘贴导入 {n} 个节点", { n: fresh.size }));

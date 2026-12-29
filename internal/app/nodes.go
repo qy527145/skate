@@ -120,10 +120,23 @@ func (s *NodesService) clearPreview() {
 // NewNodesService binds a NodesService to core.
 func NewNodesService(core *Core) *NodesService { return &NodesService{core: core} }
 
+// normalizePreview replaces nil node/error slices with empty ones so the JSON
+// encoding always uses [] instead of null. The web frontend reads
+// preview.errors.length directly; a null array crashes the whole page.
+func normalizePreview(res PreviewResult) PreviewResult {
+	if res.Nodes == nil {
+		res.Nodes = []node.Node{}
+	}
+	if res.Errors == nil {
+		res.Errors = []node.ParseError{}
+	}
+	return res
+}
+
 // PreviewLinks parses pasted share links without saving them.
 func (s *NodesService) PreviewLinks(text string) PreviewResult {
 	res := node.ParseLinks(text)
-	return PreviewResult{Format: "links", Nodes: res.Nodes, Errors: res.Errors}
+	return normalizePreview(PreviewResult{Format: "links", Nodes: res.Nodes, Errors: res.Errors})
 }
 
 // PreviewSubscriptionBody parses subscription content without saving it.
@@ -132,7 +145,7 @@ func (s *NodesService) PreviewSubscriptionBody(body string) (PreviewResult, erro
 	if err != nil {
 		return PreviewResult{}, err
 	}
-	return PreviewResult{Format: format, Nodes: res.Nodes, Errors: res.Errors}, nil
+	return normalizePreview(PreviewResult{Format: format, Nodes: res.Nodes, Errors: res.Errors}), nil
 }
 
 // fetchOptions resolves the transport options (timeout and optional local
@@ -260,13 +273,13 @@ func (s *NodesService) PreviewSubscription(rawURL, userAgent string, useProxy bo
 		nodes:             parsed.nodes,
 		at:                time.Now(),
 	})
-	return PreviewResult{
+	return normalizePreview(PreviewResult{
 		Format:    parsed.format,
 		Nodes:     parsed.nodes,
 		Errors:    parsed.errors,
 		Info:      parsed.info,
 		UserAgent: parsed.userAgent,
-	}, nil
+	}), nil
 }
 
 // ListSubscriptions returns all saved subscriptions with node counts.
@@ -655,7 +668,7 @@ func (s *NodesService) ImportLinks(text string) (PreviewResult, error) {
 		return PreviewResult{}, err
 	}
 	s.reloadAfterNodeChange()
-	return PreviewResult{Format: "links", Nodes: res.Nodes, Errors: res.Errors}, nil
+	return normalizePreview(PreviewResult{Format: "links", Nodes: res.Nodes, Errors: res.Errors}), nil
 }
 
 // AddNodeRequest is the typed form used by the manual add-node dialog. Only

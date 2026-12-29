@@ -208,7 +208,14 @@ export function ImportDialog({
         tab === "subscription"
           ? await NodesService.previewSubscription(subUrl.trim(), ua.trim(), useProxy)
           : await NodesService.previewLinks(links);
-      setPreview(res);
+      // Guard against a null array from older servers: rendering
+      // `preview.errors.length` on null would unmount the whole page.
+      setPreview({
+        ...res,
+        nodes: res.nodes ?? [],
+        errors: res.errors ?? [],
+        info: res.info ?? { upload: 0, download: 0, total: 0, expire: 0 },
+      });
     } catch (e) {
       setError(errorMessage(e));
       setPreview(null);
