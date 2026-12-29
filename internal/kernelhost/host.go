@@ -20,6 +20,7 @@ import (
 	"skate/internal/compiler"
 	"skate/internal/core/mihomo"
 	"skate/internal/core/singbox"
+	"skate/internal/gateway"
 )
 
 type hostRuntime interface {
@@ -40,6 +41,26 @@ type hostState struct {
 	running  bool
 	dnsMu    sync.Mutex
 	dnsRelay *systemDNSRelay
+	gwMu     sync.Mutex
+	gw       *gateway.Manager
+}
+
+func (s *hostState) applyGateway(statePath string, cfg gateway.Config) error {
+	s.gwMu.Lock()
+	defer s.gwMu.Unlock()
+	if s.gw == nil {
+		s.gw = gateway.New(statePath)
+	}
+	return s.gw.Apply(cfg)
+}
+
+func (s *hostState) stopGateway() error {
+	s.gwMu.Lock()
+	defer s.gwMu.Unlock()
+	if s.gw == nil {
+		return nil
+	}
+	return s.gw.Stop()
 }
 
 // reload applies cfg. A non-empty kernel/homeDir switches the helper to that
@@ -101,6 +122,7 @@ func (s *hostState) stopKernel() error {
 }
 
 func (s *hostState) close() {
+	_ = s.stopGateway()
 	_ = s.stopKernel()
 }
 
@@ -342,6 +364,21 @@ func serveControl(ln net.Listener, state *hostState, spec Spec, stopCh chan<- st
 			case "system-dns-off":
 				state.disableSystemDNS()
 				writeControlResponse(c, nil)
+			case "gateway-on":
+				if req.Gateway == nil {
+					writeControlResponse(c, errors.New("缺少网关配置"))
+					return
+				}
+				if err := state.applyGateway(req.GatewayStatePath, *req.Gateway); err != nil {
+					log.Printf("配置局域网网关失败：%v", err)
+				}
+				writeControlResponse(c, err)
+			case "gateway-off":
+				err := state.stopGateway()
+				if err != nil {
+					log.Printf("清理局域网网关规则失败：%v", err)
+				}
+				writeControlResponse(c, err)
 			case "stop-kernel":
 				wasRunning := state.running
 				err := state.stopKernel()

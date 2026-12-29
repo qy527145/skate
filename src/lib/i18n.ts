@@ -1222,8 +1222,8 @@ const EN: Record<string, string> = {
   "• 使用了证书固定（pinning）的应用会因证书校验失败而无法访问；把它加到上方「排除抓包」，或在「活动连接」页的「抓包」菜单中把它排除。":
     "• Apps using certificate pinning will fail certificate validation; add them to “Exclude from capture” above, or exclude them from the Capture menu on the Active connections page.",
   "局域网网关模式（路由器透明代理）": "LAN gateway mode (router transparent proxy)",
-  "接管局域网设备、路由器本机与本地容器（Docker 等）的全部流量，局域网设备之间与容器访问局域网保持直连；基于 TUN + 系统防火墙（Linux iptables / macOS pf），无需 TPROXY，需要以 root 权限运行。开启时自动启用 TUN。":
-    "Takes over all traffic from LAN devices, the router itself and local containers (Docker, etc.); LAN-to-LAN and container-to-LAN traffic stays direct. Uses TUN + system firewall (Linux iptables / macOS pf), no TPROXY required, must run as root. TUN is enabled automatically when turned on.",
+  "接管局域网设备、路由器本机与本地容器（Docker 等）的全部流量，局域网设备之间与容器访问局域网保持直连；基于 TUN + 系统防火墙（Linux iptables / macOS pf），无需 TPROXY，需要管理员权限（桌面端会请求系统提权）。开启时自动启用 TUN。":
+    "Takes over all traffic from LAN devices, the router itself and local containers (Docker, etc.); LAN-to-LAN and container-to-LAN traffic stays direct. Uses TUN + system firewall (Linux iptables / macOS pf), no TPROXY required, requires administrator privileges (the desktop app asks the system to elevate). TUN is enabled automatically when turned on.",
   "接管局域网设备、路由器本机与本地容器（Docker 等）的全部流量，局域网设备之间与容器访问局域网保持直连；基于 TUN + iptables，无需 TPROXY，需要以 root 权限运行。开启时自动启用 TUN。":
     "Route all traffic from LAN devices, the router itself and local containers (Docker, etc.) transparently with TUN + iptables, no TPROXY required; LAN-to-LAN and container-to-LAN traffic stays direct. Requires root. Enabling it also enables TUN.",
   "局域网网关模式": "LAN gateway mode",

@@ -1107,7 +1107,7 @@ export function Settings({
                   <ToggleRow
                     icon="wifi"
                     title={t("局域网网关模式（路由器透明代理）")}
-                    description={t("接管局域网设备、路由器本机与本地容器（Docker 等）的全部流量，局域网设备之间与容器访问局域网保持直连；基于 TUN + 系统防火墙（Linux iptables / macOS pf），无需 TPROXY，需要以 root 权限运行。开启时自动启用 TUN。")}
+                    description={t("接管局域网设备、路由器本机与本地容器（Docker 等）的全部流量，局域网设备之间与容器访问局域网保持直连；基于 TUN + 系统防火墙（Linux iptables / macOS pf），无需 TPROXY，需要管理员权限（桌面端会请求系统提权）。开启时自动启用 TUN。")}
                   >
                     <Toggle
                       checked={form.gatewayMode}

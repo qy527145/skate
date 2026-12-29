@@ -6,17 +6,21 @@ import (
 	"fmt"
 	"net"
 	"time"
+
+	"skate/internal/gateway"
 )
 
 type controlRequest struct {
-	Secret           string `json:"secret"`
-	Cmd              string `json:"cmd"`
-	ConfigPath       string `json:"configPath,omitempty"`
-	ControllerAddr   string `json:"controllerAddr,omitempty"`
-	ControllerSecret string `json:"controllerSecret,omitempty"`
-	Kernel           string `json:"kernel,omitempty"`
-	HomeDir          string `json:"homeDir,omitempty"`
-	Port             int    `json:"port,omitempty"`
+	Secret           string          `json:"secret"`
+	Cmd              string          `json:"cmd"`
+	ConfigPath       string          `json:"configPath,omitempty"`
+	ControllerAddr   string          `json:"controllerAddr,omitempty"`
+	ControllerSecret string          `json:"controllerSecret,omitempty"`
+	Kernel           string          `json:"kernel,omitempty"`
+	HomeDir          string          `json:"homeDir,omitempty"`
+	Port             int             `json:"port,omitempty"`
+	Gateway          *gateway.Config `json:"gateway,omitempty"`
+	GatewayStatePath string          `json:"gatewayStatePath,omitempty"`
 }
 
 type controlResponse struct {
@@ -129,4 +133,20 @@ func SetSystemDNS(addr, secret, controllerAddr, controllerSecret string) error {
 // ClearSystemDNS asks the root helper to restore the original system DNS.
 func ClearSystemDNS(addr, secret string) error {
 	return SendControl(addr, secret, "system-dns-off", "", 10*time.Second)
+}
+
+// ApplyGateway asks the root helper to install the LAN gateway firewall and
+// forwarding rules around the running kernel's TUN device.
+func ApplyGateway(addr, secret, statePath string, cfg gateway.Config) error {
+	return sendControlRequest(addr, controlRequest{
+		Secret:           secret,
+		Cmd:              "gateway-on",
+		Gateway:          &cfg,
+		GatewayStatePath: statePath,
+	}, 30*time.Second)
+}
+
+// ClearGateway asks the root helper to remove the LAN gateway rules.
+func ClearGateway(addr, secret string) error {
+	return SendControl(addr, secret, "gateway-off", "", 30*time.Second)
 }

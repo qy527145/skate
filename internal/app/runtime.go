@@ -441,7 +441,9 @@ func lanIPv4() string {
 func (r *runtimeManager) desiredBackend() string {
 	if !IsElevated() {
 		kernel := r.core.kernelSetting()
-		if r.core.tunSetting() {
+		if r.core.tunSetting() || r.core.gatewaySetting() {
+			// Gateway mode always forces TUN, so it needs the elevated helper
+			// just like TUN mode does.
 			return backendHelper
 		}
 		// Keep using an already-authorized helper even when TUN is off, the
@@ -741,9 +743,6 @@ func (r *runtimeManager) gatewayCompileOptions() (*compiler.GatewayConfig, error
 	if !gateway.Supported() {
 		return nil, errors.New("局域网网关模式仅支持 Linux 与 macOS")
 	}
-	if !IsElevated() {
-		return nil, errors.New("局域网网关模式需要以 root 权限运行（路由器上请用 root 或 systemd 启动）")
-	}
 	resolved, err := gateway.Resolve(
 		compiler.SplitList(r.core.getSetting(settingGatewayInterfaces, "")),
 		compiler.SplitList(r.core.getSetting(settingGatewayLanCidrs, "")),
@@ -778,11 +777,7 @@ func (r *runtimeManager) applyGateway(plan *compiler.Result) error {
 	if plan == nil || plan.Gateway == nil {
 		return nil
 	}
-	mgr := r.core.gatewayManager()
-	if mgr == nil {
-		return errors.New("局域网网关管理器未初始化")
-	}
-	return mgr.Apply(gateway.Config{
+	cfg := gateway.Config{
 		Interfaces:   plan.Gateway.Interfaces,
 		ExcludeCIDRs: plan.Gateway.ExcludeCIDRs,
 		TUNName:      plan.Gateway.TUNName,
@@ -790,10 +785,26 @@ func (r *runtimeManager) applyGateway(plan *compiler.Result) error {
 		TUNIPv6:      plan.Gateway.TUNIPv6,
 		DNSIPv4:      plan.Gateway.DNSIPv4,
 		DNSIPv6:      plan.Gateway.DNSIPv6,
-	})
+	}
+	// When TUN runs in the elevated helper (non-root desktop app), gateway
+	// rules must be installed by that root process as well.
+	if h, ok := r.runtimePtr().(*helperRuntime); ok && h.ProcAlive() {
+		return h.ApplyGateway(cfg)
+	}
+	mgr := r.core.gatewayManager()
+	if mgr == nil {
+		return errors.New("局域网网关管理器未初始化")
+	}
+	return mgr.Apply(cfg)
 }
 
 func (r *runtimeManager) stopGateway() {
+	if h, ok := r.runtimePtr().(*helperRuntime); ok && h.ProcAlive() {
+		if err := h.ClearGateway(); err != nil && r.core.logs != nil {
+			r.core.logs.app("warn", "清理局域网网关规则失败：%v", err)
+		}
+		return
+	}
 	mgr := r.core.gatewayManager()
 	if mgr == nil {
 		return
@@ -2383,9 +2394,6 @@ func (r *runtimeManager) setGateway(enabled bool, interfaces, cidrs string) (Run
 	if enabled {
 		if !gateway.Supported() {
 			return r.status(), errors.New("局域网网关模式仅支持 Linux 与 macOS")
-		}
-		if !IsElevated() {
-			return r.status(), errors.New("局域网网关模式需要以 root 权限运行（路由器上请用 root 或 systemd 启动）")
 		}
 		if _, err := gateway.Resolve(compiler.SplitList(interfaces), compiler.SplitList(cidrs)); err != nil {
 			return r.status(), fmt.Errorf("网关模式配置无效：%w", err)

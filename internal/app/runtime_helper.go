@@ -19,6 +19,7 @@ import (
 	"skate/internal/core/clashapi"
 	"skate/internal/core/mihomo"
 	"skate/internal/core/singbox"
+	"skate/internal/gateway"
 	"skate/internal/kernelhost"
 )
 
@@ -589,6 +590,30 @@ func (h *helperRuntime) ProcAlive() bool {
 		return false
 	}
 	return kernelhost.Ping(h.controlAddr, h.controlSecret, 300*time.Millisecond) == nil
+}
+
+// ApplyGateway asks the root helper to install LAN gateway firewall and
+// forwarding rules around the kernel's TUN device.
+func (h *helperRuntime) ApplyGateway(cfg gateway.Config) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.proc != nil && h.proc.Exited() {
+		return errors.New("内核辅助进程已退出")
+	}
+	if err := h.waitControlUpLocked(h.proc); err != nil {
+		return err
+	}
+	return kernelhost.ApplyGateway(h.controlAddr, h.controlSecret, filepath.Join(h.dataDir, "gateway.json"), cfg)
+}
+
+// ClearGateway asks the root helper to remove LAN gateway rules.
+func (h *helperRuntime) ClearGateway() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.controlAddr == "" || (h.proc != nil && h.proc.Exited()) {
+		return nil
+	}
+	return kernelhost.ClearGateway(h.controlAddr, h.controlSecret)
 }
 
 // FlushDNSCache asks the root helper to flush the system DNS cache.

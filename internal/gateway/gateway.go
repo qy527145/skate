@@ -19,17 +19,17 @@ import (
 
 // Config describes the runtime gateway setup for one running kernel.
 type Config struct {
-	Interfaces   []string
-	ExcludeCIDRs []string
-	TUNName      string
+	Interfaces   []string `json:"interfaces,omitempty"`
+	ExcludeCIDRs []string `json:"excludeCidrs,omitempty"`
+	TUNName      string   `json:"tunName,omitempty"`
 	// TUNIPv4/TUNIPv6 are the addresses assigned to the TUN device. macOS
 	// discovers the auto-named utun interface through them.
-	TUNIPv4 string
-	TUNIPv6 string
-	DNSIPv4 string
+	TUNIPv4 string `json:"tunIpv4,omitempty"`
+	TUNIPv6 string `json:"tunIpv6,omitempty"`
+	DNSIPv4 string `json:"dnsIpv4,omitempty"`
 	// DNSIPv6 is the IPv6 address LAN AAAA DNS queries are DNATed to.
 	// Empty disables IPv6 DNS redirection (legacy callers).
-	DNSIPv6 string
+	DNSIPv6 string `json:"dnsIpv6,omitempty"`
 }
 
 // Resolved is the effective interface/CIDR list derived from settings.

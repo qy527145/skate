@@ -131,6 +131,13 @@ func enableForwardingDarwin(statePath string, ipv6 bool) error {
 			}
 		}
 	}
+	// Release a pf enable token left behind by an earlier run that was not
+	// cleaned up (for example a killed helper process) before taking a new one.
+	if st.PFToken != "" {
+		flushPFAnchor()
+		_ = releasePFToken(st.PFToken)
+		st.PFToken = ""
+	}
 	if err := saveDarwinState(statePath, st); err != nil {
 		return err
 	}
