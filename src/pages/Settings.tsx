@@ -1118,7 +1118,7 @@ export function Settings({
                   </ToggleRow>
                   {form.gatewayMode && (
                     <div className="grid gap-3 px-4 py-4 sm:grid-cols-2">
-                      <Field label={t("局域网接口")} hint={t("逗号分隔，例如 br-lan, docker0；留空自动识别局域网接口与容器网桥（docker0、br-*、virbr* 等）。")}>
+                      <Field label={t("局域网接口")} hint={t("逗号分隔，例如 br-lan, docker0；留空自动识别局域网接口与容器网桥（docker0、br-*、virbr* 等），单网口旁路由会自动使用默认出口接口。")}>
                         <input
                           className={inputCls}
                           value={form.gatewayInterfaces}
