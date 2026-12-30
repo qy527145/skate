@@ -27,11 +27,16 @@ type Config struct {
 	// Assets overrides the embedded frontend (useful for local development
 	// with --assets-dir).
 	Assets fs.FS
+	// DataDir holds web-auth.json (the hashed admin password). When empty the
+	// password only lives in memory for the lifetime of the handler.
+	DataDir string
 }
 
 type server struct {
 	registry *Registry
 	assets   fs.FS
+	core     *app.Core
+	auth     *authService
 }
 
 // New builds the HTTP handler for the web host.
@@ -44,8 +49,17 @@ func New(core *app.Core, cfg Config) (http.Handler, error) {
 	if assets == nil {
 		assets = EmbeddedAssets()
 	}
-	s := &server{registry: reg, assets: assets}
+	auth, err := newAuthService(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	s := &server{registry: reg, assets: assets, core: core, auth: auth}
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/auth/status", s.handleAuthStatus)
+	mux.HandleFunc("/api/auth/setup", s.handleAuthSetup)
+	mux.HandleFunc("/api/auth/login", s.handleAuthLogin)
+	mux.HandleFunc("/api/auth/logout", s.handleAuthLogout)
+	mux.HandleFunc("/api/auth/password", s.handleAuthPassword)
 	mux.HandleFunc("/api/rpc", s.handleRPC)
 	mux.HandleFunc("/api/rpc/stream", s.handleStream)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +99,7 @@ type rpcRequest struct {
 type rpcResponse struct {
 	Result any    `json:"result"`
 	Error  string `json:"error,omitempty"`
+	Code   string `json:"code,omitempty"`
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -123,6 +138,9 @@ func (s *server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !requireJSONContentType(w, r) {
+		return
+	}
+	if !s.requireAuth(w, r) {
 		return
 	}
 	req, ok := decodeRPCRequest(w, r)
@@ -199,6 +217,9 @@ func (s *server) handleStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !requireJSONContentType(w, r) {
+		return
+	}
+	if !s.requireAuth(w, r) {
 		return
 	}
 	req, ok := decodeRPCRequest(w, r)

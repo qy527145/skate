@@ -20,7 +20,6 @@ const EN: Record<string, string> = {
   // Navigation & shell
   "总览": "Overview",
   "节点": "Nodes",
-  "路由策略": "Routing strategies",
   "路由策略决定流量走哪个出口：规则从上到下匹配，命中的第一条决定去向；没命中就走默认出口。":
     "Routing strategies decide which exit traffic uses: rules match top to bottom, the first match wins, otherwise the default exit applies.",
   "路由策略库": "Routing strategy library",
@@ -41,8 +40,6 @@ const EN: Record<string, string> = {
   "刷新": "Refresh",
   "启用": "Enable",
   "停用": "Disable",
-  "复制": "Copy",
-  "已复制": "Copied",
 
   // Dashboard
   "代理状态、当前路由策略与出口一目了然。": "Proxy status, active strategy and exit at a glance.",
@@ -772,7 +769,6 @@ const EN: Record<string, string> = {
   "代理未运行": "Proxy stopped",
   "前往总览": "Go to Overview",
   "数据仅保存在本机": "Data stays on this device",
-  "本地代理控制台": "Local proxy console",
   "代理组：": "Proxy group: ",
   "引用 {groups} 个代理组 · {rules} 条规则": "{groups} groups · {rules} rules",
   "路由策略只负责路由规则与默认出口；代理组在「代理组」页独立管理，规则里可以直接选择任一代理组作为出口。": "Strategies only define routing rules and the final exit; proxy groups are managed on the Groups page and any group can be picked as a rule exit.",
@@ -1258,7 +1254,66 @@ const EN: Record<string, string> = {
   "局域网网关模式已开启并生效": "LAN gateway mode enabled and active",
   "局域网网关模式已关闭": "LAN gateway mode disabled",
   "局域网网关模式已保存，开启代理后生效": "LAN gateway mode saved; it takes effect when the proxy starts",
+  // Auth & web access
+  "设置管理密码": "Set admin password",
+  "首次使用 Web 控制台，请先设置一个管理密码。之后每次访问都需要用它登录。":
+    "Welcome to the web console. Set an admin password first; you will use it to sign in on every visit.",
+  "请输入管理密码，登录后即可管理代理与路由。": "Enter the admin password to manage proxies and routing.",
+  "管理密码": "Admin password",
+  "至少 6 位字符": "At least 6 characters",
+  "请输入管理密码": "Enter the admin password",
+  "确认密码": "Confirm password",
+  "再次输入管理密码": "Re-enter the admin password",
+  "两次输入一致": "Passwords match",
+  "设置并登录": "Set & sign in",
+  "设置中…": "Saving…",
+  "登录": "Sign in",
+  "登录中…": "Signing in…",
+  "欢迎回来": "Welcome back",
+  "忘记密码？": "Forgot password?",
+  "管理密码至少需要 6 位字符": "Admin password must be at least 6 characters",
+  "两次输入的密码不一致": "Passwords do not match",
+  "操作失败，请重试": "Something went wrong, please try again",
+  "隐藏密码": "Hide password",
+  "显示密码": "Show password",
+  "在运行 skate 服务端的机器上执行以下命令清除密码，重启服务后刷新本页即可重新设置。":
+    "Run the following command on the machine hosting skate to clear the password, then restart the service and refresh this page to set a new one.",
+  "忘记密码时，可在运行服务端的机器上执行以下命令重置，然后重新设置。":
+    "If you forget the password, run the command below on the server to reset it, then set a new one.",
+  "复制": "Copy",
+  "已复制": "Copied",
+  "本地代理控制台": "Local proxy console",
+  "仅本地与服务端校验，凭据加密保存": "Verified locally and server-side, credentials hashed",
+  "把网络交给自己掌控": "Take control of your network",
+  "代理、分流、抓包与改写，一个干净的控制台全部搞定。":
+    "Proxying, routing, capture and rewriting — all in one clean console.",
+  "节点与订阅": "Nodes & subscriptions",
+  "多协议节点统一管理，订阅自动刷新、批量测速与选择。":
+    "Manage multi-protocol nodes with auto-refreshing subscriptions and batch latency tests.",
+  "路由策略": "Routing strategies",
+  "可视化编辑分组与规则，随时测试每个域名会走哪条出口。":
+    "Edit groups and rules visually and test which exit any domain takes.",
+  "实时观测": "Live observability",
+  "流量速率、活动连接、抓包与响应改写，一屏掌控。":
+    "Traffic rates, active connections, capture and response rewriting in one view.",
+  "Web 控制台": "Web console",
+  "本地优先": "local-first",
+  "Web 访问": "Web access",
+  "管理 Web 控制台的登录密码。忘记密码可在服务端执行 skate serve --reset-password 重置。":
+    "Manage the web console login password. If forgotten, reset it on the server with skate serve --reset-password.",
+  "退出登录": "Sign out",
+  "当前密码": "Current password",
+  "当前管理密码": "Current admin password",
+  "新密码": "New password",
+  "确认新密码": "Confirm new password",
+  "再次输入新密码": "Re-enter new password",
+  "修改密码": "Change password",
+  "修改密码后，其他设备上的登录会话会立即失效。":
+    "Changing the password immediately signs out sessions on other devices.",
+  "管理密码已更新，其他设备上的登录已失效": "Admin password updated; other sessions have been signed out",
+  "请输入当前密码": "Enter the current password",
 };
+
 
 export function translate(lang: Lang, zh: string, params?: Record<string, string | number>): string {
   let out = lang === "en" ? (EN[zh] ?? zh) : zh;

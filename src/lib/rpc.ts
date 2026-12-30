@@ -27,6 +27,17 @@ export function isDesktopRuntime(): boolean {
   return isMyGo();
 }
 
+let unauthorizedListener: (() => void) | null = null;
+
+/**
+ * Registers the callback fired when a browser RPC call gets HTTP 401, so the
+ * app can return to the login screen. Only one listener (the app shell) is
+ * expected.
+ */
+export function onUnauthorized(listener: (() => void) | null): void {
+  unauthorizedListener = listener;
+}
+
 export class Channel<T = unknown> implements AsyncIterable<T> {
   onmessage: ((value: T) => void) | null = null;
   onclose: (() => void) | null = null;
@@ -201,6 +212,10 @@ async function webUnaryCall(method: string, body: string, signal: AbortSignal): 
     credentials: "same-origin",
     cache: "no-store",
   });
+  if (res.status === 401) {
+    unauthorizedListener?.();
+    throw callError("需要登录");
+  }
   if (!res.ok) throw await rpcError(res);
   const data = (await res.json()) as { result?: unknown; error?: string };
   if (data.error) throw callError(data.error);
@@ -220,6 +235,10 @@ async function webStreamCall(
     credentials: "same-origin",
     cache: "no-store",
   });
+  if (res.status === 401) {
+    unauthorizedListener?.();
+    throw callError("需要登录");
+  }
   if (!res.ok) throw await rpcError(res);
   if (!res.body) throw callError("响应没有内容");
 

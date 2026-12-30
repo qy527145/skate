@@ -36,6 +36,7 @@ import {
   smallBtnCls,
   type Tone,
 } from "../components/ui";
+import { AuthService } from "../lib/auth";
 import { errorMessage, formatBytes } from "../lib/format";
 import { useT, type Lang } from "../lib/i18n";
 import { updatePercent, useUpdateStore } from "../lib/update";
@@ -226,6 +227,7 @@ const SETTINGS_SECTIONS = [
   ["settings-sub", "订阅"],
   ["settings-data", "数据"],
   ["settings-logs", "内核日志"],
+  ["settings-web", "Web 访问"],
   ["settings-about", "关于"],
 ] as const;
 
@@ -879,6 +881,43 @@ export function Settings({
     }
   };
 
+  const saveWebPassword = async () => {
+    setError(null);
+    if (!webPwCurrent) {
+      setError(t("请输入当前密码"));
+      return;
+    }
+    if (webPwNew.length < 6) {
+      setError(t("管理密码至少需要 6 位字符"));
+      return;
+    }
+    if (webPwNew !== webPwConfirm) {
+      setError(t("两次输入的密码不一致"));
+      return;
+    }
+    setWebPwBusy(true);
+    try {
+      await AuthService.changePassword(webPwCurrent, webPwNew);
+      setWebPwCurrent("");
+      setWebPwNew("");
+      setWebPwConfirm("");
+      setNotice(t("管理密码已更新，其他设备上的登录已失效"));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setWebPwBusy(false);
+    }
+  };
+
+  const logoutWeb = async () => {
+    try {
+      await AuthService.logout();
+    } catch {
+      // Ignore: reloading still lands on the gate.
+    }
+    window.location.reload();
+  };
+
   const copyLogs = async () => {
     if (logExport == null) return;
     try {
@@ -894,6 +933,13 @@ export function Settings({
     [logs, logLevel],
   );
 
+  const [webPwCurrent, setWebPwCurrent] = useState("");
+  const [webPwNew, setWebPwNew] = useState("");
+  const [webPwConfirm, setWebPwConfirm] = useState("");
+  const [webPwBusy, setWebPwBusy] = useState(false);
+  const visibleSections = serverMode
+    ? SETTINGS_SECTIONS
+    : SETTINGS_SECTIONS.filter(([id]) => id !== "settings-web");
   const [activeSection, setActiveSection] = useState<string>(SETTINGS_SECTIONS[0][0]);
   useEffect(() => {
     const onScroll = () => {
@@ -947,7 +993,7 @@ export function Settings({
         className="sticky top-0 z-20 -mx-4 mb-4 border-b border-line bg-bg/95 px-4 py-2.5 backdrop-blur sm:-mx-8 sm:px-8"
       >
         <div className="flex flex-wrap gap-1.5">
-          {SETTINGS_SECTIONS.map(([id, label]) => {
+          {visibleSections.map(([id, label]) => {
             const active = activeSection === id;
             return (
               <button
@@ -1654,6 +1700,72 @@ export function Settings({
               )}
             </div>
           </Card>
+
+          {serverMode && (
+            <Card
+              id="settings-web"
+              className="scroll-mt-24"
+              icon={cardIcon("lock")}
+              title={t("Web 访问")}
+              subtitle={t("管理 Web 控制台的登录密码。忘记密码可在服务端执行 skate serve --reset-password 重置。")}
+              actions={
+                <button type="button" onClick={() => void logoutWeb()} className={dangerBtnCls}>
+                  <Icon name="logout" className="size-3.5" />
+                  {t("退出登录")}
+                </button>
+              }
+            >
+              <div className="grid gap-4 sm:grid-cols-3">
+                <Field label={t("当前密码")}>
+                  <input
+                    type="password"
+                    value={webPwCurrent}
+                    autoComplete="current-password"
+                    onChange={(e) => setWebPwCurrent(e.target.value)}
+                    className={inputCls}
+                    placeholder={t("当前管理密码")}
+                    disabled={webPwBusy}
+                  />
+                </Field>
+                <Field label={t("新密码")}>
+                  <input
+                    type="password"
+                    value={webPwNew}
+                    autoComplete="new-password"
+                    onChange={(e) => setWebPwNew(e.target.value)}
+                    className={inputCls}
+                    placeholder={t("至少 6 位字符")}
+                    disabled={webPwBusy}
+                  />
+                </Field>
+                <Field label={t("确认新密码")}>
+                  <input
+                    type="password"
+                    value={webPwConfirm}
+                    autoComplete="new-password"
+                    onChange={(e) => setWebPwConfirm(e.target.value)}
+                    className={inputCls}
+                    placeholder={t("再次输入新密码")}
+                    disabled={webPwBusy}
+                  />
+                </Field>
+              </div>
+              <div className="mt-4 flex items-center justify-between gap-3">
+                <p className="text-[11px] leading-relaxed text-faint">
+                  {t("修改密码后，其他设备上的登录会话会立即失效。")}
+                </p>
+                <button
+                  type="button"
+                  className={primaryBtnCls}
+                  disabled={webPwBusy || !webPwCurrent || !webPwNew || !webPwConfirm}
+                  onClick={() => void saveWebPassword()}
+                >
+                  {webPwBusy && <Spinner className="size-3.5" />}
+                  {t("修改密码")}
+                </button>
+              </div>
+            </Card>
+          )}
 
           <Card
             id="settings-about"

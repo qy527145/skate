@@ -145,18 +145,21 @@ bun run web:dev -- --data-dir /tmp/skate-dev                 # 开发：Go API(8
 Web 服务端构建不包含 mygo 桌面壳，Linux 下为静态链接单文件（不依赖 glibc/libdl，可运行在 musl/OpenWrt 环境）。按路由器架构选择产物（用 `uname -m` 查看：`x86_64`→`linux-amd64`，`i686/i386`→`linux-386`，`aarch64`→`linux-arm64`，`armv7l`→`linux-armv7`，`armv6l`→`linux-armv6`；也支持 `-platform linux/armv5`）。直接运行：
 
 ```bash
-./build/web/skate-web-linux-amd64 serve --listen 0.0.0.0:8080 --password 'your-password'
+./build/web/skate-web-linux-amd64 serve --listen 0.0.0.0:8080
 # ARM 路由器示例
-./build/web/skate-web-linux-armv7 serve --listen 0.0.0.0:8080 --password 'your-password'
-./build/web/skate-web-linux-arm64 serve --listen 0.0.0.0:8080 --password 'your-password'
+./build/web/skate-web-linux-armv7 serve --listen 0.0.0.0:8080
+./build/web/skate-web-linux-arm64 serve --listen 0.0.0.0:8080
 ```
 
 常用参数与环境变量：
 
 - `--listen` / `SKATE_WEB_LISTEN`：监听地址，默认 `127.0.0.1:8080`。
 - `--data-dir` / `SKATE_DATA_DIR`：数据目录，默认与桌面端相同的 `~/.skate`，因此可直接复用同一份策略、节点、订阅配置；也可以把桌面端导出的备份 JSON 在 Web 端导入（反之亦然）。
-- `--password` / `SKATE_WEB_PASSWORD`：启用 HTTP Basic 认证（任意用户名，仅校验密码）。监听非本机地址时必须设置；确需无鉴权可用 `--insecure` 显式关闭。
+- `--reset-password`：清除已保存的 Web 管理密码；重启服务后重新打开控制台即可设置新密码。
+- `--password` / `SKATE_WEB_PASSWORD`、`--insecure`：已废弃，仅为兼容旧启动脚本保留，不再生效。
 - `--assets-dir`：从磁盘目录提供前端资源，默认使用构建时内嵌的前端。
+
+**登录鉴权**：首次打开 Web 控制台会要求设置管理密码（至少 6 位，Argon2id 哈希后保存到数据目录的 `web-auth.json`，权限 0600），之后每次访问需登录，会话通过 HttpOnly Cookie 保持 7 天；登录接口对连续失败有节流限制，修改密码后其他设备的会话立即失效。忘记密码时在服务端执行 `skate serve --reset-password`，然后重启服务并重新打开页面设置新密码。桌面端无需登录，不受影响。
 
 Web 端隐藏了桌面专属能力（托盘、开机自启、退出应用、应用内自动更新、原生文件对话框），备份与诊断报告改为浏览器下载/上传。系统代理目前仅 macOS/Windows 支持；Linux 上可使用 TUN 模式（以 root 运行或在有 polkit 的桌面会话下提权）或手动把流量指向混合端口。
 

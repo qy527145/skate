@@ -24,7 +24,43 @@ func testCore(t *testing.T) *app.Core {
 	return core
 }
 
-func rpcCall(t *testing.T, h http.Handler, method string, args ...any) rpcResponse {
+func authRequest(t *testing.T, h http.Handler, path, body string) (*httptest.ResponseRecorder, []*http.Cookie) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec, rec.Result().Cookies()
+}
+
+// newAuthedHandler builds a handler backed by a temp data dir and completes
+// the first-run password setup, returning the resulting session cookie.
+func newAuthedHandler(t *testing.T, core *app.Core) (http.Handler, *http.Cookie) {
+	t.Helper()
+	h, err := New(core, Config{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, cookies := authRequest(t, h, "/api/auth/setup", `{"password":"skate-test-1"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("setup status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	for _, c := range cookies {
+		if c.Name == sessionCookie {
+			return h, c
+		}
+	}
+	t.Fatal("setup did not set session cookie")
+	return nil, nil
+}
+
+func setCookie(req *http.Request, cookie *http.Cookie) {
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+}
+
+func rpcCall(t *testing.T, h http.Handler, cookie *http.Cookie, method string, args ...any) rpcResponse {
 	t.Helper()
 	rawArgs := make([]json.RawMessage, len(args))
 	for i, a := range args {
@@ -37,6 +73,7 @@ func rpcCall(t *testing.T, h http.Handler, method string, args ...any) rpcRespon
 	body, _ := json.Marshal(rpcRequest{Method: method, Args: rawArgs})
 	req := httptest.NewRequest(http.MethodPost, "/api/rpc", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	setCookie(req, cookie)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -51,12 +88,9 @@ func rpcCall(t *testing.T, h http.Handler, method string, args ...any) rpcRespon
 
 func TestRPCInfoAndSettings(t *testing.T) {
 	core := testCore(t)
-	h, err := New(core, Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	h, cookie := newAuthedHandler(t, core)
 
-	out := rpcCall(t, h, "AppService.Info")
+	out := rpcCall(t, h, cookie, "AppService.Info")
 	if out.Error != "" {
 		t.Fatalf("Info error: %s", out.Error)
 	}
@@ -65,16 +99,16 @@ func TestRPCInfoAndSettings(t *testing.T) {
 		t.Fatalf("Info = %#v", out.Result)
 	}
 
-	if out := rpcCall(t, h, "SettingsService.Set", "language", "en"); out.Error != "" {
+	if out := rpcCall(t, h, cookie, "SettingsService.Set", "language", "en"); out.Error != "" {
 		t.Fatalf("Set error: %s", out.Error)
 	}
-	out = rpcCall(t, h, "SettingsService.All")
+	out = rpcCall(t, h, cookie, "SettingsService.All")
 	all, ok := out.Result.(map[string]any)
 	if !ok || all["language"] != "en" {
 		t.Fatalf("All = %#v", out.Result)
 	}
 
-	out = rpcCall(t, h, "DataService.Export", false)
+	out = rpcCall(t, h, cookie, "DataService.Export", false)
 	if out.Error != "" {
 		t.Fatalf("Export error: %s", out.Error)
 	}
@@ -85,8 +119,8 @@ func TestRPCInfoAndSettings(t *testing.T) {
 
 func TestRPCUnknownMethod(t *testing.T) {
 	core := testCore(t)
-	h, _ := New(core, Config{})
-	out := rpcCall(t, h, "NoSuchService.Method")
+	h, cookie := newAuthedHandler(t, core)
+	out := rpcCall(t, h, cookie, "NoSuchService.Method")
 	if out.Error == "" {
 		t.Fatal("expected error for unknown method")
 	}
@@ -129,10 +163,11 @@ func TestRegistryStream(t *testing.T) {
 
 func TestStreamHTTP(t *testing.T) {
 	core := testCore(t)
-	h, _ := New(core, Config{})
+	h, cookie := newAuthedHandler(t, core)
 	body := `{"method":"ProbeService.TestTCPing","args":[[],null]}`
 	req := httptest.NewRequest(http.MethodPost, "/api/rpc/stream", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	setCookie(req, cookie)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -153,12 +188,11 @@ func TestStreamHTTP(t *testing.T) {
 
 func TestOriginAndContentType(t *testing.T) {
 	core := testCore(t)
-	h, _ := New(core, Config{})
+	h, cookie := newAuthedHandler(t, core)
 
-	// The web console is intentionally unauthenticated on the home LAN; the
-	// RPC endpoint still rejects cross-origin requests and bad content types.
 	req := httptest.NewRequest(http.MethodPost, "/api/rpc", strings.NewReader(`{"method":"AppService.Info","args":[]}`))
 	req.Header.Set("Content-Type", "application/json")
+	setCookie(req, cookie)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -167,6 +201,7 @@ func TestOriginAndContentType(t *testing.T) {
 
 	req = httptest.NewRequest(http.MethodPost, "/api/rpc", strings.NewReader(`{"method":"AppService.Info","args":[]}`))
 	req.Header.Set("Content-Type", "text/plain")
+	setCookie(req, cookie)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnsupportedMediaType {
@@ -175,6 +210,7 @@ func TestOriginAndContentType(t *testing.T) {
 
 	req = httptest.NewRequest(http.MethodPost, "/api/rpc", strings.NewReader(`{"method":"AppService.Info","args":[]}`))
 	req.Header.Set("Content-Type", "application/json")
+	setCookie(req, cookie)
 	req.Header.Set("Origin", "http://evil.example")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

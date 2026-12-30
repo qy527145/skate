@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Sidebar, type PageId } from "./components/Sidebar";
 import { ConfirmProvider } from "./components/Confirm";
 import { Dashboard } from "./pages/Dashboard";
@@ -13,9 +13,13 @@ import { Diagnostics } from "./pages/Diagnostics";
 import { UpdateNotice } from "./components/UpdateNotice";
 import { useInitI18n, useT } from "./lib/i18n";
 import { autoCheckUpdate } from "./lib/update";
-import { isDesktopRuntime } from "./lib/rpc";
+import { isDesktopRuntime, onUnauthorized } from "./lib/rpc";
+import { AuthPage } from "./pages/AuthPage";
+import { AuthService } from "./lib/auth";
+import { useI18nStore } from "./lib/i18n";
 
-export function App() {
+/** The authenticated console shell shared by desktop and web. */
+function Shell() {
   useInitI18n();
   useT();
   const [page, setPage] = useState<PageId>("dashboard");
@@ -75,4 +79,85 @@ export function App() {
       <UpdateNotice />
     </ConfirmProvider>
   );
+}
+
+type GateState = "checking" | "setup" | "login" | "ready" | "unreachable";
+
+function Splash({ error, onRetry }: { error?: string; onRetry?: () => void }) {
+  return (
+    <div className="grid h-dvh w-screen place-items-center bg-bg px-6 text-fg">
+      <div className="w-full max-w-[320px] text-center">
+        <span className="mx-auto grid size-12 place-items-center rounded-2xl bg-gradient-to-br from-accent to-cyan text-white shadow-[0_10px_28px_-10px_var(--color-accent)]">
+          <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+            <path d="M4 16c3-1 5-5 8-5s5 4 8 3" />
+            <path d="M4 9c3-1 5-5 8-5s5 4 8 3" opacity=".55" />
+          </svg>
+        </span>
+        <div className="mt-4 text-[16px] font-semibold tracking-tight">skate</div>
+        {error ? (
+          <>
+            <p className="mt-2 text-[12px] leading-relaxed text-danger">{error}</p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="mt-4 inline-flex h-9 items-center justify-center rounded-xl border border-line-strong bg-panel px-4 text-[13px] text-fg transition-colors hover:border-accent/45"
+              >
+                重试
+              </button>
+            )}
+          </>
+        ) : (
+          <div className="mt-4 flex items-center justify-center gap-2 text-[12px] text-muted">
+            <span aria-hidden="true" className="size-3.5 animate-spin rounded-full border-2 border-line-strong border-t-accent" />
+            正在连接…
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Web-only login gate: first run asks to set an admin password, otherwise
+ * requires signing in. Unauthorized RPC responses bounce back to login.
+ */
+function WebGate() {
+  const [state, setState] = useState<GateState>("checking");
+  const [error, setError] = useState("");
+
+  const refresh = useCallback(async () => {
+    try {
+      const st = await AuthService.status();
+      if (st.language === "en" || st.language === "zh") {
+        useI18nStore.getState().setLang(st.language);
+      }
+      setState(!st.configured ? "setup" : st.authenticated ? "ready" : "login");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "无法连接服务端");
+      setState("unreachable");
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    onUnauthorized(() => void refresh());
+    return () => onUnauthorized(null);
+  }, [refresh]);
+
+  if (state === "ready") return <Shell />;
+  if (state === "setup" || state === "login") {
+    return <AuthPage mode={state} onAuthenticated={() => void refresh()} />;
+  }
+  if (state === "unreachable") {
+    return <Splash error={error} onRetry={() => void refresh()} />;
+  }
+  return <Splash />;
+}
+
+export function App() {
+  return isDesktopRuntime() ? <Shell /> : <WebGate />;
 }
