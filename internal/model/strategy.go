@@ -19,6 +19,7 @@ const (
 	MatchDomainWildcard   = "domain_wildcard"
 	MatchIPWildcard       = "ip_wildcard"
 	MatchIPCIDR           = "ip_cidr"
+	MatchIPPort           = "ip_port"
 	MatchIPSuffix         = "ip_suffix"
 	MatchGeoSite          = "geosite"
 	MatchGeoIP            = "geoip"

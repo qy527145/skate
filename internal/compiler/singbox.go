@@ -908,6 +908,11 @@ func singBoxGroup(g model.Group, kernelType, tag string, members []string, defau
 }
 
 func (c *sbCompileCtx) topRules(m model.Match) ([]map[string]any, error) {
+	expanded, err := model.ExpandIPPort(m)
+	if err != nil {
+		return nil, err
+	}
+	m = expanded
 	if strings.ToLower(strings.TrimSpace(m.Type)) == model.MatchLogical {
 		r, err := c.nestedRule(m)
 		if err != nil {
@@ -919,6 +924,11 @@ func (c *sbCompileCtx) topRules(m model.Match) ([]map[string]any, error) {
 }
 
 func (c *sbCompileCtx) nestedRule(m model.Match) (map[string]any, error) {
+	expanded, err := model.ExpandIPPort(m)
+	if err != nil {
+		return nil, err
+	}
+	m = expanded
 	typ := strings.ToLower(strings.TrimSpace(m.Type))
 	if typ == model.MatchLogical {
 		op := strings.ToLower(strings.TrimSpace(m.Op))

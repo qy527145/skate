@@ -346,8 +346,18 @@ export interface Node {
  */
 export interface NodePatch {
   name?: string;
+  protocol?: string;
   server?: string;
   port?: number;
+  uuid?: string;
+  password?: string;
+  username?: string;
+  method?: string;
+  flow?: string;
+  alterId?: number;
+  security?: string;
+  plugin?: string;
+  pluginOpts?: string;
   transport?: TransportPatch;
   tls?: TLSPatch;
 }
@@ -951,9 +961,10 @@ export const NodesService = {
   testTCPing: bind<[string[]], Record<string, NodeTest>>("NodesService.TestTCPing", (ids: string[]) => [ids]),
   /**
    * UpdateNode applies editable connection parameters to a stored node. Only
-   * the fields present in patch are changed: server, port, transport and TLS
-   * settings, and the name. Credentials (UUID / password) stay untouched so a
-   * subscription refresh keeps matching the node. The node must remain valid.
+   * the fields present in patch are changed. Every field the manual add form
+   * offers (protocol, credentials, transport, TLS and the name) is editable so
+   * fixing a wrong password or UUID does not require deleting the node. The
+   * node must remain valid.
    */
   updateNode: bind<[string, NodePatch], Node>("NodesService.UpdateNode", (id: string, patch: NodePatch) => [id, patch]),
   /** UpdateSubscription updates subscription metadata without fetching. */

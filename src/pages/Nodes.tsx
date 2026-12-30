@@ -3,6 +3,7 @@ import { NodesService, type Node as NodeModel, type NodePatch, type NodeTest, ty
 import { PageHeader } from "../components/Card";
 import { EmptyState } from "../components/EmptyState";
 import { ImportDialog } from "../components/ImportDialog";
+import { NodeForm, nodeFormFromNode, nodeFormToPatch, nodeFormValid, type NodeFormValues } from "../components/NodeForm";
 import { UserAgentField } from "../components/UserAgentField";
 import { ContextMenu, type MenuAction } from "../components/ContextMenu";
 import { Modal } from "../components/Modal";
@@ -161,30 +162,6 @@ function maskText(s: string) {
   return `${s.slice(0, 4)}…${s.slice(-4)}`;
 }
 
-/** Read field helper for the edit form. */
-function fieldValue(n: NodeModel) {
-  return {
-    name: n.name,
-    server: n.server,
-    port: String(n.port),
-    transportType: n.transport?.type || "tcp",
-    transportHost: n.transport?.host ?? "",
-    transportPath: n.transport?.path ?? "",
-    serviceName: n.transport?.serviceName ?? "",
-    headerType: n.transport?.headerType ?? "",
-    mode: n.transport?.mode ?? "",
-    tlsEnabled: !!n.tls?.enabled,
-    sni: n.tls?.sni ?? "",
-    insecure: !!n.tls?.insecure,
-    fingerprint: n.tls?.fingerprint ?? "",
-    alpn: (n.tls?.alpn ?? []).join(", "),
-  };
-}
-
-type EditForm = ReturnType<typeof fieldValue>;
-
-const TRANSPORT_TYPES = ["tcp", "ws", "grpc", "http", "h2", "quic", "httpupgrade", "xhttp"];
-
 export function Nodes() {
   const { t } = useT();
   const confirm = useConfirm();
@@ -202,7 +179,7 @@ export function Nodes() {
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
   const [qrCode, setQrCode] = useState<{ title: string; subtitle?: string; value: string } | null>(null);
   const [editNode, setEditNode] = useState<NodeModel | null>(null);
-  const [editForm, setEditForm] = useState<EditForm | null>(null);
+  const [editForm, setEditForm] = useState<NodeFormValues | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [savingNode, setSavingNode] = useState(false);
   const [reveal, setReveal] = useState<Record<string, boolean>>({});
@@ -493,35 +470,20 @@ export function Nodes() {
 
   const openEdit = (n: NodeModel) => {
     setEditNode(n);
-    setEditForm(fieldValue(n));
+    setEditForm(nodeFormFromNode(n));
     setEditError(null);
   };
 
   const saveEditNode = async () => {
     if (!editNode || !editForm) return;
+    if (!nodeFormValid(editForm)) {
+      setEditError(t("请检查表单中标出的字段"));
+      return;
+    }
     setSavingNode(true);
     setEditError(null);
     try {
-      const patch: NodePatch = {
-        name: editForm.name,
-        server: editForm.server,
-        port: Number(editForm.port),
-        transport: {
-          type: editForm.transportType,
-          host: editForm.transportHost,
-          path: editForm.transportPath,
-          serviceName: editForm.serviceName,
-          headerType: editForm.headerType,
-          mode: editForm.mode,
-        },
-        tls: {
-          enabled: editForm.tlsEnabled,
-          sni: editForm.sni,
-          insecure: editForm.insecure,
-          fingerprint: editForm.fingerprint,
-          alpn: editForm.alpn,
-        },
-      };
+      const patch: NodePatch = nodeFormToPatch(editForm);
       await NodesService.updateNode(editNode.id, patch);
       await reload();
       setEditNode(null);
@@ -1241,7 +1203,7 @@ export function Nodes() {
               </dl>
             </div>
             <p className="text-[11px] leading-relaxed text-faint">
-              {t("上述参数来自节点当前配置；需要调整地址、端口、传输或 TLS 时请使用「编辑节点」。")}
+              {t("上述参数来自节点当前配置；点击「编辑节点」可修改协议、凭据、传输与 TLS 设置。")}
             </p>
           </div>
         </Modal>
@@ -1250,6 +1212,7 @@ export function Nodes() {
       {editNode && editForm && (
         <Modal
           title={t("编辑节点")}
+          size="lg"
           onClose={() => {
             if (!savingNode) setEditNode(null);
           }}
@@ -1263,7 +1226,12 @@ export function Nodes() {
               >
                 {t("取消")}
               </button>
-              <button type="button" disabled={savingNode} onClick={() => void saveEditNode()} className={primaryBtnCls}>
+              <button
+                type="button"
+                disabled={savingNode || !nodeFormValid(editForm)}
+                onClick={() => void saveEditNode()}
+                className={primaryBtnCls}
+              >
                 {savingNode ? <Spinner className="border-white/40 border-t-white" /> : <Icon name="check" className="size-3.5" />}
                 {savingNode ? t("保存中…") : t("保存")}
               </button>
@@ -1274,148 +1242,11 @@ export function Nodes() {
             className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
-              if (!savingNode) void saveEditNode();
+              if (!savingNode && nodeFormValid(editForm)) void saveEditNode();
             }}
           >
             {editError && <Alert tone="danger">{editError}</Alert>}
-            <section className="space-y-3">
-              <h3 className="text-[12px] font-semibold text-fg">{t("基本信息")}</h3>
-              <Field label={t("节点名称")}>
-                <input
-                  value={editForm.name}
-                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                  className={inputCls}
-                />
-              </Field>
-              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_120px]">
-                <Field label={t("服务器地址")}>
-                  <input
-                    value={editForm.server}
-                    onChange={(e) => setEditForm({ ...editForm, server: e.target.value })}
-                    className={cn(inputCls, "font-mono text-[12px]")}
-                  />
-                </Field>
-                <Field label={t("端口")}>
-                  <input
-                    value={editForm.port}
-                    inputMode="numeric"
-                    onChange={(e) => setEditForm({ ...editForm, port: e.target.value.replace(/[^0-9]/g, "").slice(0, 5) })}
-                    className={cn(inputCls, "font-mono text-[12px]")}
-                  />
-                </Field>
-              </div>
-            </section>
-
-            <section className="rounded-xl border border-line bg-panel-2/30 p-4">
-              <h3 className="mb-3 text-[12px] font-semibold text-fg">{t("传输方式")}</h3>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label={t("传输类型")}>
-                  <Select
-                    className="w-full"
-                    value={editForm.transportType}
-                    onChange={(e) => setEditForm({ ...editForm, transportType: e.target.value })}
-                  >
-                    {TRANSPORT_TYPES.map((x) => (
-                      <option key={x} value={x}>
-                        {x}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                {(editForm.transportType === "ws" ||
-                  editForm.transportType === "http" ||
-                  editForm.transportType === "h2" ||
-                  editForm.transportType === "httpupgrade" ||
-                  editForm.transportType === "xhttp") && (
-                  <>
-                    <Field label="Host">
-                      <input
-                        value={editForm.transportHost}
-                        onChange={(e) => setEditForm({ ...editForm, transportHost: e.target.value })}
-                        className={cn(inputCls, "font-mono text-[12px]")}
-                      />
-                    </Field>
-                    <Field label="Path">
-                      <input
-                        value={editForm.transportPath}
-                        onChange={(e) => setEditForm({ ...editForm, transportPath: e.target.value })}
-                        className={cn(inputCls, "font-mono text-[12px]")}
-                      />
-                    </Field>
-                  </>
-                )}
-                {editForm.transportType === "grpc" && (
-                  <Field label="ServiceName">
-                    <input
-                      value={editForm.serviceName}
-                      onChange={(e) => setEditForm({ ...editForm, serviceName: e.target.value })}
-                      className={cn(inputCls, "font-mono text-[12px]")}
-                    />
-                  </Field>
-                )}
-                {editForm.transportType === "xhttp" && (
-                  <Field label="Mode">
-                    <input
-                      value={editForm.mode}
-                      onChange={(e) => setEditForm({ ...editForm, mode: e.target.value })}
-                      className={cn(inputCls, "font-mono text-[12px]")}
-                    />
-                  </Field>
-                )}
-              </div>
-            </section>
-
-            <section className="rounded-xl border border-line bg-panel-2/30 p-4">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-[12px] font-semibold text-fg">TLS</h3>
-                  <p className="mt-0.5 text-[11px] text-muted">{t("启用后配置 SNI、指纹与证书校验。")}</p>
-                </div>
-                <Toggle
-                  checked={editForm.tlsEnabled}
-                  onChange={() => setEditForm({ ...editForm, tlsEnabled: !editForm.tlsEnabled })}
-                  label={t("启用 TLS")}
-                />
-              </div>
-              {editForm.tlsEnabled && (
-                <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                  <Field label="SNI">
-                    <input
-                      value={editForm.sni}
-                      onChange={(e) => setEditForm({ ...editForm, sni: e.target.value })}
-                      className={cn(inputCls, "font-mono text-[12px]")}
-                    />
-                  </Field>
-                  <Field label="Fingerprint">
-                    <input
-                      value={editForm.fingerprint}
-                      onChange={(e) => setEditForm({ ...editForm, fingerprint: e.target.value })}
-                      placeholder="chrome"
-                      className={cn(inputCls, "font-mono text-[12px]")}
-                    />
-                  </Field>
-                  <Field label="ALPN">
-                    <input
-                      value={editForm.alpn}
-                      onChange={(e) => setEditForm({ ...editForm, alpn: e.target.value })}
-                      placeholder="h2, http/1.1"
-                      className={cn(inputCls, "font-mono text-[12px]")}
-                    />
-                  </Field>
-                  <div className="flex items-center justify-between gap-3 sm:col-span-2">
-                    <div>
-                      <div className="text-[12px] font-medium text-fg">{t("跳过证书验证")}</div>
-                      <p className="mt-0.5 text-[11px] text-muted">{t("仅在自签名或测试节点上使用，会降低安全性。")}</p>
-                    </div>
-                    <Toggle
-                      checked={editForm.insecure}
-                      onChange={() => setEditForm({ ...editForm, insecure: !editForm.insecure })}
-                      label={t("跳过证书验证")}
-                    />
-                  </div>
-                </div>
-              )}
-            </section>
+            <NodeForm form={editForm} onChange={setEditForm} editing />
           </form>
         </Modal>
       )}

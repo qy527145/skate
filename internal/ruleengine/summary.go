@@ -27,6 +27,8 @@ func DescribeMatch(m model.Match) string {
 			return "目标 IP 前缀"
 		case model.MatchIPWildcard:
 			return "目标 IP 通配符"
+		case model.MatchIPPort:
+			return "目标 IP:端口"
 		case model.MatchPort, model.MatchPortRange:
 			return "目标端口"
 		case model.MatchNetwork:

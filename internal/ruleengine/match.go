@@ -145,6 +145,24 @@ func EvaluateMatchWithGeo(m model.Match, in MatchInput, geo Geo, sets RuleSetMat
 			}
 		}
 		return MatchResult{Status: StatusMiss}
+	case model.MatchIPPort:
+		addr := in.IPAddr()
+		if !addr.IsValid() {
+			return MatchResult{Status: StatusSkipped, Detail: "缺少 IP（未解析域名）"}
+		}
+		if in.Port == 0 {
+			return MatchResult{Status: StatusSkipped, Detail: "缺少端口（输入未指定端口）"}
+		}
+		for _, v := range values {
+			spec, err := model.ParseIPPort(v)
+			if err != nil {
+				return MatchResult{Status: StatusMiss, Detail: err.Error()}
+			}
+			if spec.Match(addr, in.Port) {
+				return MatchResult{Status: StatusMatch}
+			}
+		}
+		return MatchResult{Status: StatusMiss}
 	case model.MatchGeoSite:
 		if host == "" {
 			return MatchResult{Status: StatusSkipped, Detail: "缺少域名"}
@@ -329,7 +347,7 @@ func evaluateLogicalWithGeo(m model.Match, in MatchInput, geo Geo, sets RuleSetM
 // "resolve domain" option.
 func NeedsIP(m model.Match) bool {
 	switch strings.ToLower(strings.TrimSpace(m.Type)) {
-	case model.MatchIPCIDR, model.MatchIPSuffix, model.MatchIPWildcard, model.MatchGeoIP:
+	case model.MatchIPCIDR, model.MatchIPSuffix, model.MatchIPWildcard, model.MatchIPPort, model.MatchGeoIP:
 		return true
 	case model.MatchLogical:
 		for _, sub := range m.Rules {

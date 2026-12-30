@@ -538,6 +538,16 @@ func validateMatch(m model.Match, base string, depth int, report reportFunc) {
 				report(fmt.Sprintf("%s.values[%d]", base, j), fmt.Sprintf("values[%d]", j), msg)
 			}
 		}
+	case model.MatchIPPort:
+		if len(values) == 0 {
+			report(base+".values", base+".values", "请至少填写一个 IP:端口，例如 192.168.145.16:80")
+			return
+		}
+		for j, v := range values {
+			if _, err := model.ParseIPPort(v); err != nil {
+				report(fmt.Sprintf("%s.values[%d]", base, j), fmt.Sprintf("values[%d]", j), err.Error())
+			}
+		}
 	case model.MatchGeoSite:
 		if value == "" {
 			report(base+".value", "value", "请填写 geosite 分类名，例如 cn")

@@ -22,6 +22,10 @@ func compileMatchLines(m model.Match, target string) ([]string, error) {
 }
 
 func compileMatchLinesWithRuleSets(m model.Match, target string, sets map[string]RuleSetFile) ([]string, error) {
+	m, err := model.ExpandIPPort(m)
+	if err != nil {
+		return nil, err
+	}
 	typ := strings.ToLower(strings.TrimSpace(m.Type))
 	if typ == model.MatchLogical {
 		inner, err := compileMatchInnerWithRuleSets(m, sets)
@@ -169,6 +173,10 @@ func compileMatchInner(m model.Match) (string, error) {
 }
 
 func compileMatchInnerWithRuleSets(m model.Match, sets map[string]RuleSetFile) (string, error) {
+	m, err := model.ExpandIPPort(m)
+	if err != nil {
+		return "", err
+	}
 	typ := strings.ToLower(strings.TrimSpace(m.Type))
 	if typ == model.MatchLogical {
 		op := strings.ToLower(strings.TrimSpace(m.Op))

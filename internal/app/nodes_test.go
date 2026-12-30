@@ -657,3 +657,80 @@ func TestSubscriptionLegacyEmptyUARefreshResolvesFixed(t *testing.T) {
 		t.Fatalf("expected auto retry then fixed refresh, saw %v", seen)
 	}
 }
+
+func TestUpdateNodeCredentials(t *testing.T) {
+	svc, _ := newTestNodesService(t)
+	if _, err := svc.ImportLinks(twoLinks); err != nil {
+		t.Fatal(err)
+	}
+	nodes, _ := svc.ListNodes()
+	var vless, trojan node.Node
+	for _, n := range nodes {
+		switch n.Protocol {
+		case "vless":
+			vless = n
+		case "trojan":
+			trojan = n
+		}
+	}
+	str := func(s string) *string { return &s }
+	newUUID := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	updated, err := svc.UpdateNode(vless.ID, NodePatch{
+		UUID: str(newUUID),
+		Flow: str("xtls-rprx-vision"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.UUID != newUUID || updated.Flow != "xtls-rprx-vision" {
+		t.Fatalf("vless updated = %+v", updated)
+	}
+	if updated.Fingerprint == vless.Fingerprint {
+		t.Fatal("fingerprint did not change after credential edit")
+	}
+	updatedTrojan, err := svc.UpdateNode(trojan.ID, NodePatch{Password: str("new-password")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updatedTrojan.Password != "new-password" {
+		t.Fatalf("trojan password = %q", updatedTrojan.Password)
+	}
+	// Clearing a required credential is rejected.
+	if _, err := svc.UpdateNode(vless.ID, NodePatch{UUID: str("")}); err == nil {
+		t.Fatal("empty UUID accepted")
+	}
+	// Switching protocol applies protocol validation.
+	if _, err := svc.UpdateNode(vless.ID, NodePatch{Protocol: str("ss"), Method: str("aes-128-gcm"), Password: str("pw")}); err != nil {
+		t.Fatalf("switch to ss: %v", err)
+	}
+	list, _ := svc.ListNodes()
+	for _, n := range list {
+		if n.ID == vless.ID && (n.Protocol != "ss" || n.Method != "aes-128-gcm" || n.Password != "pw") {
+			t.Fatalf("stored after protocol switch = %+v", n)
+		}
+	}
+	// Username lives in Extra for socks/http nodes.
+	if _, err := svc.UpdateNode(vless.ID, NodePatch{Protocol: str("socks"), Username: str("bob"), Password: str("pw")}); err != nil {
+		t.Fatalf("switch to socks: %v", err)
+	}
+	if list, _ = svc.ListNodes(); len(list) > 0 {
+		for _, n := range list {
+			if n.ID == vless.ID {
+				if got, _ := n.Extra["username"].(string); got != "bob" {
+					t.Fatalf("username = %v", n.Extra)
+				}
+			}
+		}
+	}
+	if _, err := svc.UpdateNode(vless.ID, NodePatch{Username: str("")}); err != nil {
+		t.Fatal(err)
+	}
+	list, _ = svc.ListNodes()
+	for _, n := range list {
+		if n.ID == vless.ID && n.Extra != nil {
+			if _, ok := n.Extra["username"]; ok {
+				t.Fatalf("username not cleared: %+v", n.Extra)
+			}
+		}
+	}
+}

@@ -1179,9 +1179,10 @@ func boolInt(b bool) int {
 }
 
 // UpdateNode applies editable connection parameters to a stored node. Only
-// the fields present in patch are changed: server, port, transport and TLS
-// settings, and the name. Credentials (UUID / password) stay untouched so a
-// subscription refresh keeps matching the node. The node must remain valid.
+// the fields present in patch are changed. Every field the manual add form
+// offers (protocol, credentials, transport, TLS and the name) is editable so
+// fixing a wrong password or UUID does not require deleting the node. The
+// node must remain valid.
 func (s *NodesService) UpdateNode(id string, patch NodePatch) (node.Node, error) {
 	st, err := s.core.db()
 	if err != nil {
@@ -1217,6 +1218,67 @@ func (s *NodesService) UpdateNode(id string, patch NodePatch) (node.Node, error)
 			return n, errors.New("端口需在 1-65535 之间")
 		}
 		n.Port = *patch.Port
+	}
+	if patch.Protocol != nil {
+		proto := strings.ToLower(strings.TrimSpace(*patch.Protocol))
+		switch proto {
+		case "socks5":
+			proto = node.ProtoSocks
+		case "hy2":
+			proto = node.ProtoHysteria2
+		}
+		if proto != n.Protocol {
+			// Transport parameters of the old protocol do not carry over.
+			n.Transport.Host = ""
+			n.Transport.Path = ""
+			n.Transport.ServiceName = ""
+			n.Transport.HeaderType = ""
+			n.Transport.Mode = ""
+			n.Protocol = proto
+		}
+	}
+	if patch.UUID != nil {
+		n.UUID = strings.TrimSpace(*patch.UUID)
+	}
+	if patch.Password != nil {
+		n.Password = *patch.Password
+	}
+	if patch.Method != nil {
+		n.Method = strings.TrimSpace(*patch.Method)
+	}
+	if patch.Flow != nil {
+		n.Flow = strings.TrimSpace(*patch.Flow)
+	}
+	if patch.AlterID != nil {
+		if *patch.AlterID < 0 {
+			return n, errors.New("AlterID 不能为负数")
+		}
+		n.AlterID = *patch.AlterID
+	}
+	if patch.Security != nil {
+		n.Security = strings.TrimSpace(*patch.Security)
+	}
+	if patch.Plugin != nil {
+		n.Plugin = strings.TrimSpace(*patch.Plugin)
+	}
+	if patch.PluginOpts != nil {
+		n.PluginOpt = strings.TrimSpace(*patch.PluginOpts)
+	}
+	if patch.Username != nil {
+		u := strings.TrimSpace(*patch.Username)
+		if u == "" {
+			if n.Extra != nil {
+				delete(n.Extra, "username")
+				if len(n.Extra) == 0 {
+					n.Extra = nil
+				}
+			}
+		} else {
+			if n.Extra == nil {
+				n.Extra = map[string]any{}
+			}
+			n.Extra["username"] = u
+		}
 	}
 	if patch.Transport != nil {
 		p := patch.Transport
@@ -1294,9 +1356,19 @@ func (s *NodesService) UpdateNode(id string, patch NodePatch) (node.Node, error)
 	if err := validateNodeTransport(n); err != nil {
 		return n, err
 	}
+	switch n.Protocol {
+	case node.ProtoSS:
+		if n.Plugin != "" && n.Plugin != "obfs-local" && n.Plugin != "simple-obfs" && n.Plugin != "v2ray-plugin" {
+			return n, fmt.Errorf("不支持的 Shadowsocks 插件 %q", n.Plugin)
+		}
+	case node.ProtoVLESS, node.ProtoVMess, node.ProtoTrojan, node.ProtoSocks, node.ProtoHTTP, node.ProtoHysteria2, node.ProtoTUIC, node.ProtoAnyTLS:
+		if n.Transport.Type != "" && n.Protocol != node.ProtoVLESS && n.Protocol != node.ProtoVMess && n.Protocol != node.ProtoTrojan {
+			return n, fmt.Errorf("%s 节点不支持自定义传输方式", n.Protocol)
+		}
+	}
 	n.Fingerprint = n.ComputeFingerprint()
-	if _, err := st.DB().Exec(`UPDATE nodes SET name=?, server=?, port=?, fingerprint=?, data=?, updated_at=? WHERE id=?`,
-		n.Name, n.Server, n.Port, n.Fingerprint, mustJSON(n), time.Now().Unix(), id); err != nil {
+	if _, err := st.DB().Exec(`UPDATE nodes SET name=?, protocol=?, server=?, port=?, fingerprint=?, data=?, updated_at=? WHERE id=?`,
+		n.Name, n.Protocol, n.Server, n.Port, n.Fingerprint, mustJSON(n), time.Now().Unix(), id); err != nil {
 		return n, err
 	}
 	s.reloadAfterNodeChange()
@@ -1306,11 +1378,21 @@ func (s *NodesService) UpdateNode(id string, patch NodePatch) (node.Node, error)
 // NodePatch is a partial update to a node's connection parameters. Nil
 // fields keep their current value.
 type NodePatch struct {
-	Name      *string         `json:"name,omitempty"`
-	Server    *string         `json:"server,omitempty"`
-	Port      *int            `json:"port,omitempty"`
-	Transport *TransportPatch `json:"transport,omitempty"`
-	TLS       *TLSPatch       `json:"tls,omitempty"`
+	Name       *string         `json:"name,omitempty"`
+	Protocol   *string         `json:"protocol,omitempty"`
+	Server     *string         `json:"server,omitempty"`
+	Port       *int            `json:"port,omitempty"`
+	UUID       *string         `json:"uuid,omitempty"`
+	Password   *string         `json:"password,omitempty"`
+	Username   *string         `json:"username,omitempty"`
+	Method     *string         `json:"method,omitempty"`
+	Flow       *string         `json:"flow,omitempty"`
+	AlterID    *int            `json:"alterId,omitempty"`
+	Security   *string         `json:"security,omitempty"`
+	Plugin     *string         `json:"plugin,omitempty"`
+	PluginOpts *string         `json:"pluginOpts,omitempty"`
+	Transport  *TransportPatch `json:"transport,omitempty"`
+	TLS        *TLSPatch       `json:"tls,omitempty"`
 }
 
 // TransportPatch is a partial update to a node's transport layer.
