@@ -19,7 +19,7 @@ import (
 )
 
 // Version is the application version shown in the UI.
-const Version = "0.1.3"
+const Version = "0.1.4"
 
 // Core is shared state of the bound services.
 type Core struct {
