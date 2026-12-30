@@ -180,14 +180,6 @@ func applyRules(ipt string, cfg Config) error {
 	if err := iptablesRun(ipt, "-t", "nat", "-A", gatewayDNSChain, "-p", "tcp", "--dport", "53", "-j", "DNAT", "--to-destination", dnsTarget); err != nil {
 		return err
 	}
-	for _, iface := range cfg.Interfaces {
-		if err := iptablesRun(ipt, "-t", "nat", "-A", "PREROUTING", "-i", iface, "-p", "udp", "--dport", "53", "-j", gatewayDNSChain); err != nil {
-			return err
-		}
-		if err := iptablesRun(ipt, "-t", "nat", "-A", "PREROUTING", "-i", iface, "-p", "tcp", "--dport", "53", "-j", gatewayDNSChain); err != nil {
-			return err
-		}
-	}
 	if err := ensureChain(ipt, "filter", gatewayFwdChain); err != nil {
 		return err
 	}
@@ -201,6 +193,18 @@ func applyRules(ipt string, cfg Config) error {
 	}
 	if cfg.RedirectPort > 0 {
 		if err := applyRedirect4(ipt, cfg); err != nil {
+			return err
+		}
+	}
+	// DNS jumps are appended after fw3's chains on purpose: the router's own
+	// prerouting_lan_rule matches miwifi.com UDP/53 queries and REDIRECTs them
+	// to the local dnsmasq, which must keep priority over the gateway DNS DNAT.
+	// DNS traffic is tiny, so the walk cost is negligible.
+	for _, iface := range cfg.Interfaces {
+		if err := iptablesRun(ipt, "-t", "nat", "-A", "PREROUTING", "-i", iface, "-p", "udp", "--dport", "53", "-j", gatewayDNSChain); err != nil {
+			return err
+		}
+		if err := iptablesRun(ipt, "-t", "nat", "-A", "PREROUTING", "-i", iface, "-p", "tcp", "--dport", "53", "-j", gatewayDNSChain); err != nil {
 			return err
 		}
 	}
@@ -239,7 +243,11 @@ func applyRedirect4(ipt string, cfg Config) error {
 		return err
 	}
 	for _, iface := range cfg.Interfaces {
-		if err := iptablesRun(ipt, "-t", "nat", "-A", "PREROUTING", "-i", iface, "-p", "tcp", "-j", gatewayRedirChain); err != nil {
+		// Inserted at the top of PREROUTING so every LAN TCP packet reaches the
+		// redirect chain before walking fw3's plugin/zone chains. No existing
+		// fw3 or docker rule matches forwarded TCP (the LAN prerouting rule only
+		// redirects miwifi.com UDP/53), so this does not change their behavior.
+		if err := iptablesRun(ipt, "-t", "nat", "-I", "PREROUTING", "1", "-i", iface, "-p", "tcp", "-j", gatewayRedirChain); err != nil {
 			return err
 		}
 	}
@@ -269,14 +277,6 @@ func applyRules6(ipt string, cfg Config) error {
 	if err := iptablesRun(ipt, "-t", "nat", "-A", gatewayDNS6Chain, "-p", "tcp", "--dport", "53", "-j", "DNAT", "--to-destination", dnsTarget); err != nil {
 		return err
 	}
-	for _, iface := range cfg.Interfaces {
-		if err := iptablesRun(ipt, "-t", "nat", "-A", "PREROUTING", "-i", iface, "-p", "udp", "--dport", "53", "-j", gatewayDNS6Chain); err != nil {
-			return err
-		}
-		if err := iptablesRun(ipt, "-t", "nat", "-A", "PREROUTING", "-i", iface, "-p", "tcp", "--dport", "53", "-j", gatewayDNS6Chain); err != nil {
-			return err
-		}
-	}
 	if err := ensureChain(ipt, "filter", gatewayFwd6Chain); err != nil {
 		return err
 	}
@@ -290,6 +290,14 @@ func applyRules6(ipt string, cfg Config) error {
 	}
 	if cfg.RedirectPort > 0 {
 		if err := applyRedirect6(ipt, cfg); err != nil {
+			return err
+		}
+	}
+	for _, iface := range cfg.Interfaces {
+		if err := iptablesRun(ipt, "-t", "nat", "-A", "PREROUTING", "-i", iface, "-p", "udp", "--dport", "53", "-j", gatewayDNS6Chain); err != nil {
+			return err
+		}
+		if err := iptablesRun(ipt, "-t", "nat", "-A", "PREROUTING", "-i", iface, "-p", "tcp", "--dport", "53", "-j", gatewayDNS6Chain); err != nil {
 			return err
 		}
 	}
@@ -320,7 +328,7 @@ func applyRedirect6(ipt string, cfg Config) error {
 		return err
 	}
 	for _, iface := range cfg.Interfaces {
-		if err := iptablesRun(ipt, "-t", "nat", "-A", "PREROUTING", "-i", iface, "-p", "tcp", "-j", gatewayRedir6Chain); err != nil {
+		if err := iptablesRun(ipt, "-t", "nat", "-I", "PREROUTING", "1", "-i", iface, "-p", "tcp", "-j", gatewayRedir6Chain); err != nil {
 			return err
 		}
 	}
