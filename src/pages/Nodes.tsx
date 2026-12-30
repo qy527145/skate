@@ -266,9 +266,17 @@ export function Nodes() {
 
   const enabledCount = useMemo(() => nodes.filter((n) => n.enabled).length, [nodes]);
 
+  // Batch tests only run on the nodes visible in the current tab/filter, so
+  // testing a single subscription does not sweep the whole node pool. When
+  // nothing is visible, fall back to all enabled nodes.
   const startTest = (kind: TestKind) => {
     setNotice(null);
-    void runTest(kind, []);
+    // An empty id list means "all enabled nodes" on the backend. When the
+    // current group has nodes but none enabled, pass its ids so the test
+    // reports them as disabled instead of sweeping the whole pool.
+    const ids = activeNodes.filter((n) => n.enabled).map((n) => n.id);
+    const anyInGroup = activeNodes.length > 0;
+    void runTest(kind, anyInGroup && ids.length === 0 ? activeNodes.map((n) => n.id) : ids);
   };
 
   const toggleNode = async (id: string, enabled: boolean) => {
@@ -1086,7 +1094,7 @@ export function Nodes() {
           <p className="mt-3 px-1 text-[11px] leading-relaxed text-faint">
             {selecting
               ? t("点击节点或复选框选中；可全选当前列表并批量删除所选节点。")
-              : t("点击节点查看详情；右键节点或订阅可复制、测试、编辑、启停或删除。按 Ctrl+V 可直接粘贴节点分享链接，批量测试作用于全部启用节点。")}
+              : t("点击节点查看详情；右键节点或订阅可复制、测试、编辑、启停或删除。按 Ctrl+V 可直接粘贴节点分享链接，批量测试作用于当前分组的启用节点。")}
           </p>
         </>
       )}

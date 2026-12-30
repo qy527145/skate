@@ -18,6 +18,7 @@ import (
 	"skate/internal/compiler"
 	"skate/internal/node"
 	"skate/internal/probe"
+	"skate/internal/store"
 	"skate/internal/subscription"
 )
 
@@ -472,15 +473,13 @@ func (s *NodesService) SetSubscriptionEnabled(id string, enabled bool) error {
 	return nil
 }
 
-// reloadAfterNodeChange hot reloads the kernel so node refreshes take effect
-// on the running proxy. Errors are logged instead of failing the refresh.
+// reloadAfterNodeChange schedules a background hot reload so node changes
+// take effect on the running proxy without blocking the RPC that made them.
 func (s *NodesService) reloadAfterNodeChange() {
 	if s.core.rtm == nil {
 		return
 	}
-	if err := s.core.rtm.reloadRunning(); err != nil && s.core.logs != nil {
-		s.core.logs.app("error", "刷新订阅后重载内核失败：%v", err)
-	}
+	s.core.requestReload()
 }
 
 func (s *NodesService) addOrUpdateSubscription(ctx context.Context, id, name, rawURL, userAgent string, useProxy bool) (Subscription, error) {
@@ -984,14 +983,13 @@ func (s *NodesService) CloneNode(id string) (node.Node, error) {
 	n := src.Clone()
 	baseName := src.Name + " 副本"
 	name := baseName
-	for i := 2; ; i++ {
-		var count int
-		if err := st.DB().QueryRow(`SELECT count(*) FROM nodes WHERE name=?`, name).Scan(&count); err != nil {
-			return node.Node{}, err
-		}
-		if count == 0 {
-			break
-		}
+	// Pick the first free clone name with one indexed lookup instead of a
+	// count(*) round-trip per candidate.
+	used, err := existingCloneNames(st, baseName)
+	if err != nil {
+		return node.Node{}, err
+	}
+	for i := 2; used[name]; i++ {
 		name = fmt.Sprintf("%s %d", baseName, i)
 	}
 	n.ID = newID("n")
@@ -1008,6 +1006,33 @@ func (s *NodesService) CloneNode(id string) (node.Node, error) {
 	}
 	s.reloadAfterNodeChange()
 	return n, nil
+}
+
+// existingCloneNames returns the names already taken by clones of baseName:
+// baseName itself and "baseName <n>". The indexed LIKE query fetches them in
+// a single round-trip.
+func existingCloneNames(st *store.Store, baseName string) (map[string]bool, error) {
+	rows, err := st.DB().Query(`SELECT name FROM nodes WHERE name=? OR name LIKE ? ESCAPE '\'`, baseName, escapeLike(baseName)+" %")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	used := map[string]bool{}
+	for rows.Next() {
+		var existing string
+		if err := rows.Scan(&existing); err != nil {
+			return nil, err
+		}
+		used[existing] = true
+	}
+	return used, rows.Err()
+}
+
+// escapeLike escapes LIKE wildcard characters so a node name is matched
+// literally in a LIKE pattern using ESCAPE '\'.
+func escapeLike(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
 }
 
 // DeleteNode removes one node.

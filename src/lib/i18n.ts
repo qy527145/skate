@@ -81,6 +81,8 @@ const EN: Record<string, string> = {
     "Select groups let you pick a node directly; automatic groups are chosen by latency.",
   "手动选择组点击节点栏即可切换；自动组由内核按延迟选择。":
     "Click the node field of a select group to switch; automatic groups are chosen by latency.",
+  "勾选要测试的节点，再选择测试方式（未勾选则测试当前分组内全部启用节点）。":
+    "Tick the nodes to test, then pick a test (all enabled nodes in the current group when nothing is ticked).",
   "当前路由策略没有代理组，流量按规则直连或拒绝。": "This strategy has no proxy groups; traffic is routed directly or rejected by rules.",
   "开启代理后在这里显示各组与当前出口。": "Groups and current exits appear here while the proxy is running.",
   "等待流量数据…": "Waiting for traffic…",
@@ -1505,6 +1507,8 @@ const RULE_TEXT_EXACT: Record<string, string> = {
   "查看节点详情": "View node details",
   "点击节点查看详情；右键节点或订阅可复制、测试、编辑、启停或删除。按 Ctrl+V 可直接粘贴节点分享链接，批量测试作用于全部启用节点。":
     "Click a node for details; right-click a node or subscription to copy, test, edit, toggle or delete. Press Ctrl+V to paste share links directly; batch tests run on all enabled nodes.",
+  "点击节点查看详情；右键节点或订阅可复制、测试、编辑、启停或删除。按 Ctrl+V 可直接粘贴节点分享链接，批量测试作用于当前分组的启用节点。":
+    "Click a node for details; right-click a node or subscription to copy, test, edit, toggle or delete. Press Ctrl+V to paste share links directly; batch tests run on enabled nodes of the current group.",
   "删除节点": "Delete node",
   "确定从节点池删除「{name}」吗？依赖它的代理组将不再包含该节点。":
     "Delete \"{name}\" from the node pool? Proxy groups that rely on it will no longer include it.",

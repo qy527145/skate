@@ -40,6 +40,13 @@ type Core struct {
 	logs     *logStore
 	bgCancel context.CancelFunc
 
+	// reload serializes and coalesces background kernel hot reloads.
+	reloadMu      sync.Mutex
+	reloadPending bool
+	reloadClosed  bool
+	reloadTimer   *time.Timer
+	reloadWG      sync.WaitGroup
+
 	stateObserver func()
 
 	mode          string
@@ -47,18 +54,65 @@ type Core struct {
 	updateBackend UpdateBackend
 }
 
+// reloadDebounce coalesces bursts of data changes into one kernel reload.
+const reloadDebounce = 100 * time.Millisecond
+
 // requestReload schedules a hot reload of the running kernel after a change
-// in background data (rule sets, node lists). It is a no-op when nothing is
-// running and never blocks the caller.
+// in background data (rule sets, node lists). It never blocks the caller:
+// bursts of changes within the debounce window collapse into a single reload
+// on a background goroutine.
 func (c *Core) requestReload() {
 	if c.rtm == nil {
 		return
 	}
-	go func() {
-		if err := c.rtm.reloadRunning(); err != nil && c.logs != nil {
-			c.logs.app("warn", "热重载内核失败：%v", err)
+	c.reloadMu.Lock()
+	if c.reloadClosed {
+		c.reloadMu.Unlock()
+		return
+	}
+	c.reloadPending = true
+	if c.reloadTimer == nil {
+		c.reloadWG.Add(1)
+		c.reloadTimer = time.AfterFunc(reloadDebounce, c.runReload)
+	}
+	c.reloadMu.Unlock()
+}
+
+func (c *Core) runReload() {
+	defer c.reloadWG.Done()
+	c.reloadMu.Lock()
+	if c.reloadClosed || !c.reloadPending {
+		c.reloadPending = false
+		c.reloadTimer = nil
+		c.reloadMu.Unlock()
+		return
+	}
+	c.reloadPending = false
+	// Clear the timer before releasing the lock so a request arriving during
+	// the reload schedules a fresh one instead of being dropped.
+	c.reloadTimer = nil
+	c.reloadMu.Unlock()
+	if err := c.rtm.reloadRunning(); err != nil && c.logs != nil {
+		c.logs.app("warn", "热重载内核失败：%v", err)
+	}
+}
+
+// stopReloads stops accepting new reload requests and waits for any in-flight
+// reload to finish so Close can tear down the store safely.
+func (c *Core) stopReloads() {
+	c.reloadMu.Lock()
+	c.reloadClosed = true
+	if c.reloadTimer != nil {
+		if c.reloadTimer.Stop() {
+			// The timer never fired, so runReload will not balance the Add
+			// done in requestReload.
+			c.reloadWG.Done()
 		}
-	}()
+		c.reloadTimer = nil
+	}
+	c.reloadPending = false
+	c.reloadMu.Unlock()
+	c.reloadWG.Wait()
 }
 
 // SetStateObserver registers a callback invoked (on its own goroutine) after
@@ -105,6 +159,9 @@ func (c *Core) Open() error {
 		c.mu.Unlock()
 		return errors.New("data directory is not configured")
 	}
+	c.reloadMu.Lock()
+	c.reloadClosed = false
+	c.reloadMu.Unlock()
 	s, err := store.Open(filepath.Join(c.dataDir, "skate.db"))
 	if err != nil {
 		c.mu.Unlock()
@@ -161,6 +218,7 @@ func (c *Core) Close() {
 	if c.rtm != nil {
 		c.rtm.shutdown()
 	}
+	c.stopReloads()
 	c.mu.Lock()
 	logs := c.logs
 	c.mu.Unlock()

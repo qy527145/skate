@@ -38,6 +38,21 @@ type Config struct {
 	RedirectPort int `json:"redirectPort,omitempty"`
 }
 
+// Equal reports whether two gateway configs describe the same firewall and
+// forwarding rules. The runtime uses it to skip tearing down and rebuilding
+// iptables/pf rules when a kernel hot reload leaves gateway settings
+// untouched (for example after adding or cloning a node).
+func (c Config) Equal(other Config) bool {
+	return slices.Equal(c.Interfaces, other.Interfaces) &&
+		slices.Equal(c.ExcludeCIDRs, other.ExcludeCIDRs) &&
+		c.TUNName == other.TUNName &&
+		c.TUNIPv4 == other.TUNIPv4 &&
+		c.TUNIPv6 == other.TUNIPv6 &&
+		c.DNSIPv4 == other.DNSIPv4 &&
+		c.DNSIPv6 == other.DNSIPv6 &&
+		c.RedirectPort == other.RedirectPort
+}
+
 // Resolved is the effective interface/CIDR list derived from settings.
 type Resolved struct {
 	Interfaces        []string

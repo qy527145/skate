@@ -830,11 +830,13 @@ func (r *runtimeManager) allocateGatewayPlan(cfg *compiler.GatewayConfig) (*comp
 	}, nil
 }
 
-func (r *runtimeManager) applyGateway(plan *compiler.Result) error {
+// gatewayConfigOf projects the compiled gateway info into the firewall
+// config shape so the runtime can apply it and detect unchanged rules.
+func gatewayConfigOf(plan *compiler.Result) gateway.Config {
 	if plan == nil || plan.Gateway == nil {
-		return nil
+		return gateway.Config{}
 	}
-	cfg := gateway.Config{
+	return gateway.Config{
 		Interfaces:   plan.Gateway.Interfaces,
 		ExcludeCIDRs: plan.Gateway.ExcludeCIDRs,
 		TUNName:      plan.Gateway.TUNName,
@@ -844,6 +846,13 @@ func (r *runtimeManager) applyGateway(plan *compiler.Result) error {
 		DNSIPv6:      plan.Gateway.DNSIPv6,
 		RedirectPort: plan.Gateway.RedirectPort,
 	}
+}
+
+func (r *runtimeManager) applyGateway(plan *compiler.Result) error {
+	if plan == nil || plan.Gateway == nil {
+		return nil
+	}
+	cfg := gatewayConfigOf(plan)
 	// When TUN runs in the elevated helper (non-root desktop app), gateway
 	// rules must be installed by that root process as well.
 	if h, ok := r.runtimePtr().(*helperRuntime); ok && h.ProcAlive() {
@@ -1323,17 +1332,26 @@ func (r *runtimeManager) reloadRunningLocked() error {
 	if rt == nil {
 		return errors.New("内核未运行")
 	}
-	if plan.Gateway != nil {
+	// Gateway rules depend only on interfaces, TUN name/addresses, DNS and
+	// the redirect port, not on the node list. Rebuilding iptables/pf on every
+	// node change costs seconds on a router and briefly leaves LAN traffic
+	// unmanaged, so skip it when the compiled gateway config is unchanged.
+	// macOS keeps rebuilding because the system-assigned utun name can change
+	// when the kernel restarts (TUNName there is empty).
+	oldGw := gatewayConfigOf(plan)
+	newGw := gatewayConfigOf(newPlan)
+	gatewayChanged := !oldGw.Equal(newGw) || newGw.TUNName == ""
+	if gatewayChanged && plan.Gateway != nil {
 		r.stopGateway()
 	}
 	if err := rt.Reload(newPlan.Config); err != nil {
-		if plan.Gateway != nil {
+		if gatewayChanged && plan.Gateway != nil {
 			_ = r.applyGateway(plan)
 		}
 		return err
 	}
 	r.syncTunDNS(rt, newPlan.TUN)
-	if newPlan.Gateway != nil {
+	if newPlan.Gateway != nil && gatewayChanged {
 		if err := r.applyGateway(newPlan); err != nil {
 			if rerr := rt.Reload(plan.Config); rerr == nil {
 				r.syncTunDNS(rt, plan.TUN)

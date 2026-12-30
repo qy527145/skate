@@ -168,6 +168,8 @@ export interface PickerOption {
   id: string;
   name: string;
   meta?: ReactNode;
+  /** Extra controls rendered beside the option; clicks do not select it. */
+  actions?: ReactNode;
   sub?: string;
   keywords?: string;
   disabled?: boolean;
@@ -386,14 +388,20 @@ export function SearchPicker({
                   const highlighted = i === active;
                   return (
                     <li key={o.id || "__empty"} role="option" aria-selected={selected}>
+                      <div
+                        onMouseEnter={() => setActive(i)}
+                        className={cn(
+                          "flex items-center gap-1 rounded-lg transition-colors",
+                          highlighted ? "bg-panel-2" : "",
+                        )}
+                      >
                       <button
                         type="button"
                         disabled={o.disabled}
-                        onMouseEnter={() => setActive(i)}
                         onClick={() => choose(o.id)}
                         className={cn(
-                          "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors disabled:pointer-events-none disabled:opacity-45",
-                          highlighted ? "bg-panel-2 text-fg" : "text-fg",
+                          "flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors disabled:pointer-events-none disabled:opacity-45",
+                          "text-fg",
                         )}
                       >
                         {mode === "select" && (
@@ -414,6 +422,15 @@ export function SearchPicker({
                         {o.meta && <span className="flex shrink-0 items-center gap-1">{o.meta}</span>}
                         {mode === "add" && <Icon name="plus" className="size-3.5 shrink-0 text-faint" />}
                       </button>
+                      {o.actions && (
+                        <span
+                          className="flex shrink-0 items-center gap-0.5 pr-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {o.actions}
+                        </span>
+                      )}
+                      </div>
                     </li>
                   );
                 })

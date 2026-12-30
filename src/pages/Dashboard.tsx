@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   CaptureService,
   GroupsService,
   NodesService,
+  ProbeService,
   RuntimeService,
   SettingsService,
   StrategiesService,
@@ -12,8 +13,10 @@ import {
   type StrategyDetail,
   type StrategySummary,
   type Subscription,
+  type TestProgress,
   type TrafficSample,
 } from "../mygo";
+import { Channel } from "../lib/rpc";
 import { Card, PageHeader } from "../components/Card";
 import { Modal } from "../components/Modal";
 import { SearchPicker } from "../components/Popover";
@@ -71,18 +74,24 @@ function DelayBadge({ test }: { test?: Record<string, NodeTest> }) {
   );
 }
 
+type QuickTestKind = "tcping" | "delay";
+
 function GroupRow({
   group,
   busy,
   pendingNodeId,
   tests,
+  testingNodes,
   onSelect,
+  onTestNode,
 }: {
   group: GroupView;
   busy: boolean;
   pendingNodeId: string | null;
   tests: Record<string, Record<string, NodeTest>>;
+  testingNodes: Record<string, QuickTestKind>;
   onSelect: (groupID: string, nodeID: string) => void;
+  onTestNode: (nodeID: string, kind: QuickTestKind) => void;
 }) {
   const members = group.members ?? [];
   const kind = kindOfGroup(group);
@@ -107,19 +116,57 @@ function GroupRow({
     );
   }
   const entryId = (m: GroupMember) => m.nodeId ?? m.groupId ?? "";
+  const quickTestBtnCls =
+    "grid size-6 place-items-center rounded-md text-muted transition-colors hover:bg-panel hover:text-fg disabled:pointer-events-none disabled:opacity-45";
   const options = members
     .filter((m) => !!entryId(m))
-    .map((m) => ({
-      id: entryId(m),
-      name: m.name,
-      meta: m.groupId ? (
-        <Badge tone="accent" className="rounded-md">
-          {t("代理组")}
-        </Badge>
-      ) : (
-        <DelayBadge test={tests[m.nodeId ?? ""]} />
-      ),
-    }));
+    .map((m) => {
+      const nodeID = m.nodeId ?? "";
+      const testing = nodeID ? testingNodes[nodeID] : undefined;
+      return {
+        id: entryId(m),
+        name: m.name,
+        meta: m.groupId ? (
+          <Badge tone="accent" className="rounded-md">
+            {t("代理组")}
+          </Badge>
+        ) : testing ? (
+          <Spinner className="size-3" />
+        ) : (
+          <DelayBadge test={tests[nodeID]} />
+        ),
+        actions: nodeID ? (
+          <>
+            <button
+              type="button"
+              className={quickTestBtnCls}
+              disabled={!!testing}
+              aria-label={t("TCP 测活")}
+              title={t("TCP 测活")}
+              onClick={(e) => {
+                e.stopPropagation();
+                onTestNode(nodeID, "tcping");
+              }}
+            >
+              <Icon name="activity" className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              className={quickTestBtnCls}
+              disabled={!!testing}
+              aria-label={t("延迟测试")}
+              title={t("延迟测试")}
+              onClick={(e) => {
+                e.stopPropagation();
+                onTestNode(nodeID, "delay");
+              }}
+            >
+              <Icon name="zap" className="size-3.5" />
+            </button>
+          </>
+        ) : undefined,
+      };
+    });
   const currentMember = members.find((m) => entryId(m) === group.nowNodeId);
   const currentName = currentMember?.name || group.now || "";
   return (
@@ -279,6 +326,8 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
   const [nodeTests, setNodeTests] = useState<Record<string, Record<string, NodeTest>>>({});
   const [offlineGroups, setOfflineGroups] = useState<GroupView[]>([]);
   const [nodePending, setNodePending] = useState<string | null>(null);
+  const [testingNodes, setTestingNodes] = useState<Record<string, QuickTestKind>>({});
+  const testChansRef = useRef(new Map<string, Channel<TestProgress>>());
   const [portOpen, setPortOpen] = useState(false);
   const [portDraft, setPortDraft] = useState("");
   const [portError, setPortError] = useState<string | null>(null);
@@ -286,6 +335,14 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
   const [subBusy, setSubBusy] = useState(false);
   const [lanBusy, setLanBusy] = useState(false);
   const [actionNotice, setActionNotice] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+
+  useEffect(() => {
+    const chans = testChansRef.current;
+    return () => {
+      for (const ch of chans.values()) ch.close();
+      chans.clear();
+    };
+  }, []);
 
   useEffect(() => {
     SettingsService.all()
@@ -532,6 +589,49 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
       setSubBusy(false);
     }
   };
+
+  // Quick-test a single node from the group picker without leaving the
+  // overview page. Results stream back through ProbeService and update the
+  // latency badge in place.
+  const testNode = useCallback((nodeID: string, kind: QuickTestKind) => {
+    const chans = testChansRef.current;
+    if (!nodeID || chans.has(nodeID)) return;
+    const ch = new Channel<TestProgress>();
+    chans.set(nodeID, ch);
+    setTestingNodes((prev) => ({ ...prev, [nodeID]: kind }));
+    const call = kind === "tcping" ? ProbeService.testTCPing([nodeID], ch) : ProbeService.testDelay([nodeID], ch);
+    void (async () => {
+      try {
+        for await (const p of ch) {
+          if (p.started || !p.nodeId) continue;
+          const tr: NodeTest = {
+            nodeId: p.nodeId,
+            kind: p.kind,
+            value: p.value,
+            error: p.error ?? "",
+            testedAt: p.testedAt ?? Math.floor(Date.now() / 1000),
+          };
+          setNodeTests((prev) => ({
+            ...prev,
+            [p.nodeId as string]: { ...(prev[p.nodeId as string] ?? {}), [p.kind]: tr },
+          }));
+        }
+      } catch {
+        // Channel closed on cancel/unmount.
+      } finally {
+        chans.delete(nodeID);
+        setTestingNodes((prev) => {
+          if (!(nodeID in prev)) return prev;
+          const next = { ...prev };
+          delete next[nodeID];
+          return next;
+        });
+      }
+    })();
+    call.catch((e: unknown) => {
+      setActionNotice({ tone: "danger", text: errorMessage(e) });
+    });
+  }, []);
 
   const selectNode = async (groupID: string, nodeID: string) => {
     if (!activeStrategy) return;
@@ -889,7 +989,9 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                     busy={busy || nodePending !== null}
                     pendingNodeId={nodePending}
                     tests={nodeTests}
+                    testingNodes={testingNodes}
                     onSelect={(groupID, nodeID) => void selectNode(groupID, nodeID)}
+                    onTestNode={testNode}
                   />
                 ))}
               </ul>
