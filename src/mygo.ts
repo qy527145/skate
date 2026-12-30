@@ -967,8 +967,13 @@ export const NodesService = {
    * node must remain valid.
    */
   updateNode: bind<[string, NodePatch], Node>("NodesService.UpdateNode", (id: string, patch: NodePatch) => [id, patch]),
-  /** UpdateSubscription updates subscription metadata without fetching. */
-  updateSubscription: bind<[string, string, string, boolean, boolean], void>("NodesService.UpdateSubscription", (id: string, name: string, userAgent: string, useProxy: boolean, enabled: boolean) => [id, name, userAgent, useProxy, enabled]),
+  /**
+   * UpdateSubscription updates subscription settings. When the URL changes the
+   * new address is fetched immediately and the node pool is merged from it, so
+   * an edited subscription takes effect without a separate refresh. A failed
+   * fetch keeps the old URL and returns the fetch error.
+   */
+  updateSubscription: bind<[string, string, string, string, boolean, boolean], void>("NodesService.UpdateSubscription", (id: string, name: string, rawURL: string, userAgent: string, useProxy: boolean, enabled: boolean) => [id, name, rawURL, userAgent, useProxy, enabled]),
 } as const;
 
 /**

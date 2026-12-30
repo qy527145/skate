@@ -253,7 +253,7 @@ func TestSubscriptionSettingsAndScheduledRefresh(t *testing.T) {
 	if lastUA != "global-ua/1.0" {
 		t.Fatalf("global UA = %q", lastUA)
 	}
-	if err := svc.UpdateSubscription(sub.ID, "改名订阅", "custom-ua/2.0", false, true); err != nil {
+	if err := svc.UpdateSubscription(sub.ID, "改名订阅", srv.URL, "custom-ua/2.0", false, true); err != nil {
 		t.Fatal(err)
 	}
 	subs, _ := svc.ListSubscriptions()
@@ -732,5 +732,43 @@ func TestUpdateNodeCredentials(t *testing.T) {
 				t.Fatalf("username not cleared: %+v", n.Extra)
 			}
 		}
+	}
+}
+
+func TestUpdateSubscriptionURL(t *testing.T) {
+	const linkA = "trojan://pw1@a.example.com:443#A\n"
+	const linkB = "trojan://pw2@b.example.com:443#B\n"
+	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(linkA))
+	}))
+	defer srvA.Close()
+	srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(linkB))
+	}))
+	defer srvB.Close()
+
+	svc, _ := newTestNodesService(t)
+	sub, err := svc.AddSubscription("订阅", srvA.URL, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UpdateSubscription(sub.ID, "改名", srvB.URL, "", false, true); err != nil {
+		t.Fatal(err)
+	}
+	subs, _ := svc.ListSubscriptions()
+	if len(subs) != 1 || subs[0].URL != srvB.URL || subs[0].Name != "改名" || subs[0].NodeCount != 1 || !subs[0].Enabled {
+		t.Fatalf("subs after URL edit = %+v", subs)
+	}
+	nodes, _ := svc.ListNodes()
+	if len(nodes) != 1 || nodes[0].Server != "b.example.com" || nodes[0].Password != "pw2" {
+		t.Fatalf("nodes after URL edit = %+v", nodes)
+	}
+	// A failed fetch keeps the existing URL and nodes.
+	if err := svc.UpdateSubscription(sub.ID, "改名", "http://127.0.0.1:1/unreachable", "", false, true); err == nil {
+		t.Fatal("unreachable URL accepted")
+	}
+	subs, _ = svc.ListSubscriptions()
+	if subs[0].URL != srvB.URL || subs[0].NodeCount != 1 {
+		t.Fatalf("failed update changed subscription: %+v", subs[0])
 	}
 }

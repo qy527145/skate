@@ -410,10 +410,17 @@ func (s *NodesService) RefreshSubscriptions(onlyDue bool) ([]SubscriptionRefresh
 	return out, nil
 }
 
-// UpdateSubscription updates subscription metadata without fetching.
-func (s *NodesService) UpdateSubscription(id, name, userAgent string, useProxy, enabled bool) error {
+// UpdateSubscription updates subscription settings. When the URL changes the
+// new address is fetched immediately and the node pool is merged from it, so
+// an edited subscription takes effect without a separate refresh. A failed
+// fetch keeps the old URL and returns the fetch error.
+func (s *NodesService) UpdateSubscription(id, name, rawURL, userAgent string, useProxy, enabled bool) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("订阅 ID 不能为空")
+	}
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return errors.New("订阅地址不能为空")
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -422,6 +429,20 @@ func (s *NodesService) UpdateSubscription(id, name, userAgent string, useProxy, 
 	st, err := s.core.db()
 	if err != nil {
 		return err
+	}
+	var oldURL string
+	if err := st.DB().QueryRow(`SELECT url FROM subscriptions WHERE id=?`, id).Scan(&oldURL); err != nil {
+		return fmt.Errorf("订阅 %q 不存在：%w", id, err)
+	}
+	if oldURL != rawURL {
+		if _, err := s.addOrUpdateSubscription(context.Background(), id, name, rawURL, userAgent, useProxy); err != nil {
+			return err
+		}
+		if _, err := st.DB().Exec(`UPDATE subscriptions SET enabled=? WHERE id=?`, boolInt(enabled), id); err != nil {
+			return err
+		}
+		s.reloadAfterNodeChange()
+		return nil
 	}
 	res, err := st.DB().Exec(`UPDATE subscriptions SET name=?, user_agent=?, use_proxy=?, enabled=? WHERE id=?`,
 		name, strings.TrimSpace(userAgent), boolInt(useProxy), boolInt(enabled), id)

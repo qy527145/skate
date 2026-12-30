@@ -185,9 +185,11 @@ export function Nodes() {
   const [reveal, setReveal] = useState<Record<string, boolean>>({});
   const [editSub, setEditSub] = useState<Subscription | null>(null);
   const [editName, setEditName] = useState("");
+  const [editSubUrl, setEditSubUrl] = useState("");
   const [editUA, setEditUA] = useState("");
   const [editUseProxy, setEditUseProxy] = useState(false);
   const [editEnabled, setEditEnabled] = useState(true);
+  const [editSubError, setEditSubError] = useState<string | null>(null);
   const [savingSub, setSavingSub] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -514,22 +516,29 @@ export function Nodes() {
   const openEditSub = (sub: Subscription) => {
     setEditSub(sub);
     setEditName(sub.name);
+    setEditSubUrl(sub.url);
     setEditUA(sub.userAgent ?? "");
     setEditUseProxy(!!sub.useProxy);
     setEditEnabled(sub.enabled !== false);
+    setEditSubError(null);
   };
 
   const saveEditSub = async () => {
     if (!editSub) return;
+    const url = editSubUrl.trim();
+    if (!url) {
+      setEditSubError(t("订阅地址不能为空"));
+      return;
+    }
     setSavingSub(true);
-    setNotice(null);
+    setEditSubError(null);
     try {
-      await NodesService.updateSubscription(editSub.id, editName, editUA, editUseProxy, editEnabled);
+      await NodesService.updateSubscription(editSub.id, editName, url, editUA, editUseProxy, editEnabled);
       await reload();
       setEditSub(null);
-      setNotice(t("订阅设置已更新"));
+      setNotice(url !== editSub.url ? t("订阅地址已更新，节点已刷新") : t("订阅设置已更新"));
     } catch (e) {
-      setNotice(errorMessage(e));
+      setEditSubError(errorMessage(e));
     } finally {
       setSavingSub(false);
     }
@@ -1254,23 +1263,71 @@ export function Nodes() {
       {editSub && (
         <Modal
           title={t("编辑订阅")}
-          onClose={() => setEditSub(null)}
+          onClose={() => {
+            if (!savingSub) setEditSub(null);
+          }}
           footer={
             <>
-              <button type="button" onClick={() => setEditSub(null)} className={smallBtnCls}>
+              <button
+                type="button"
+                disabled={savingSub}
+                onClick={() => setEditSub(null)}
+                className={smallBtnCls}
+              >
                 {t("取消")}
               </button>
-              <button type="button" disabled={savingSub} onClick={() => void saveEditSub()} className={primaryBtnCls}>
-                {savingSub ? t("保存中…") : t("保存")}
+              <button
+                type="button"
+                disabled={savingSub || editSubUrl.trim() === ""}
+                onClick={() => void saveEditSub()}
+                className={primaryBtnCls}
+              >
+                {savingSub ? <Spinner className="border-white/40 border-t-white" /> : <Icon name="check" className="size-3.5" />}
+                {savingSub
+                  ? editSubUrl.trim() !== editSub.url
+                    ? t("保存并刷新中…")
+                    : t("保存中…")
+                  : editSubUrl.trim() !== editSub.url
+                    ? t("保存并刷新")
+                    : t("保存")}
               </button>
             </>
           }
         >
-          <div className="space-y-3.5">
-            <Field label={t("订阅名称")}>
-              <input value={editName} onChange={(e) => setEditName(e.target.value)} className={inputCls} />
+          <form
+            className="space-y-3.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!savingSub && editSubUrl.trim() !== "") void saveEditSub();
+            }}
+          >
+            {editSubError && <Alert tone="danger">{editSubError}</Alert>}
+            <Field
+              label={t("订阅 URL")}
+              hint={
+                editSubUrl.trim() !== editSub.url
+                  ? t("地址已修改：保存后会立即拉取新订阅并更新节点，拉取失败时保留原地址。")
+                  : t("修改地址后会立即拉取新订阅并更新节点；拉取失败时保留原地址。")
+              }
+            >
+              <input
+                value={editSubUrl}
+                onChange={(e) => {
+                  setEditSubUrl(e.target.value);
+                  setEditSubError(null);
+                }}
+                placeholder="https://example.com/api/v1/client/subscribe?token=..."
+                spellCheck={false}
+                autoComplete="off"
+                className={cn(inputCls, "font-mono text-[12px]")}
+              />
             </Field>
-            <UserAgentField value={editUA} onChange={setEditUA} />
+            <div className="grid gap-3.5 sm:grid-cols-2">
+              <Field label={t("订阅名称")}>
+                <input value={editName} onChange={(e) => setEditName(e.target.value)} className={inputCls} />
+              </Field>
+              <UserAgentField value={editUA} onChange={setEditUA} />
+            </div>
             <div className="divide-y divide-line rounded-xl border border-line bg-panel-2/30 px-3.5">
               <div className="flex items-center justify-between gap-3 py-3">
                 <div>
@@ -1287,7 +1344,7 @@ export function Nodes() {
                 <Toggle checked={editEnabled} onChange={() => setEditEnabled((v) => !v)} label={t("自动刷新")} />
               </div>
             </div>
-          </div>
+          </form>
         </Modal>
       )}
 

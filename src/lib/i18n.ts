@@ -1311,6 +1311,12 @@ const EN: Record<string, string> = {
   "修改密码后，其他设备上的登录会话会立即失效。":
     "Changing the password immediately signs out sessions on other devices.",
   "管理密码已更新，其他设备上的登录已失效": "Admin password updated; other sessions have been signed out",
+  "订阅地址不能为空": "Subscription URL cannot be empty",
+  "订阅地址已更新，节点已刷新": "Subscription URL updated and nodes refreshed",
+  "地址已修改：保存后会立即拉取新订阅并更新节点，拉取失败时保留原地址。": "URL changed: saving fetches the new subscription and updates nodes immediately; the old URL is kept if fetching fails.",
+  "修改地址后会立即拉取新订阅并更新节点；拉取失败时保留原地址。": "Changing the URL fetches the new subscription and updates nodes immediately; the old URL is kept if fetching fails.",
+  "保存并刷新中…": "Saving and refreshing…",
+  "保存并刷新": "Save and refresh",
   "未命名节点": "Unnamed node",
   "连接信息": "Connection",
   "服务器地址与端口是节点的必需信息。": "Server address and port are required.",
