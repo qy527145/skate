@@ -1256,6 +1256,13 @@ const EN: Record<string, string> = {
   "局域网网关模式已开启并生效": "LAN gateway mode enabled and active",
   "局域网网关模式已关闭": "LAN gateway mode disabled",
   "局域网网关模式已保存，开启代理后生效": "LAN gateway mode saved; it takes effect when the proxy starts",
+  "UDP 直连（不经过代理）": "Direct UDP (bypass proxy)",
+  "除 DNS 外的 UDP 流量直接走本地网络，不交给代理节点。多数 Shadowsocks 节点会丢弃 UDP，转发 UDP 会卡到超时才失败；开启后 NTP、STUN 等 UDP 立即直连。":
+    "UDP traffic other than DNS goes out the local network instead of the proxy node. Most Shadowsocks nodes drop UDP, so relayed UDP hangs until timeout; with this on, NTP and STUN work immediately and directly.",
+  "拒绝 QUIC（强制回落 TCP）": "Reject QUIC (force TCP fallback)",
+  "直接拒绝 TUN 上的 UDP 443（QUIC），让浏览器立即改用 TCP，不再等待 QUIC 握手超时；开启后访问 Google、YouTube 等网站会明显更快。":
+    "Rejects UDP 443 (QUIC) on TUN so browsers switch to TCP immediately instead of waiting for a QUIC handshake timeout; sites such as Google and YouTube load noticeably faster.",
+  "已生效": "Applied",
   // Auth & web access
   "设置管理密码": "Set admin password",
   "首次使用 Web 控制台，请先设置一个管理密码。之后每次访问都需要用它登录。":

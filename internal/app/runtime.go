@@ -51,6 +51,8 @@ const (
 	settingCaptureExclude        = "captureExclude"
 	settingCaptureExcludeDomains = "captureExcludeDomains"
 	settingCaptureMitmweb        = "captureMitmwebPath"
+	settingUDPDirect             = "udpDirect"
+	settingRejectQuic            = "rejectQuic"
 
 	backendEmbedded = "embedded"
 	backendHelper   = "helper"
@@ -277,6 +279,19 @@ func (c *Core) allowLanSetting() bool {
 
 func (c *Core) captureEnabledSetting() bool {
 	return c.getSetting(settingCaptureEnabled, "0") == "1"
+}
+
+// udpDirectSetting routes non-DNS UDP directly instead of through the proxy
+// node. It defaults to on because many shadowsocks nodes drop UDP, leaving
+// fake-IP UDP flows stuck until they time out.
+func (c *Core) udpDirectSetting() bool {
+	return c.getSetting(settingUDPDirect, "1") == "1"
+}
+
+// rejectQuicSetting rejects UDP 443 from TUN so browsers fall back to TCP
+// immediately. It defaults to on to avoid QUIC handshake timeouts.
+func (c *Core) rejectQuicSetting() bool {
+	return c.getSetting(settingRejectQuic, "1") == "1"
 }
 
 // captureConfig builds the compiler capture options from settings and the
@@ -778,6 +793,8 @@ func (r *runtimeManager) compileStrategyForKernel(strategyID string, mixedPort, 
 		Gateway:     gatewayCfg,
 		GatewayPlan: gwPlan,
 		Capture:     capture,
+		UDPDirect:   r.core.udpDirectSetting(),
+		RejectQuic:  r.core.rejectQuicSetting(),
 		AllowLan:    r.core.allowLanSetting(),
 		GeoDir:      filepath.Join(base, "singbox", "geo"),
 		RuleSetDir:  filepath.Join(base, "singbox", "rulesets"),
@@ -811,6 +828,7 @@ func (r *runtimeManager) gatewayCompileOptions() (*compiler.GatewayConfig, error
 		Interfaces:        resolved.Interfaces,
 		ExcludeInterfaces: resolved.ExcludeInterfaces,
 		ExcludeCIDRs:      resolved.ExcludeCIDRs,
+		RejectQuic:        r.core.rejectQuicSetting(),
 	}, nil
 }
 
@@ -845,6 +863,7 @@ func gatewayConfigOf(plan *compiler.Result) gateway.Config {
 		DNSIPv4:      plan.Gateway.DNSIPv4,
 		DNSIPv6:      plan.Gateway.DNSIPv6,
 		RedirectPort: plan.Gateway.RedirectPort,
+		RejectQuic:   plan.Gateway.RejectQuic,
 	}
 }
 

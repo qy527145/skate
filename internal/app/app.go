@@ -357,7 +357,7 @@ func (s *SettingsService) Set(key, value string) error {
 	if key == settingKernel {
 		value = normalizeKernelSetting(value)
 	}
-	if key == settingTunMode || key == settingGatewayMode || key == settingAllowLan || key == settingCaptureEnabled || key == settingRewriteEnabled {
+	if key == settingTunMode || key == settingGatewayMode || key == settingAllowLan || key == settingCaptureEnabled || key == settingRewriteEnabled || key == settingUDPDirect || key == settingRejectQuic {
 		if value == "1" {
 			value = "1"
 		} else {

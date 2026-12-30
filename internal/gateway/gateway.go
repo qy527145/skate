@@ -36,6 +36,10 @@ type Config struct {
 	// being routed through the TUN stack. UDP and DNS keep using TUN. Zero
 	// disables the redirect path.
 	RedirectPort int `json:"redirectPort,omitempty"`
+	// RejectQuic rejects UDP 443 arriving on the gateway interfaces so LAN
+	// clients fall back to TCP immediately. The jump reuses the redirect
+	// chain, so existing cleanup logic removes it with the other rules.
+	RejectQuic bool `json:"rejectQuic,omitempty"`
 }
 
 // Equal reports whether two gateway configs describe the same firewall and
@@ -50,7 +54,8 @@ func (c Config) Equal(other Config) bool {
 		c.TUNIPv6 == other.TUNIPv6 &&
 		c.DNSIPv4 == other.DNSIPv4 &&
 		c.DNSIPv6 == other.DNSIPv6 &&
-		c.RedirectPort == other.RedirectPort
+		c.RedirectPort == other.RedirectPort &&
+		c.RejectQuic == other.RejectQuic
 }
 
 // Resolved is the effective interface/CIDR list derived from settings.

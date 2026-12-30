@@ -75,6 +75,8 @@ interface SettingsForm {
   mixedPort: string;
   systemProxy: boolean;
   tunMode: boolean;
+  udpDirect: boolean;
+  rejectQuic: boolean;
   gatewayMode: boolean;
   gatewayInterfaces: string;
   gatewayLanCidrs: string;
@@ -101,6 +103,8 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
     mixedPort: all.mixedPort || "7890",
     systemProxy: all.systemProxy === "1",
     tunMode: all.tunMode === "1",
+    udpDirect: all.udpDirect !== "0",
+    rejectQuic: all.rejectQuic !== "0",
     gatewayMode: all.gatewayMode === "1",
     gatewayInterfaces: all.gatewayInterfaces || "",
     gatewayLanCidrs: all.gatewayLanCidrs || "",
@@ -496,6 +500,28 @@ export function Settings({
       setNotice(st.running ? t("TUN 模式已切换并生效") : t("TUN 模式已保存，开启代理后生效"));
     } catch (e) {
       setForm((f) => ({ ...f, tunMode: prev }));
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const toggleKernelSwitch = async (key: "udpDirect" | "rejectQuic") => {
+    const prev = form[key];
+    const next = !prev;
+    setForm((f) => ({ ...f, [key]: next }));
+    setBusy(key);
+    setError(null);
+    setNotice(null);
+    try {
+      await SettingsService.set(key, next ? "1" : "0");
+      let st = status;
+      if (status?.running) st = await RuntimeService.reload();
+      setStatus(st);
+      setNotice(st?.running ? t("已生效") : t("已保存，代理启动后生效"));
+    } catch (e) {
+      await SettingsService.set(key, prev ? "1" : "0").catch(() => {});
+      setForm((f) => ({ ...f, [key]: prev }));
       setError(errorMessage(e));
     } finally {
       setBusy(null);
@@ -1154,6 +1180,30 @@ export function Settings({
                   disabled={busy === "tun" || form.gatewayMode}
                   onChange={() => void toggleTun()}
                   label={t("TUN 模式")}
+                />
+              </ToggleRow>
+              <ToggleRow
+                icon="route"
+                title={t("UDP 直连（不经过代理）")}
+                description={t("除 DNS 外的 UDP 流量直接走本地网络，不交给代理节点。多数 Shadowsocks 节点会丢弃 UDP，转发 UDP 会卡到超时才失败；开启后 NTP、STUN 等 UDP 立即直连。")}
+              >
+                <Toggle
+                  checked={form.udpDirect}
+                  disabled={busy === "udpDirect"}
+                  onChange={() => void toggleKernelSwitch("udpDirect")}
+                  label={t("UDP 直连（不经过代理）")}
+                />
+              </ToggleRow>
+              <ToggleRow
+                icon="shield"
+                title={t("拒绝 QUIC（强制回落 TCP）")}
+                description={t("直接拒绝 TUN 上的 UDP 443（QUIC），让浏览器立即改用 TCP，不再等待 QUIC 握手超时；开启后访问 Google、YouTube 等网站会明显更快。")}
+              >
+                <Toggle
+                  checked={form.rejectQuic}
+                  disabled={busy === "rejectQuic"}
+                  onChange={() => void toggleKernelSwitch("rejectQuic")}
+                  label={t("拒绝 QUIC（强制回落 TCP）")}
                 />
               </ToggleRow>
               {(status?.gatewaySupported ?? (info?.os === "linux" || info?.os === "darwin")) && (

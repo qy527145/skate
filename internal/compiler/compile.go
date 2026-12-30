@@ -51,6 +51,14 @@ type Options struct {
 	// Capture enables mitmproxy capture for TCP traffic entering through the
 	// TUN inbound and the mixed proxy port. Nil disables capture.
 	Capture *CaptureConfig
+	// UDPDirect routes non-DNS UDP from TUN directly to the internet instead of
+	// sending it through the selected proxy outbound. Many shadowsocks nodes
+	// drop UDP, which leaves fake-IP UDP flows hanging until they time out, so
+	// this is enabled by default in the app settings.
+	UDPDirect bool
+	// RejectQuic rejects QUIC (UDP 443) from TUN so browsers fall back to TCP
+	// immediately instead of waiting for a QUIC handshake timeout.
+	RejectQuic bool
 	// AllowLan binds the user-facing mixed listener on all interfaces so
 	// other devices on the LAN can use this proxy. The probe listener stays
 	// on loopback regardless.
@@ -525,6 +533,14 @@ func CompileStrategy(s model.Strategy, nodes []node.Node, opts Options) (*Result
 	}
 
 	rules := make([]string, 0, len(st.Rules)+1)
+	if opts.TUN {
+		if opts.RejectQuic {
+			rules = append(rules, "AND,((IN-TYPE,TUN),(NETWORK,UDP),(DST-PORT,443)),REJECT")
+		}
+		if opts.UDPDirect {
+			rules = append(rules, "AND,((IN-TYPE,TUN),(NETWORK,UDP)),DIRECT")
+		}
+	}
 	if capture != nil {
 		captureLines, err := mihomoCaptureRules(capture)
 		if err != nil {

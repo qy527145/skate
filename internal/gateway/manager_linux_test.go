@@ -72,6 +72,37 @@ func TestRestoreScriptOmitsRedirectWithoutPort(t *testing.T) {
 	}
 }
 
+func TestBuildRulesRejectQuic(t *testing.T) {
+	cfg := Config{
+		Interfaces:   []string{"br-lan"},
+		ExcludeCIDRs: []string{"192.168.1.0/24"},
+		TUNName:      "skate0",
+		DNSIPv4:      "10.255.255.2",
+		DNSIPv6:      "fd73::2",
+		RedirectPort: 7891,
+		RejectQuic:   true,
+	}
+	script := restoreScript(buildRules4(cfg), false)
+	if !strings.Contains(script, "-A SKATE_GATEWAY_FWD -d 192.168.1.0/24 -j RETURN\n-A SKATE_GATEWAY_FWD -i br-lan -p udp --dport 443 -j REJECT\n") {
+		t.Fatalf("IPv4 QUIC reject rule missing or LAN RETURN not first:\n%s", script)
+	}
+	// The reject rule must precede the TUN ACCEPT rules so it actually matches.
+	rejectIdx := strings.Index(script, "-p udp --dport 443 -j REJECT")
+	acceptIdx := strings.Index(script, "-i br-lan -o skate0 -j ACCEPT")
+	if rejectIdx < 0 || acceptIdx < 0 || rejectIdx > acceptIdx {
+		t.Fatalf("QUIC reject must come before TUN ACCEPT (reject=%d accept=%d):\n%s", rejectIdx, acceptIdx, script)
+	}
+	script6 := restoreScript(buildRules6(cfg), true)
+	if !strings.Contains(script6, "-A SKATE_GATEWAY_FWD6 -i br-lan -p udp --dport 443 -j REJECT\n") {
+		t.Fatalf("IPv6 QUIC reject rule missing:\n%s", script6)
+	}
+	off := cfg
+	off.RejectQuic = false
+	if strings.Contains(restoreScript(buildRules4(off), false), "udp --dport 443 -j REJECT") {
+		t.Fatal("QUIC reject rule must be omitted when RejectQuic is false")
+	}
+}
+
 func TestConfigEqual(t *testing.T) {
 	a := Config{Interfaces: []string{"br-lan"}, ExcludeCIDRs: []string{"192.168.1.0/24"}, TUNName: "skate0", DNSIPv4: "10.0.0.2", RedirectPort: 7891}
 	b := a
@@ -86,5 +117,10 @@ func TestConfigEqual(t *testing.T) {
 	c.RedirectPort = 0
 	if a.Equal(c) {
 		t.Fatal("redirect port change must differ")
+	}
+	d := a
+	d.RejectQuic = true
+	if a.Equal(d) {
+		t.Fatal("reject-quic change must differ")
 	}
 }

@@ -50,6 +50,9 @@ type GatewayConfig struct {
 	// being routed through the TUN stack, while UDP and DNS stay on TUN. Zero
 	// keeps pure TUN.
 	RedirectPort int
+	// RejectQuic rejects UDP 443 on the gateway interfaces in the firewall so
+	// LAN clients fall back to TCP immediately.
+	RejectQuic bool
 }
 
 // GatewayPlan carries the non-overlapping prefixes chosen by the runtime for
@@ -81,6 +84,8 @@ type GatewayInfo struct {
 	// RedirectPort is the TCP redirect listener port when the REDIRECT
 	// acceleration path is active; zero means pure TUN.
 	RedirectPort int
+	// RejectQuic is true when UDP 443 should be rejected at the gateway.
+	RejectQuic bool
 }
 
 // AddrPlan returns the effective plan in the shape Options.GatewayPlan uses.
@@ -192,6 +197,7 @@ func gatewayInfo(opts Options, kernel string) (*GatewayInfo, error) {
 		FakeIPv4:          eff.FakeIPv4,
 		FakeIPv6:          eff.FakeIPv6,
 		RedirectPort:      opts.Gateway.RedirectPort,
+		RejectQuic:        opts.Gateway.RejectQuic,
 	}, nil
 }
 

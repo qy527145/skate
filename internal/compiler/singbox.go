@@ -401,6 +401,42 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 				"action":   "hijack-dns",
 			},
 		)
+		// QUIC (UDP 443) reject and UDP direct rules come before capture and
+		// user rules: browsers fall back to TCP as soon as QUIC is refused,
+		// and non-DNS UDP leaves the proxy path where most nodes drop it.
+		if opts.RejectQuic {
+			routeRules = append(routeRules, map[string]any{
+				"inbound":  []string{singbox.TunInboundTag},
+				"network":  []string{"udp"},
+				"port":     []uint16{443},
+				"action":   "reject",
+			})
+		}
+		if opts.UDPDirect {
+			// Resolving the fake-IP domain first supplies the real destination
+			// address for the direct flow. Pin the lookup to the domestic DoT
+			// server that backs real resolution for this preset instead of
+			// letting it fall through to the proxied remote DoH rule.
+			resolveRule := map[string]any{
+				"inbound": []string{singbox.TunInboundTag},
+				"network": []string{"udp"},
+				"action":  "resolve",
+			}
+			if useTunFakeIP {
+				if dnsPreset == "system" {
+					resolveRule["server"] = "sys-1"
+				} else {
+					resolveRule["server"] = "ali"
+				}
+			}
+			routeRules = append(routeRules,
+				resolveRule,
+				map[string]any{
+					"inbound":  []string{singbox.TunInboundTag},
+					"network":  []string{"udp"},
+					"outbound": "direct",
+				})
+		}
 	}
 	if capture != nil {
 		for _, rule := range singBoxCaptureRules(capture) {
@@ -607,7 +643,7 @@ func compileSingBoxStrategy(s model.Strategy, nodes []node.Node, opts Options) (
 		// local upstream server from the block.
 		if tag, ok := nodeDomainResolverTag(dnsBlock); ok {
 			for _, ob := range outbounds {
-				if isOutboundNode(ob) {
+				if isOutboundNode(ob) || ob["type"] == "direct" {
 					ob["domain_resolver"] = tag
 				}
 			}

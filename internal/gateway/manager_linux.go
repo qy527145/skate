@@ -229,6 +229,22 @@ func buildRules4(cfg Config) firewallLines {
 			ruleLine(gatewayDNSChain, "-p", "tcp", "--dport", "53", "-j", "DNAT", "--to-destination", dnsTarget),
 		},
 	}
+	if cfg.RejectQuic {
+		// Reject QUIC arriving from the gateway interfaces before the TUN
+		// ACCEPT rules so LAN clients fall back to TCP immediately. Destinations
+		// inside the kept-direct CIDRs (LAN/container/special ranges) are
+		// returned first so container-to-LAN UDP 443 stays untouched.
+		for _, cidr := range cfg.ExcludeCIDRs {
+			if strings.Contains(cidr, ":") {
+				continue
+			}
+			r.filterFwd = append(r.filterFwd, ruleLine(gatewayFwdChain, "-d", cidr, "-j", "RETURN"))
+		}
+		for _, iface := range cfg.Interfaces {
+			r.filterFwd = append(r.filterFwd,
+				ruleLine(gatewayFwdChain, "-i", iface, "-p", "udp", "--dport", "443", "-j", "REJECT"))
+		}
+	}
 	for _, iface := range cfg.Interfaces {
 		r.filterFwd = append(r.filterFwd,
 			ruleLine(gatewayFwdChain, "-i", iface, "-o", cfg.TUNName, "-j", "ACCEPT"),
@@ -271,6 +287,18 @@ func buildRules6(cfg Config) firewallLines {
 			ruleLine(gatewayDNS6Chain, "-p", "udp", "--dport", "53", "-j", "DNAT", "--to-destination", dnsTarget),
 			ruleLine(gatewayDNS6Chain, "-p", "tcp", "--dport", "53", "-j", "DNAT", "--to-destination", dnsTarget),
 		},
+	}
+	if cfg.RejectQuic {
+		for _, cidr := range cfg.ExcludeCIDRs {
+			if !strings.Contains(cidr, ":") {
+				continue
+			}
+			r.filterFwd = append(r.filterFwd, ruleLine(gatewayFwd6Chain, "-d", cidr, "-j", "RETURN"))
+		}
+		for _, iface := range cfg.Interfaces {
+			r.filterFwd = append(r.filterFwd,
+				ruleLine(gatewayFwd6Chain, "-i", iface, "-p", "udp", "--dport", "443", "-j", "REJECT"))
+		}
 	}
 	for _, iface := range cfg.Interfaces {
 		r.filterFwd = append(r.filterFwd,

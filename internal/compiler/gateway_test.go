@@ -288,3 +288,86 @@ func TestCompileGatewayHybridRedirect(t *testing.T) {
 		t.Fatalf("hybrid capture rule missing REDIR:\n%s", joined)
 	}
 }
+
+func TestCompileUDPDirectAndRejectQuic(t *testing.T) {
+	st, _ := strategy.Builtin(strategy.BuiltinRuleID)
+
+	sbOpts := singBoxOpts(t)
+	sbOpts.TUN = true
+	sbOpts.UDPDirect = true
+	sbOpts.RejectQuic = true
+	sbRes, err := CompileStrategy(st, testNodes(), sbOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := parseSingBoxJSON(t, sbRes.Config)
+	rules := root["route"].(map[string]any)["rules"].([]any)
+	var quicReject, resolveRule, udpDirect map[string]any
+	for _, raw := range rules {
+		r := raw.(map[string]any)
+		if r["action"] == "reject" && r["network"] != nil {
+			if nets, _ := r["network"].([]any); len(nets) == 1 && nets[0] == "udp" {
+				if ports, _ := r["port"].([]any); len(ports) == 1 && ports[0] == float64(443) {
+					quicReject = r
+				}
+			}
+		}
+		if r["action"] == "resolve" && r["network"] != nil {
+			resolveRule = r
+		}
+		if r["outbound"] == "direct" && r["network"] != nil {
+			if nets, _ := r["network"].([]any); len(nets) == 1 && nets[0] == "udp" {
+				udpDirect = r
+			}
+		}
+	}
+	if quicReject == nil || resolveRule == nil || udpDirect == nil {
+		t.Fatalf("missing UDP rules: quic=%#v resolve=%#v direct=%#v", quicReject, resolveRule, udpDirect)
+	}
+	if resolveRule["server"] != "ali" {
+		t.Fatalf("resolve rule server = %#v", resolveRule["server"])
+	}
+	if in, _ := quicReject["inbound"].([]any); len(in) != 1 || in[0] != "tun-in" {
+		t.Fatalf("quic reject inbound = %#v", quicReject)
+	}
+
+	// mihomo: IN-TYPE TUN rules and a direct outbound pinned to the real resolver.
+	mOpts := baseOpts()
+	mOpts.TUN = true
+	mOpts.UDPDirect = true
+	mOpts.RejectQuic = true
+	mRes, err := CompileStrategy(st, testNodes(), mOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc := parseYAML(t, mRes.Config)
+	joined := strings.Join(pc.Rules, "\n")
+	for _, want := range []string{
+		"AND,((IN-TYPE,TUN),(NETWORK,UDP),(DST-PORT,443)),REJECT",
+		"AND,((IN-TYPE,TUN),(NETWORK,UDP)),DIRECT",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("mihomo rules missing %q:\n%s", want, joined)
+		}
+	}
+
+	// With both switches off, no TUN UDP override rules are emitted.
+	offOpts := singBoxOpts(t)
+	offOpts.TUN = true
+	offRes, err := CompileStrategy(st, testNodes(), offOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var offRoot map[string]any
+	if err := json.Unmarshal(offRes.Config, &offRoot); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range offRoot["route"].(map[string]any)["rules"].([]any) {
+		r := raw.(map[string]any)
+		nets, _ := r["network"].([]any)
+		isUDP := len(nets) == 1 && nets[0] == "udp"
+		if isUDP && (r["outbound"] == "direct" || r["action"] == "reject" || r["action"] == "resolve") {
+			t.Fatalf("unexpected UDP override rule with switches off: %#v", r)
+		}
+	}
+}
