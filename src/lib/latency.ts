@@ -8,16 +8,20 @@ export interface PrimaryDelay {
 }
 
 /**
- * The primary latency shown for a node: a successful real delay test first,
- * then a successful TCP probe. A failed delay test falls back to TCP when the
- * TCP probe passed, so a transient timeout does not hide a reachable node.
+ * The primary latency shown for a node: the latest delay test result when
+ * one exists (a failure is reported as an error rather than hidden by an
+ * older TCP probe); otherwise the TCP probe result.
  */
 export function primaryDelay(test?: Record<string, NodeTest>): PrimaryDelay | null {
   const d = test?.delay;
+  if (d) {
+    if (!d.error && d.value > 0) return { ms: Math.round(d.value), value: d.value, error: "", kind: "delay" };
+    return { ms: Infinity, value: Number.POSITIVE_INFINITY, error: d.error || "失败", kind: "delay" };
+  }
   const tc = test?.tcping;
-  if (d && !d.error && d.value > 0) return { ms: Math.round(d.value), value: d.value, error: "", kind: "delay" };
-  if (tc && !tc.error && tc.value > 0) return { ms: Math.round(tc.value), value: tc.value, error: "", kind: "tcping" };
-  const failed = d?.error || tc?.error;
-  if (!failed) return null;
-  return { ms: Infinity, value: Number.POSITIVE_INFINITY, error: failed, kind: d?.error ? "delay" : "tcping" };
+  if (tc) {
+    if (!tc.error && tc.value > 0) return { ms: Math.round(tc.value), value: tc.value, error: "", kind: "tcping" };
+    return { ms: Infinity, value: Number.POSITIVE_INFINITY, error: tc.error || "失败", kind: "tcping" };
+  }
+  return null;
 }
