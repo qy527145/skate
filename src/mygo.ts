@@ -887,8 +887,7 @@ export const SettingsService = {
 export const NodesService = {
   /**
    * AddNode validates a typed node definition from the manual form and saves it
-   * as a standalone (subscription-less) node. It reuses ImportLinks' storage
-   * path so fingerprint de-duplication and hot reload behave the same.
+   * as a standalone (subscription-less) node, hot-reloading the kernel after.
    */
   addNode: bind<[AddNodeRequest], Node>("NodesService.AddNode", (req: AddNodeRequest) => [req]),
   /**
