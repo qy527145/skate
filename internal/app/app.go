@@ -49,6 +49,10 @@ type Core struct {
 
 	stateObserver func()
 
+	deviceMu    sync.Mutex
+	deviceAt    time.Time
+	deviceCache map[string]mihomo.DeviceInfo
+
 	mode          string
 	fileDialog    FileDialog
 	updateBackend UpdateBackend

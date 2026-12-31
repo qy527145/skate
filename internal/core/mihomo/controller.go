@@ -168,6 +168,9 @@ type Connection = clashapi.Connection
 // ConnectionsSnapshot is the controller's /connections response.
 type ConnectionsSnapshot = clashapi.ConnectionsSnapshot
 
+// DeviceInfo describes a LAN terminal mapped from its source IP.
+type DeviceInfo = clashapi.DeviceInfo
+
 // Connections returns a snapshot of active connections.
 func (r *Runtime) Connections(ctx context.Context) (ConnectionsSnapshot, error) {
 	var raw struct {

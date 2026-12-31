@@ -81,6 +81,7 @@ export interface ConnectionsSnapshot {
   uploadTotal: number;
   downloadTotal: number;
   connections: Connection[];
+  devices?: Record<string, DeviceInfo>;
 }
 
 /** CustomRuleTemplate is a user-saved rule template. */
@@ -90,6 +91,11 @@ export interface CustomRuleTemplate {
   description?: string;
   match: Match;
   action: Action;
+}
+
+export interface DeviceInfo {
+  name?: string;
+  mac?: string;
 }
 
 /** DiagnosticCheck is one result in a network diagnostics report. */

@@ -616,11 +616,13 @@ function ChainCell({ chains }: { chains?: string[] }) {
 
 function ConnectionRow({
   c,
+  sourceLabel,
   onPickProcess,
   onSplit,
   capture,
 }: {
   c: Connection;
+  sourceLabel?: string;
   onPickProcess?: (key: string) => void;
   onSplit: () => void;
   capture: CaptureState;
@@ -676,7 +678,8 @@ function ConnectionRow({
   const menuSubtitle = base && isDomain ? `${base} · ${statusText}` : statusText;
   const meta = [
     c.type,
-    c.sourceIp ? `${c.sourceIp}${c.sourcePort ? `:${c.sourcePort}` : ""}` : undefined,
+    sourceLabel ??
+      (c.sourceIp ? `${c.sourceIp}${c.sourcePort ? `:${c.sourcePort}` : ""}` : undefined),
     elapsed > 0 ? formatElapsed(elapsed, t) : undefined,
   ]
     .filter(Boolean)
@@ -1480,6 +1483,8 @@ export function Connections({
     [list, t],
   );
 
+  const devices = snapshot?.devices ?? {};
+
   const localIPs = useMemo(() => {
     const set = new Set<string>(["127.0.0.1", "::1"]);
     if (runtime.status?.lanIp) set.add(runtime.status.lanIp);
@@ -1504,8 +1509,29 @@ export function Connections({
         if (al !== bl) return bl - al;
         return b[1] - a[1] || a[0].localeCompare(b[0]);
       })
-      .map(([ip, count]) => ({ id: ip, label: ip, count, local: localIPs.has(ip) }));
-  }, [list, localIPs, runtime.status?.lanIp]);
+      .map(([ip, count]) => ({
+        id: ip,
+        label: ip,
+        count,
+        local: localIPs.has(ip),
+        name: devices[ip]?.name ?? "",
+        mac: devices[ip]?.mac ?? "",
+      }));
+  }, [list, localIPs, devices, runtime.status?.lanIp]);
+
+  const sourceLabel = useCallback(
+    (c: Connection) => {
+      const ip = c.sourceIp ?? "";
+      if (!ip) return undefined;
+      const addr = `${ip}${c.sourcePort ? `:${c.sourcePort}` : ""}`;
+      if (localIPs.has(ip)) return `${t("本机")} · ${addr}`;
+      const info = devices[ip];
+      if (info?.name) return `${info.name} · ${addr}`;
+      if (info?.mac) return `${info.mac} · ${addr}`;
+      return addr;
+    },
+    [devices, localIPs, t],
+  );
 
   const outboundFacets = useMemo(() => {
     const counts = new Map<string, number>();
@@ -1998,16 +2024,22 @@ export function Connections({
               value={srcFilter}
               onChange={(e) => setSrcFilter(e.target.value)}
               aria-label={t("按设备 IP 筛选")}
-              className="w-56 [&_select]:h-8 [&_select]:font-mono [&_select]:text-[11.5px]"
+              className="w-72 [&_select]:h-8 [&_select]:font-mono [&_select]:text-[11.5px]"
             >
               <option value="">{t("全部设备")}</option>
-              {sourceFacets.map((f) => (
-                <option key={f.id} value={f.id} title={f.id}>
-                  {f.local
-                    ? t("本机 · {ip} · {n}", { ip: f.id, n: f.count })
-                    : `${f.id} · ${f.count}`}
-                </option>
-              ))}
+              {sourceFacets.map((f) => {
+                const parts: string[] = [];
+                if (f.local) parts.push(t("本机"));
+                if (f.name) parts.push(f.name);
+                parts.push(f.id);
+                if (f.mac) parts.push(f.mac);
+                const label = `${parts.join(" · ")} · ${f.count}`;
+                return (
+                  <option key={f.id} value={f.id} title={label}>
+                    {label}
+                  </option>
+                );
+              })}
             </Select>
           </label>
           <label className="flex min-w-0 items-center gap-1.5">
@@ -2127,6 +2159,7 @@ export function Connections({
               <ConnectionRow
                 key={c.id}
                 c={c}
+                sourceLabel={sourceLabel(c)}
                 onPickProcess={pickProcess}
                 onSplit={() => openConnSplit(c)}
                 capture={captureState}

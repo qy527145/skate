@@ -65,11 +65,20 @@ type Connection struct {
 	RulePayload     string   `json:"rulePayload,omitempty"`
 }
 
+// DeviceInfo describes a LAN terminal observed for a source IP, when the
+// host can resolve it from DHCP leases or the neighbor table. Fields are
+// optional: whatever cannot be probed is left empty.
+type DeviceInfo struct {
+	Name string `json:"name,omitempty"`
+	MAC  string `json:"mac,omitempty"`
+}
+
 // ConnectionsSnapshot is the controller's /connections response.
 type ConnectionsSnapshot struct {
-	UploadTotal   int64        `json:"uploadTotal"`
-	DownloadTotal int64        `json:"downloadTotal"`
-	Connections   []Connection `json:"connections"`
+	UploadTotal   int64                 `json:"uploadTotal"`
+	DownloadTotal int64                 `json:"downloadTotal"`
+	Connections   []Connection          `json:"connections"`
+	Devices       map[string]DeviceInfo `json:"devices,omitempty"`
 }
 
 // Client talks to a kernel controller over loopback HTTP.

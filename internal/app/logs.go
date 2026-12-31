@@ -303,7 +303,27 @@ func (s *RuntimeService) Connections() (mihomo.ConnectionsSnapshot, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return rt.Connections(ctx)
+	snap, err := rt.Connections(ctx)
+	if err != nil {
+		return snap, err
+	}
+	if len(snap.Connections) > 0 {
+		devices := s.core.deviceTable()
+		used := map[string]mihomo.DeviceInfo{}
+		for _, conn := range snap.Connections {
+			ip := normalizeIP(conn.SourceIP)
+			if ip == "" {
+				continue
+			}
+			if info, ok := devices[ip]; ok && (info.Name != "" || info.MAC != "") {
+				used[ip] = info
+			}
+		}
+		if len(used) > 0 {
+			snap.Devices = used
+		}
+	}
+	return snap, nil
 }
 
 // CloseAllConnections closes every active kernel connection.
