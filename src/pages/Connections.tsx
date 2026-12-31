@@ -1480,16 +1480,32 @@ export function Connections({
     [list, t],
   );
 
+  const localIPs = useMemo(() => {
+    const set = new Set<string>(["127.0.0.1", "::1"]);
+    if (runtime.status?.lanIp) set.add(runtime.status.lanIp);
+    return set;
+  }, [runtime.status?.lanIp]);
+
   const sourceFacets = useMemo(() => {
     const counts = new Map<string, number>();
     for (const c of list) {
       const ip = c.sourceIp ?? "";
       if (ip) counts.set(ip, (counts.get(ip) ?? 0) + 1);
     }
+    // Always list this machine's primary LAN IP (even with 0 connections) so
+    // it can be located and selected quickly.
+    if (runtime.status?.lanIp && !counts.has(runtime.status.lanIp)) {
+      counts.set(runtime.status.lanIp, 0);
+    }
     return [...counts.entries()]
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .map(([ip, count]) => ({ id: ip, label: ip, count }));
-  }, [list]);
+      .sort((a, b) => {
+        const al = localIPs.has(a[0]) ? 1 : 0;
+        const bl = localIPs.has(b[0]) ? 1 : 0;
+        if (al !== bl) return bl - al;
+        return b[1] - a[1] || a[0].localeCompare(b[0]);
+      })
+      .map(([ip, count]) => ({ id: ip, label: ip, count, local: localIPs.has(ip) }));
+  }, [list, localIPs, runtime.status?.lanIp]);
 
   const outboundFacets = useMemo(() => {
     const counts = new Map<string, number>();
@@ -1987,7 +2003,9 @@ export function Connections({
               <option value="">{t("全部设备")}</option>
               {sourceFacets.map((f) => (
                 <option key={f.id} value={f.id} title={f.id}>
-                  {f.id} · {f.count}
+                  {f.local
+                    ? t("本机 · {ip} · {n}", { ip: f.id, n: f.count })
+                    : `${f.id} · ${f.count}`}
                 </option>
               ))}
             </Select>
