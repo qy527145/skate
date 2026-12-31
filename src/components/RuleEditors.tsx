@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { RuleSetService, type Action, type Match, type RuleSet } from "../mygo";
+import type { Action, Match } from "../mygo";
 import { MATCH_TYPES, convertMatchType, emptyMatch, matchTypeMeta, type GroupRef } from "../lib/strategy";
 import { t } from "../lib/i18n";
+import { useRuleSetList, useRuleSetNames } from "../lib/ruleSetNames";
 import { Icon } from "./Icon";
 import { Select, cn, dangerBtnCls, inputCls, primaryBtnCls, smBtn, smallBtnCls } from "./ui";
 
@@ -281,21 +282,8 @@ function RuleSetSelect({
   onChange: (v: string) => void;
   hint?: string;
 }) {
-  const [sets, setSets] = useState<RuleSet[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let alive = true;
-    RuleSetService.list()
-      .then((list) => {
-        if (alive) setSets(list);
-      })
-      .catch((e) => {
-        if (alive) setError(String(e));
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const sets = useRuleSetList();
+  const names = useRuleSetNames();
   const list = sets ?? [];
   const loading = sets === null;
   const known = value !== "" && list.some((r) => r.id === value);
@@ -303,7 +291,11 @@ function RuleSetSelect({
     <div>
       <Select value={value} onChange={(e) => onChange(e.target.value)} className="w-full font-mono">
         <option value="">{t("请选择规则集")}</option>
-        {loading && value && <option value={value}>{value}</option>}
+        {loading && value && (
+          <option value={value}>
+            {names[value] ? t("规则集「{name}」", { name: names[value] }) : t("加载中…")}
+          </option>
+        )}
         {!loading && !known && value && <option value={value}>{t("{id}（未找到）", { id: value })}</option>}
         {list.map((r) => (
           <option key={r.id} value={r.id}>
@@ -311,8 +303,7 @@ function RuleSetSelect({
           </option>
         ))}
       </Select>
-      {error && <p className="mt-1.5 text-[11px] text-danger">{error}</p>}
-      {list.length === 0 && !error && sets && (
+      {list.length === 0 && sets && (
         <p className="mt-1.5 text-[11px] text-faint">
           {t("还没有规则集，请先到「规则集」页创建或启用。")}
         </p>

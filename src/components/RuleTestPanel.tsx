@@ -55,6 +55,16 @@ const STATUS_META: Record<string, { label: string; tone: Tone }> = {
   skipped: { label: "跳过", tone: "warn" },
 };
 
+function localizeRuleSetNames(text: string, names: Record<string, string>): string {
+  return text.replace(/规则集 [`「]([^`」]+)[`」]/g, (whole, id: string) =>
+    names[id] ? `规则集「${names[id]}」` : whole,
+  );
+}
+
+function localizeRuleTextWithSets(text: string, names: Record<string, string>): string {
+  return localizeRuleSetNames(localizeRuleText(text), names);
+}
+
 function actionBadgeTone(type: string): Tone {
   if (type === "proxy") return "accent";
   if (type === "reject") return "danger";
@@ -329,6 +339,7 @@ function ExitCard({
 }
 
 function ChainView({ result }: { result: RuleTestResult }) {
+  const ruleSetNames = useRuleSetNames();
   const ev = result.evaluation;
   return (
     <div className="space-y-1.5">
@@ -355,10 +366,10 @@ function ChainView({ result }: { result: RuleTestResult }) {
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[13px] text-fg">{localizeRuleText(step.summary)}</span>
+                  <span className="text-[13px] text-fg">{localizeRuleTextWithSets(step.summary, ruleSetNames)}</span>
                   <Badge tone={meta.tone}>{statusLabel}</Badge>
                 </div>
-                {step.detail && <p className="mt-0.5 text-[11px] text-muted">{localizeRuleText(step.detail)}</p>}
+                {step.detail && <p className="mt-0.5 text-[11px] text-muted">{localizeRuleTextWithSets(step.detail, ruleSetNames)}</p>}
               </div>
               <Badge tone={actionBadgeTone(step.action.type)} className="shrink-0 rounded-md">
                 {localizeRuleText(step.actionText)}
@@ -638,8 +649,9 @@ function AddRuleDrawer({
                 ) : (
                   <>
                     {t("仍被原有规则拦截：")}<span className="font-medium">
-                      {localizeRuleText(
+                      {localizeRuleTextWithSets(
                         preview.evaluation.steps.find((s) => s.index === preview.evaluation.hitIndex)?.summary ?? "",
+                        ruleSetNames,
                       )}
                     </span>
                     {t("（新规则排在它后面）")}
@@ -697,6 +709,7 @@ export function RuleTestPanel({
   /** Renders without the outer card chrome/header for tabbed containers. */
   embedded?: boolean;
 }) {
+  const ruleSetNames = useRuleSetNames();
 
   const [input, setInput] = useState("");
   const [network, setNetwork] = useState("tcp");
@@ -900,10 +913,10 @@ export function RuleTestPanel({
                 </span>
                 <span className="text-[12px] text-muted">{t("命中规则")}</span>
                 <span className="min-w-0 flex-1 text-[13px] font-medium text-fg">
-                  {localizeRuleText(hitStep.summary)}
+                  {localizeRuleTextWithSets(hitStep.summary, ruleSetNames)}
                 </span>
                 <Badge tone={actionBadgeTone(hitStep.action.type)} className="shrink-0 rounded-md">
-                  {localizeRuleText(hitStep.actionText)}
+                  {localizeRuleTextWithSets(hitStep.actionText, ruleSetNames)}
                 </Badge>
               </div>
             ) : result.evaluation.usedFinal ? (
