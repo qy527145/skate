@@ -30,7 +30,7 @@ import {
   type Tone,
 } from "../components/ui";
 import { errorMessage } from "../lib/format";
-import { actionLabel, describeRule, emptyMatch, localID, type GroupRef } from "../lib/strategy";
+import { actionLabel, describeMatch, describeRule, emptyMatch, localID, type GroupRef } from "../lib/strategy";
 import { useRuleSetNames } from "../lib/ruleSetNames";
 import { t, useT } from "../lib/i18n";
 
@@ -217,10 +217,10 @@ function RuleCard({
           type="button"
           onClick={onToggleExpand}
           className="min-w-0 flex-1 rounded-md px-2 py-1 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
-          title={describeRule(rule, groups, ruleSetNames)}
+          title={describeMatch(rule.match, 0, ruleSetNames)}
         >
           <span className={cn("block truncate", rule.enabled ? "text-fg" : "text-muted line-through")}>
-            {describeRule(rule, groups, ruleSetNames)}
+            {describeMatch(rule.match, 0, ruleSetNames)}
           </span>
         </button>
         <Badge tone={actionTone(rule.action.type)} className="hidden shrink-0 rounded-md sm:inline-flex">
@@ -276,7 +276,7 @@ function RuleCard({
           x={menu.x}
           y={menu.y}
           actions={actions}
-          header={{ title: `${index + 1}. ${describeRule(rule, groups, ruleSetNames)}` }}
+          header={{ title: `${index + 1}. ${describeMatch(rule.match, 0, ruleSetNames)}` }}
           onClose={() => setMenu(null)}
           ariaLabel={t("规则操作")}
         />
