@@ -297,12 +297,14 @@ function RuleSetSelect({
     };
   }, []);
   const list = sets ?? [];
+  const loading = sets === null;
   const known = value !== "" && list.some((r) => r.id === value);
   return (
     <div>
       <Select value={value} onChange={(e) => onChange(e.target.value)} className="w-full font-mono">
         <option value="">{t("请选择规则集")}</option>
-        {!known && value && <option value={value}>{t("{id}（未找到）", { id: value })}</option>}
+        {loading && value && <option value={value}>{value}</option>}
+        {!loading && !known && value && <option value={value}>{t("{id}（未找到）", { id: value })}</option>}
         {list.map((r) => (
           <option key={r.id} value={r.id}>
             {r.name} · {r.kind === "ipcidr" ? "IP" : "域名"} · {r.entryCount ?? 0} {t("条")}

@@ -109,6 +109,10 @@ func (s *RuleSetService) List() ([]ruleset.RuleSet, error) {
 	for _, r := range rows {
 		rs := r.Data
 		rs.EntryCnt = len(rs.Entries)
+		// List is a metadata listing used by selectors (strategy editor,
+		// rule set page). Entries can be hundreds of thousands of lines, so
+		// omit them here; callers that need the content use Get.
+		rs.Entries = nil
 		rs.Source = ruleset.EffectiveSource(rs)
 		if on, ok := toggles[r.ID]; ok {
 			rs.Enabled = on

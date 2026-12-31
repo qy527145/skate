@@ -106,6 +106,7 @@ export function RuleSets() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [preview, setPreview] = useState<RuleSet | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [autoRefreshMinutes, setAutoRefreshMinutes] = useState("0");
   const [useProxy, setUseProxy] = useState(false);
   const [savingRefresh, setSavingRefresh] = useState(false);
@@ -206,22 +207,40 @@ export function RuleSets() {
     setFormError(null);
   };
 
-  const openEdit = (rs: RuleSet) => {
-    const src = sourceOf(rs);
-    setForm({
-      id: rs.id,
-      name: rs.name,
-      kind: rs.kind === "ipcidr" ? "ipcidr" : "domain",
-      description: rs.description ?? "",
-      sourceType: src.type === "remote" ? "remote" : src.type === "local" ? "local" : "manual",
-      url: src.url ?? rs.url ?? "",
-      sourcePath: src.path ?? "",
-      sourceFormat: src.format || "auto",
-      sourceNote: src.note ?? "",
-      entries: (rs.entries ?? []).join("\n"),
-      builtin: rs.builtin,
-    });
-    setFormError(null);
+  const openPreview = async (rs: RuleSet) => {
+    setPreview(rs);
+    setPreviewLoading(true);
+    try {
+      setPreview(await RuleSetService.get(rs.id));
+    } catch (e) {
+      setError(errorMessage(e));
+      setPreview(null);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const openEdit = async (rs: RuleSet) => {
+    try {
+      const full = await RuleSetService.get(rs.id);
+      const src = sourceOf(full);
+      setForm({
+        id: full.id,
+        name: full.name,
+        kind: full.kind === "ipcidr" ? "ipcidr" : "domain",
+        description: full.description ?? "",
+        sourceType: src.type === "remote" ? "remote" : src.type === "local" ? "local" : "manual",
+        url: src.url ?? full.url ?? "",
+        sourcePath: src.path ?? "",
+        sourceFormat: src.format || "auto",
+        sourceNote: src.note ?? "",
+        entries: (full.entries ?? []).join("\n"),
+        builtin: full.builtin,
+      });
+      setFormError(null);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
   };
 
   const saveForm = async () => {
@@ -298,7 +317,7 @@ export function RuleSets() {
         id: "view",
         label: t("查看"),
         icon: <Icon name="database" className="size-3.5 text-muted" />,
-        onSelect: () => setPreview(rs),
+        onSelect: () => void openPreview(rs),
       },
     ];
     const srcType = sourceOf(rs).type;
@@ -324,7 +343,7 @@ export function RuleSets() {
           id: "edit",
           label: t("编辑"),
           icon: <Icon name="edit" className="size-3.5 text-muted" />,
-          onSelect: () => openEdit(rs),
+          onSelect: () => void openEdit(rs),
         },
         {
           id: "delete",
@@ -504,7 +523,7 @@ export function RuleSets() {
                       label={t("启用规则集 {name}", { name: rs.name })}
                     />
                   </div>
-                  <button type="button" onClick={() => setPreview(rs)} className={cn(smallBtnCls, smBtn)}>
+                  <button type="button" onClick={() => void openPreview(rs)} className={cn(smallBtnCls, smBtn)}>
                     {t("查看")}
                   </button>
                   {(sourceOf(rs).type === "remote" || sourceOf(rs).type === "local") && (
@@ -520,7 +539,7 @@ export function RuleSets() {
                   )}
                   {!rs.builtin && (
                     <>
-                      <button type="button" onClick={() => openEdit(rs)} className={cn(smallBtnCls, smBtn)}>
+                      <button type="button" onClick={() => void openEdit(rs)} className={cn(smallBtnCls, smBtn)}>
                         {t("编辑")}
                       </button>
                       <button type="button" onClick={() => void remove(rs)} className={cn(dangerBtnCls, smBtn)}>
@@ -752,7 +771,7 @@ export function RuleSets() {
               )}
             </div>
             <pre className="max-h-[55vh] overflow-auto rounded-xl border border-line bg-bg/60 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all">
-              {(preview.entries ?? []).join("\n") || t("（空）")}
+              {previewLoading ? t("加载中…") : (preview.entries ?? []).join("\n") || t("（空）")}
             </pre>
           </div>
         </Modal>

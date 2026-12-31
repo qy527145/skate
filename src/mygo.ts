@@ -531,7 +531,7 @@ export interface RuleSet {
   url?: string;
   source: RuleSetSource;
   intervalHours?: number;
-  entries: string[];
+  entries?: string[];
   enabled: boolean;
   updatedAt?: number;
   lastError?: string;

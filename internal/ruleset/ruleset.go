@@ -34,7 +34,7 @@ type RuleSet struct {
 	// Entries is the rule payload without rule type prefixes:
 	//   domain kind:  "+.example.com" (suffix), "example.com" (exact), "keyword:x", "re:regex"
 	//   ipcidr kind:  "10.0.0.0/8"
-	Entries   []string `json:"entries"`
+	Entries   []string `json:"entries,omitempty"`
 	Enabled   bool     `json:"enabled"`
 	UpdatedAt int64    `json:"updatedAt,omitempty"`
 	LastError string   `json:"lastError,omitempty"`

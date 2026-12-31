@@ -501,3 +501,34 @@ func TestRuleSetListPutsBuiltinsFirst(t *testing.T) {
 		t.Fatalf("last rule set = %s, want custom %s", list[len(list)-1].ID, custom.ID)
 	}
 }
+
+func TestRuleSetListOmitsEntriesButKeepsCounts(t *testing.T) {
+	core := NewCore(t.TempDir())
+	if err := core.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer core.Close()
+	svc := NewRuleSetService(core)
+	list, err := svc.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) == 0 {
+		t.Fatal("empty rule set list")
+	}
+	for _, rs := range list {
+		if len(rs.Entries) != 0 {
+			t.Fatalf("List returned %d entries for %s", len(rs.Entries), rs.ID)
+		}
+		if rs.EntryCnt == 0 {
+			t.Fatalf("List lost entry count for %s", rs.ID)
+		}
+		full, err := svc.Get(rs.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(full.Entries) != rs.EntryCnt {
+			t.Fatalf("Get %s entries = %d, want %d", rs.ID, len(full.Entries), rs.EntryCnt)
+		}
+	}
+}
