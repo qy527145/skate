@@ -7,6 +7,8 @@ import {
   RuntimeService,
   SettingsService,
   StrategiesService,
+  type Connection,
+  type ConnectionsSnapshot,
   type GroupMember,
   type GroupView,
   type NodeTest,
@@ -28,9 +30,11 @@ import {
   CopyButton,
   IconButton,
   PortInput,
+  Segmented,
   Skeleton,
   Spinner,
   cn,
+  inputCls,
   primaryBtnCls,
   smallBtnCls,
 } from "../components/ui";
@@ -358,6 +362,133 @@ function ToggleLine({
   );
 }
 
+function connectionHost(c: Connection) {
+  return `${c.host || c.destIp || "—"}${c.destPort ? `:${c.destPort}` : ""}`;
+}
+
+function connectionElapsed(c: Connection, tf: (zh: string, params?: Record<string, string | number>) => string) {
+  if (!c.start) return "";
+  const start = Date.parse(c.start);
+  if (!Number.isFinite(start)) return "";
+  const secs = Math.max(0, Math.floor((Date.now() - start) / 1000));
+  if (secs < 60) return tf("{s} 秒", { s: secs });
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return tf("{m} 分 {s} 秒", { m: mins, s: secs % 60 });
+  return tf("{h} 时 {m} 分", { h: Math.floor(mins / 60), m: mins % 60 });
+}
+
+function ConnectionsPanel({
+  running,
+  onNavigate,
+}: {
+  running: boolean;
+  onNavigate?: (p: PageId) => void;
+}) {
+  const { t } = useT();
+  const [snapshot, setSnapshot] = useState<ConnectionsSnapshot | null>(null);
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    if (!running) {
+      setSnapshot(null);
+      return;
+    }
+    let stopped = false;
+    const tick = async () => {
+      try {
+        const snap = await RuntimeService.connections();
+        if (!stopped) setSnapshot(snap);
+      } catch {
+        // Keep the last snapshot while the kernel is reloading.
+      }
+    };
+    void tick();
+    const timer = window.setInterval(() => void tick(), 2000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [running]);
+
+  const connections = snapshot?.connections ?? [];
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = q
+      ? connections.filter((c) =>
+          [c.host, c.destIp, c.processPath, c.rule, c.rulePayload, ...(c.chains ?? [])]
+            .filter(Boolean)
+            .some((v) => String(v).toLowerCase().includes(q)),
+        )
+      : connections;
+    return [...list].sort((a, b) => b.download + b.upload - (a.download + a.upload));
+  }, [connections, query]);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-40 flex-1">
+          <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-faint" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("筛选主机、进程、规则或出口…")}
+            aria-label={t("筛选活动连接")}
+            className={cn(inputCls, "h-8 py-0 pl-8 text-[12px]")}
+          />
+        </div>
+        <span className="text-[11px] text-faint">{t("{n} 条活动连接", { n: connections.length })}</span>
+        {onNavigate && (
+          <button
+            type="button"
+            onClick={() => onNavigate("connections")}
+            className={cn(smallBtnCls, "h-7 px-2.5 text-[12px]")}
+          >
+            {t("查看全部")}
+            <Icon name="chevronRight" className="size-3" />
+          </button>
+        )}
+      </div>
+      {!running ? (
+        <div className="mt-3 flex flex-1 items-center justify-center rounded-xl border border-dashed border-line bg-bg/30 text-[12px] text-muted">
+          {t("开启代理后显示活动连接。")}
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="mt-3 flex flex-1 items-center justify-center rounded-xl border border-dashed border-line bg-bg/30 text-[12px] text-muted">
+          {query.trim() ? t("没有匹配的活动连接") : t("当前没有活动连接")}
+        </div>
+      ) : (
+        <ul className="mt-2 min-h-0 flex-1 divide-y divide-line overflow-y-auto pr-1">
+          {filtered.slice(0, 200).map((c) => (
+            <li key={c.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-2">
+              <div className="min-w-0">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-mono text-[12px] text-fg" title={connectionHost(c)}>
+                    {connectionHost(c)}
+                  </span>
+                  <span className="shrink-0 rounded border border-line bg-panel-2/60 px-1 font-mono text-[10px] uppercase text-muted">
+                    {c.network}
+                  </span>
+                </div>
+                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-faint">
+                  <span className="truncate" title={c.rule ?? ""}>
+                    {c.rule ? (c.rulePayload ? `${c.rule}(${c.rulePayload})` : c.rule) : (c.chains ?? []).slice().reverse().join(" → ") || "—"}
+                  </span>
+                  {c.chains?.[0] && (
+                    <span className="shrink-0 rounded bg-accent/10 px-1 text-accent">{c.chains[0]}</span>
+                  )}
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-3 font-mono text-[11px] tabular-nums">
+                <span className="text-muted">{formatBytes(c.download + c.upload)}</span>
+                <span className="w-16 text-right text-faint">{connectionElapsed(c, t)}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) {
   useT();
   const runtime = useRuntime();
@@ -387,6 +518,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
   const [actionNotice, setActionNotice] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
   const [strategyDetail, setStrategyDetail] = useState<StrategyDetail | null>(null);
   const [groupRefs, setGroupRefs] = useState<GroupRef[]>([]);
+  const [leftTab, setLeftTab] = useState<"test" | "connections">("test");
 
   useEffect(() => {
     const chans = testChansRef.current;
@@ -957,51 +1089,63 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                 {subBusy ? t("更新中…") : t("更新订阅")}
               </button>
               {onNavigate && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate("groups")}
-                    className={cn(smallBtnCls, "h-7 px-2.5 text-[12px]")}
-                  >
-                    <Icon name="layers" className="size-3" />
-                    {t("代理组")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate("strategies")}
-                    className={cn(smallBtnCls, "h-7 px-2.5 text-[12px]")}
-                  >
-                    <Icon name="route" className="size-3" />
-                    {t("路由策略")}
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() => onNavigate("strategies")}
+                  className={cn(smallBtnCls, "h-7 px-2.5 text-[12px]")}
+                >
+                  <Icon name="route" className="size-3" />
+                  {t("路由策略")}
+                </button>
               )}
             </div>
           </section>
 
           <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_380px]">
-            {/* Left: route test + traffic */}
+            {/* Left: route test / active connections tabs + traffic */}
             <div className="flex min-h-0 flex-col gap-3">
-              {strategyDetail ? (
-                <RuleTestPanel
-                  key={strategyDetail.strategy.id}
-                  strategy={strategyDetail.strategy}
-                  groups={groupRefs}
-                  strategyID={strategyDetail.strategy.id}
-                  strategyName={strategyDetail.strategy.name}
-                  builtin={!!strategyDetail.strategy.builtin}
-                  validation={strategyDetail.validation}
-                  onAddRule={addRuleFromDashboard}
-                  title={t("路由测试")}
-                  description={t("快速查看当前策略命中哪条规则、走哪个出口；结果不对可直接添加为规则。")}
-                  className="min-h-0 flex-1 overflow-hidden shadow-none"
-                />
-              ) : (
-                <div className="flex min-h-0 flex-1 items-center justify-center rounded-[var(--radius-card)] border border-dashed border-line bg-panel-2/20 text-[12px] text-muted">
-                  <Spinner className="mr-1.5 size-3.5" />
-                  {t("正在加载当前路由策略…")}
-                </div>
-              )}
+              <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
+                <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-4 py-2">
+                  <Segmented
+                    value={leftTab}
+                    onChange={setLeftTab}
+                    size="sm"
+                    ariaLabel={t("路由测试与活动连接")}
+                    options={[
+                      { id: "test" as const, label: t("路由测试") },
+                      { id: "connections" as const, label: t("活动连接") },
+                    ]}
+                  />
+                  <p className="min-w-0 flex-1 truncate text-[11px] text-muted">
+                    {leftTab === "test"
+                      ? t("快速查看当前策略命中哪条规则、走哪个出口；结果不对可直接添加为规则。")
+                      : t("实时查看当前经过内核的活动连接、规则与出口。")}
+                  </p>
+                </header>
+                {leftTab === "test" ? (
+                  strategyDetail ? (
+                    <RuleTestPanel
+                      key={strategyDetail.strategy.id}
+                      embedded
+                      strategy={strategyDetail.strategy}
+                      groups={groupRefs}
+                      strategyID={strategyDetail.strategy.id}
+                      strategyName={strategyDetail.strategy.name}
+                      builtin={!!strategyDetail.strategy.builtin}
+                      validation={strategyDetail.validation}
+                      onAddRule={addRuleFromDashboard}
+                      className="min-h-0 flex-1 overflow-hidden"
+                    />
+                  ) : (
+                    <div className="flex min-h-0 flex-1 items-center justify-center text-[12px] text-muted">
+                      <Spinner className="mr-1.5 size-3.5" />
+                      {t("正在加载当前路由策略…")}
+                    </div>
+                  )
+                ) : (
+                  <ConnectionsPanel running={running} onNavigate={onNavigate} />
+                )}
+              </section>
 
               <section className="shrink-0 rounded-[var(--radius-card)] border border-line bg-panel px-4 py-3 shadow-card">
                 <div className="flex items-center gap-4">

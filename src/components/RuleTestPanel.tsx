@@ -682,6 +682,7 @@ export function RuleTestPanel({
   title,
   description,
   className,
+  embedded = false,
 }: {
   strategy: Strategy;
   groups: GroupRef[];
@@ -693,6 +694,8 @@ export function RuleTestPanel({
   title?: string;
   description?: string;
   className?: string;
+  /** Renders without the outer card chrome/header for tabbed containers. */
+  embedded?: boolean;
 }) {
 
   const [input, setInput] = useState("");
@@ -764,31 +767,35 @@ export function RuleTestPanel({
   return (
     <section
       className={cn(
-        "card-surface relative flex min-w-0 flex-col rounded-[var(--radius-card)] border border-line bg-panel shadow-card",
+        embedded
+          ? "relative flex min-h-0 min-w-0 flex-1 flex-col"
+          : "card-surface relative flex min-w-0 flex-col rounded-[var(--radius-card)] border border-line bg-panel shadow-card",
         className,
       )}
     >
       <div className="flex min-h-0 flex-1 flex-col p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg border border-cyan/25 bg-cyan/10 text-cyan">
-              <Icon name="terminal" className="size-4" />
-            </span>
-            <div>
-              <h2 className="text-[14px] font-semibold tracking-tight text-fg">{title ?? t("规则测试")}</h2>
-              <p className="mt-0.5 text-[12px] leading-relaxed text-muted">
-                {description ??
-                  t("输入域名、网址、IP 或 IP:端口，立即查看当前编辑中的路由策略会命中哪条规则、走哪个出口。")}
-              </p>
+        {!embedded && (
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg border border-cyan/25 bg-cyan/10 text-cyan">
+                <Icon name="terminal" className="size-4" />
+              </span>
+              <div>
+                <h2 className="text-[14px] font-semibold tracking-tight text-fg">{title ?? t("规则测试")}</h2>
+                <p className="mt-0.5 text-[12px] leading-relaxed text-muted">
+                  {description ??
+                    t("输入域名、网址、IP 或 IP:端口，立即查看当前编辑中的路由策略会命中哪条规则、走哪个出口。")}
+                </p>
+              </div>
             </div>
+            <Badge tone={result?.running ? "ok" : "neutral"} dot>
+              {result?.running ? t("已结合运行中的内核") : t("离线测试")}
+            </Badge>
           </div>
-          <Badge tone={result?.running ? "ok" : "neutral"} dot>
-            {result?.running ? t("已结合运行中的内核") : t("离线测试")}
-          </Badge>
-        </div>
+        )}
 
         <form
-          className="mt-4 flex flex-wrap items-center gap-2"
+          className={cn("flex flex-wrap items-center gap-2", embedded ? "" : "mt-4")}
           onSubmit={(e) => {
             e.preventDefault();
             if (!testDisabled) void runTest();
