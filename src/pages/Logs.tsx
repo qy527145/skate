@@ -1,40 +1,67 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Channel } from "../lib/rpc";
 import { RuntimeService, SettingsService, type LogLine } from "../mygo";
-import { Card, PageHeader } from "../components/Card";
+import { PageHeader } from "../components/Card";
 import { Modal } from "../components/Modal";
 import { useConfirm } from "../components/Confirm";
 import { Icon } from "../components/Icon";
 import {
   Alert,
-  Badge,
-  Field,
+  Segmented,
   Select,
+  Spinner,
   cn,
   dangerBtnCls,
   primaryBtnCls,
   smBtn,
   smallBtnCls,
-  type Tone,
 } from "../components/ui";
 import { errorMessage } from "../lib/format";
 import { t, useT } from "../lib/i18n";
 
 const LOG_LEVELS = ["debug", "info", "warning", "error"] as const;
 
-function logTone(level: string): Tone {
-  switch (level) {
-    case "error":
-      return "danger";
-    case "warning":
-    case "warn":
-      return "warn";
-    case "debug":
-      return "neutral";
-    default:
-      return "cyan";
-  }
+const LEVEL_CLS: Record<string, string> = {
+  error: "border-danger/25 bg-danger/10 text-danger",
+  warning: "border-warn/25 bg-warn/10 text-warn",
+  warn: "border-warn/25 bg-warn/10 text-warn",
+  debug: "border-line bg-panel-2 text-muted",
+  info: "border-cyan/25 bg-cyan/10 text-cyan",
+};
+
+function levelClass(level: string) {
+  return LEVEL_CLS[level] ?? "border-line bg-panel-2 text-muted";
 }
+
+function formatClock(ms: number) {
+  return new Date(ms).toLocaleTimeString([], { hour12: false });
+}
+
+const LogRow = memo(function LogRow({ line }: { line: LogLine }) {
+  return (
+    <li className="group flex items-baseline gap-2.5 rounded-md px-2 py-[3px] transition-colors hover:bg-panel-2/60">
+      <time className="w-[60px] shrink-0 text-right font-mono text-[11px] text-faint tabular-nums">
+        {formatClock(line.time)}
+      </time>
+      <span
+        className={cn(
+          "inline-flex w-[54px] shrink-0 justify-center rounded border px-1 py-px font-mono text-[9px] leading-[14px] font-semibold uppercase tracking-wide",
+          levelClass(line.level),
+        )}
+      >
+        {line.level}
+      </span>
+      {line.source === "app" ? (
+        <span className="shrink-0 rounded border border-line bg-panel-2 px-1 font-mono text-[9px] leading-[14px] text-muted">
+          app
+        </span>
+      ) : null}
+      <span className="min-w-0 flex-1 font-mono text-[12px] leading-[1.55] break-all text-fg/90">
+        {line.message}
+      </span>
+    </li>
+  );
+});
 
 export function Logs() {
   const { t } = useT();
@@ -47,12 +74,15 @@ export function Logs() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  // Auto-follow the tail of the stream unless the user scrolls up.
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const lastCountRef = useRef(0);
+  const [following, setFollowing] = useState(true);
+  const [unseen, setUnseen] = useState(0);
+
   useEffect(() => {
     SettingsService.all()
-      .then((all) => {
-        const lv = all.logLevel || "info";
-        setLevel(lv);
-      })
+      .then((all) => setLevel(all.logLevel || "info"))
       .catch((e) => setError(errorMessage(e)));
   }, []);
 
@@ -82,6 +112,53 @@ export function Logs() {
       void done;
     };
   }, []);
+
+  const visibleLogs = useMemo(
+    () => (filter === "all" ? logs : logs.filter((l) => l.level === filter)),
+    [logs, filter],
+  );
+
+  const scrollToLatest = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, []);
+
+  // Follow new lines: jump to the bottom whenever content changes while
+  // following. useLayoutEffect runs before paint, so no flicker.
+  useLayoutEffect(() => {
+    if (!following) return;
+    scrollToLatest();
+  }, [visibleLogs.length, following, scrollToLatest]);
+
+  // Count lines that arrived while the user was scrolled up.
+  useEffect(() => {
+    const prev = lastCountRef.current;
+    lastCountRef.current = logs.length;
+    if (following) {
+      setUnseen(0);
+      return;
+    }
+    if (logs.length > prev) setUnseen((n) => n + (logs.length - prev));
+  }, [logs.length, following]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
+    if (atBottom) {
+      if (!following) setFollowing(true);
+      if (unseen !== 0) setUnseen(0);
+    } else if (following) {
+      setFollowing(false);
+    }
+  };
+
+  const jumpToLatest = () => {
+    setFollowing(true);
+    setUnseen(0);
+    scrollToLatest();
+  };
 
   const changeLogLevel = async (next: string) => {
     const prev = level;
@@ -118,6 +195,7 @@ export function Logs() {
     try {
       await RuntimeService.clearLogs();
       setLogs([]);
+      setUnseen(0);
       setNotice(t("日志已清空"));
     } catch (e) {
       setError(errorMessage(e));
@@ -143,17 +221,32 @@ export function Logs() {
     }
   };
 
-  const visibleLogs = useMemo(
-    () => (filter === "all" ? logs : logs.filter((l) => l.level === filter)),
-    [logs, filter],
-  );
+  const filterOptions = [
+    { id: "all", label: t("全部") },
+    { id: "debug", label: "debug" },
+    { id: "info", label: "info" },
+    { id: "warning", label: "warning" },
+    { id: "error", label: "error" },
+  ];
 
   return (
-    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
+    <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
       <PageHeader
         icon={<Icon name="terminal" className="size-4" />}
         title={t("日志")}
-        subtitle={t("日志已脱敏（隐藏订阅令牌、URL 凭据与密码等）。")}
+        subtitle={t("实时查看内核与应用日志；日志已脱敏（隐藏订阅令牌、URL 凭据与密码等）。")}
+        actions={
+          <>
+            <button type="button" onClick={() => void exportLogs()} className={cn(smallBtnCls, smBtn)}>
+              <Icon name="download" className="size-3.5" />
+              {t("导出日志")}
+            </button>
+            <button type="button" onClick={() => void clearLogs()} className={cn(dangerBtnCls, smBtn)}>
+              <Icon name="trash" className="size-3.5" />
+              {t("清空日志")}
+            </button>
+          </>
+        }
       />
 
       {error && (
@@ -171,78 +264,93 @@ export function Logs() {
         </div>
       )}
 
-      <div className="space-y-4">
-        <Card icon={<Icon name="sliders" className="size-4" />} title={t("日志设置")}>
-          <Field label={t("日志级别")} hint={t("仅影响诊断输出，默认 info 即可。")}>
-            <Select
-              className="w-48"
-              value={level}
-              disabled={levelBusy}
-              onChange={(e) => void changeLogLevel(e.target.value)}
-            >
-              {LOG_LEVELS.map((lv) => (
-                <option key={lv} value={lv}>
-                  {lv}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </Card>
-
-        <Card
-          icon={<Icon name="terminal" className="size-4" />}
-          title={t("内核日志")}
-          subtitle={t("日志已脱敏（隐藏订阅令牌、URL 凭据与密码等）。")}
-          actions={
-            <>
-              <Select value={filter} onChange={(e) => setFilter(e.target.value)} aria-label={t("日志级别")}>
-                <option value="all">{t("全部级别")}</option>
-                <option value="debug">debug</option>
-                <option value="info">info</option>
-                <option value="warning">warning</option>
-                <option value="error">error</option>
-              </Select>
-              <button type="button" onClick={() => void exportLogs()} className={cn(smallBtnCls, smBtn)}>
-                <Icon name="download" className="size-3" />
-                {t("导出日志")}
-              </button>
-              <button type="button" onClick={() => void clearLogs()} className={cn(dangerBtnCls, smBtn)}>
-                <Icon name="trash" className="size-3" />
-                {t("清空日志")}
-              </button>
-            </>
-          }
-        >
-          <div className="mb-2 flex items-center justify-between text-[11px] text-faint">
-            <span className="font-mono tabular-nums">
+      <section className="overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <span className="relative flex size-2 shrink-0" aria-hidden="true">
+              <span className="animate-ping-ring absolute inline-flex size-full rounded-full bg-ok" />
+              <span className="relative inline-flex size-2 rounded-full bg-ok" />
+            </span>
+            <span className="text-[12px] font-medium text-fg">{t("实时日志流")}</span>
+            <span className="font-mono text-[11px] text-faint tabular-nums">
               {visibleLogs.length} / {logs.length}
             </span>
-            <span>{t("实时日志流")}</span>
           </div>
-          <div className="h-[60vh] min-h-72 overflow-y-auto rounded-xl border border-line bg-bg/60 p-2 font-mono text-[11px] leading-relaxed">
+
+          <Segmented
+            size="sm"
+            value={filter}
+            onChange={setFilter}
+            options={filterOptions}
+            ariaLabel={t("日志级别")}
+            className="max-w-full overflow-x-auto"
+          />
+
+          <div className="ml-auto flex items-center gap-1.5">
+            <label
+              className="flex items-center gap-1.5 text-[11px] text-muted"
+              title={t("仅影响诊断输出，默认 info 即可。")}
+            >
+              {t("日志级别")}
+              <Select
+                className="w-28"
+                value={level}
+                disabled={levelBusy}
+                onChange={(e) => void changeLogLevel(e.target.value)}
+              >
+                {LOG_LEVELS.map((lv) => (
+                  <option key={lv} value={lv}>
+                    {lv}
+                  </option>
+                ))}
+              </Select>
+              {levelBusy && <Spinner className="size-3" />}
+            </label>
+          </div>
+        </div>
+
+        <div className="relative">
+          <div
+            ref={scrollRef}
+            onScroll={handleScroll}
+            className="h-[calc(100dvh-290px)] min-h-[320px] overflow-y-auto overscroll-contain bg-bg/50 p-2"
+          >
             {visibleLogs.length === 0 ? (
-              <p className="px-1 py-4 text-center text-muted">{t("暂无日志。")}</p>
+              <div className="flex h-full min-h-[280px] flex-col items-center justify-center gap-2 text-muted">
+                <span className="grid size-10 place-items-center rounded-xl border border-line bg-panel-2/60 text-faint">
+                  <Icon name="terminal" className="size-5" />
+                </span>
+                <p className="text-[12px]">{t("暂无日志。")}</p>
+              </div>
             ) : (
-              <ul className="space-y-0.5">
+              <ul className="space-y-px">
                 {visibleLogs.map((line) => (
-                  <li key={line.seq} className="flex items-start gap-2 rounded px-1.5 py-0.5 hover:bg-panel-2/50">
-                    <span className="shrink-0 text-faint tabular-nums">{new Date(line.time).toLocaleTimeString()}</span>
-                    <span className="w-12 shrink-0">
-                      <Badge tone={logTone(line.level)} className="rounded px-1 py-0 text-[9px] uppercase">
-                        {line.level}
-                      </Badge>
-                    </span>
-                    {line.source === "app" && (
-                      <span className="shrink-0 rounded border border-line bg-panel-2 px-1 text-[9px] text-muted">app</span>
-                    )}
-                    <span className="min-w-0 flex-1 break-all text-fg/90">{line.message}</span>
-                  </li>
+                  <LogRow key={line.seq} line={line} />
                 ))}
               </ul>
             )}
           </div>
-        </Card>
-      </div>
+
+          {!following && (
+            <button
+              type="button"
+              onClick={jumpToLatest}
+              className={cn(
+                smallBtnCls,
+                "absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full shadow-pop backdrop-blur",
+              )}
+            >
+              <Icon name="arrowDown" className="size-3.5" />
+              {t("回到最新")}
+              {unseen > 0 && (
+                <span className="ml-0.5 rounded-full bg-accent px-1.5 py-0.5 font-mono text-[10px] leading-none text-white tabular-nums">
+                  +{unseen}
+                </span>
+              )}
+            </button>
+          )}
+        </div>
+      </section>
 
       {logExport != null && (
         <Modal

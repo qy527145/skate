@@ -354,6 +354,9 @@ const EN: Record<string, string> = {
   "内核日志": "Kernel logs",
   "日志": "Logs",
   "日志设置": "Log settings",
+  "实时查看内核与应用日志；日志已脱敏（隐藏订阅令牌、URL 凭据与密码等）。":
+    "Watch kernel and app logs live; logs are redacted (subscription tokens, URL credentials and passwords are masked).",
+  "回到最新": "Jump to latest",
   "日志已脱敏（隐藏订阅令牌、URL 凭据与密码等）。": "Logs are redacted (subscription tokens, URL credentials and passwords are masked).",
   "全部级别": "All levels",
   "清空日志": "Clear logs",
