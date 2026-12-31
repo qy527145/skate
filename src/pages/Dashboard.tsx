@@ -975,7 +975,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                 )}
               </div>
 
-              <div className="flex flex-col justify-center gap-0.5 rounded-xl border border-line bg-bg/50 p-1.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)]">
+              <div className="flex flex-col gap-0.5 self-start rounded-xl border border-line bg-bg/50 p-1.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)]">
                 <ToggleLine
                   icon="layers"
                   title={t("TUN 模式")}
