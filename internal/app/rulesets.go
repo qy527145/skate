@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -312,8 +313,10 @@ func (s *RuleSetService) Refresh(id string) (ruleset.RuleSet, error) {
 		rs.Source.DetectedFormat = ""
 	}
 	if src.Type == ruleset.SourceRemote {
+		rs.Source.Downloaded = true
 		rs.URL = src.URL
 	} else {
+		rs.Source.Downloaded = false
 		rs.URL = ""
 	}
 	if err := s.save(rs, pos, now); err != nil {
@@ -375,6 +378,7 @@ func (s *RuleSetService) RefreshRemote(byID []string) ([]ruleset.RuleSet, error)
 			} else {
 				rs.Source.DetectedFormat = ""
 			}
+			rs.Source.Downloaded = true
 		}
 		_ = s.save(rs, i, now)
 		out = append(out, rs)
@@ -639,26 +643,29 @@ func (s *RuleSetService) ensureBuiltinRuleSets() error {
 		if old, ok := existing[b.ID]; ok {
 			sameSrc := old.Source.Type == b.Source.Type && old.Source.URL == b.Source.URL &&
 				old.Source.Path == b.Source.Path && old.Source.Format == b.Source.Format
-			if sameSrc && old.Source.Note == b.Source.Note && len(old.Entries) == len(b.Entries) {
+			// The entries were updated online by the user: keep them and
+			// only sync metadata such as the source note.
+			if sameSrc && old.Source.Downloaded && old.Source.Type == ruleset.SourceRemote {
+				if old.Source.Note == b.Source.Note {
+					continue
+				}
+				rs := old
+				rs.Source.Note = b.Source.Note
+				rs.UpdatedAt = now
+				var pos int
+				_ = st.DB().QueryRow(`SELECT position FROM rule_sets WHERE id=?`, b.ID).Scan(&pos)
+				if err := s.save(rs, pos, now); err != nil {
+					return err
+				}
+				continue
+			}
+			// Otherwise use the latest bundled snapshot when it changed,
+			// keeping the row's position.
+			if sameSrc && old.Source.Note == b.Source.Note && slices.Equal(old.Entries, b.Entries) {
 				continue
 			}
 			rs := b
 			rs.UpdatedAt = old.UpdatedAt
-			switch {
-			case sameSrc && old.Source.Type == ruleset.SourceRemote:
-				// Built-in online list already pointed at this source: keep
-				// its downloaded entries and only sync metadata.
-				rs.Entries = old.Entries
-				rs.EntryCnt = len(old.Entries)
-				rs.Source.DetectedFormat = old.Source.DetectedFormat
-				rs.LastError = old.LastError
-			case !sameSrc && (old.Source.Type == ruleset.SourceBuiltin || old.Source.Type == "") && len(old.Entries) == len(b.Entries):
-				// Legacy hardcoded built-in upgrading to its online source:
-				// the offline fallback is the same content, keep the entries.
-				rs.Entries = old.Entries
-				rs.EntryCnt = len(old.Entries)
-			}
-			// Keep the row's position.
 			var pos int
 			_ = st.DB().QueryRow(`SELECT position FROM rule_sets WHERE id=?`, b.ID).Scan(&pos)
 			if err := s.save(rs, pos, now); err != nil {
@@ -666,6 +673,7 @@ func (s *RuleSetService) ensureBuiltinRuleSets() error {
 			}
 			continue
 		}
+		// New built-in: seed the bundled latest snapshot.
 		if err := s.save(b, position, now); err != nil {
 			return err
 		}

@@ -46,7 +46,7 @@ func TestBuiltinRuleSetsSeededAndRenderable(t *testing.T) {
 		t.Fatalf("builtin:ads not prepared")
 	}
 	text := string(ads.Loaded)
-	if !strings.Contains(text, "DOMAIN-SUFFIX,doubleclick.net") || !strings.Contains(text, "DOMAIN-KEYWORD,adservice") {
+	if !strings.Contains(text, "DOMAIN-SUFFIX,doubleclick.net") || !strings.Contains(text, "DOMAIN-SUFFIX,googlesyndication.com") {
 		t.Fatalf("rendered ads rule set = %s", text[:200])
 	}
 	m := ruleSetMatcher{sets: files}
@@ -376,5 +376,69 @@ func TestMigrateLegacyAdsRejectSource(t *testing.T) {
 	}
 	if got.URL != legacyAdsRejectURL || got.Source.Note == "" {
 		t.Fatalf("migrated url/note = %q / %q", got.URL, got.Source.Note)
+	}
+}
+
+func TestBuiltinRuleSetSnapshotUpgradeKeepsOnlineEntries(t *testing.T) {
+	core := NewCore(t.TempDir())
+	if err := core.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer core.Close()
+	svc := NewRuleSetService(core)
+	all := ruleset.Builtin()
+	if len(all) < 20 {
+		t.Fatalf("builtin presets = %d", len(all))
+	}
+	for _, b := range all {
+		if len(b.Entries) == 0 {
+			t.Errorf("builtin %s has empty bundled snapshot", b.ID)
+		}
+	}
+	ads := all[0]
+	rows, err := svc.rows()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pos int
+	for i, r := range rows {
+		if r.ID == ads.ID {
+			pos = i
+		}
+	}
+	// Stale bundled seed (not downloaded online yet) gets upgraded to the
+	// latest snapshot on startup.
+	stale := ads
+	stale.Source.Downloaded = false
+	stale.Entries = []string{"+.stale.example"}
+	if err := svc.save(stale, pos, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ensureBuiltinRuleSets(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.Get(ads.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Entries) == 1 || got.Entries[0] == "+.stale.example" {
+		t.Fatalf("stale builtin was not refreshed from snapshot: %v", got.Entries[:min(3, len(got.Entries))])
+	}
+	// Entries downloaded online by the user are preserved across upgrades.
+	online := got
+	online.Source.Downloaded = true
+	online.Entries = []string{"+.user-online.example"}
+	if err := svc.save(online, pos, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ensureBuiltinRuleSets(); err != nil {
+		t.Fatal(err)
+	}
+	got, err = svc.Get(ads.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Entries) != 1 || got.Entries[0] != "+.user-online.example" {
+		t.Fatalf("online-refreshed builtin was overwritten: %v", got.Entries)
 	}
 }

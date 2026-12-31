@@ -42,6 +42,10 @@ type RuleSetSource struct {
 	// DetectedFormat is filled after a refresh with format=auto so the UI can
 	// show which format was actually parsed.
 	DetectedFormat string `json:"detectedFormat,omitempty"`
+	// Downloaded is true once the entries were fetched online from URL. For
+	// built-in rule sets this lets upgrades refresh the bundled snapshot
+	// without overwriting lists the user already updated online.
+	Downloaded bool `json:"downloaded,omitempty"`
 }
 
 // SourceTypeOf normalizes a source type string.
