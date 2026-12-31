@@ -442,3 +442,26 @@ func TestBuiltinRuleSetSnapshotUpgradeKeepsOnlineEntries(t *testing.T) {
 		t.Fatalf("online-refreshed builtin was overwritten: %v", got.Entries)
 	}
 }
+
+func TestRuleSetUseProxyRequiresRunningProxy(t *testing.T) {
+	core := NewCore(t.TempDir())
+	if err := core.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer core.Close()
+	if err := core.setSetting(settingRuleSetUseProxy, "1"); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewRuleSetService(core)
+	rs, err := svc.Save(ruleset.RuleSet{
+		Name:   "proxy list",
+		Kind:   ruleset.KindDomain,
+		Source: ruleset.RuleSetSource{Type: ruleset.SourceRemote, URL: "http://127.0.0.1:1/list.txt", Format: ruleset.FormatAuto},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Refresh(rs.ID); err == nil || !strings.Contains(err.Error(), "代理未运行") {
+		t.Fatalf("refresh with proxy enabled while stopped = %v", err)
+	}
+}

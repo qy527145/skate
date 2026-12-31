@@ -288,7 +288,11 @@ func (s *RuleSetService) Refresh(id string) (ruleset.RuleSet, error) {
 	var detected string
 	switch src.Type {
 	case ruleset.SourceRemote:
-		entries, detected, err = ruleset.FetchSource(s.httpClient(), rs.Kind, src.Format, src.URL)
+		var client *http.Client
+		client, err = s.httpClient()
+		if err == nil {
+			entries, detected, err = ruleset.FetchSource(client, rs.Kind, src.Format, src.URL)
+		}
 	case ruleset.SourceLocal:
 		entries, detected, err = ruleset.ReadSourceFile(rs.Kind, src.Format, src.Path)
 	case ruleset.SourceBuiltin:
@@ -329,12 +333,24 @@ func (s *RuleSetService) Refresh(id string) (ruleset.RuleSet, error) {
 	return rs, nil
 }
 
-func (s *RuleSetService) httpClient() *http.Client {
-	return &http.Client{Timeout: 30 * time.Second}
+// httpClient builds the HTTP client used to download remote rule sets. When
+// the "ruleSetUseProxy" setting is on it routes through the running kernel's
+// local mixed port, the same way subscriptions do.
+func (s *RuleSetService) httpClient() (*http.Client, error) {
+	useProxy := s.core.settingFlag(settingRuleSetUseProxy, false)
+	tr, err := s.core.proxyTransport(useProxy)
+	if err != nil {
+		return nil, errors.New("代理未运行，无法经本地代理更新规则集")
+	}
+	return &http.Client{Timeout: 30 * time.Second, Transport: tr}, nil
 }
 
 func (s *RuleSetService) fetchRemote(kind, format, url string) ([]string, string, error) {
-	return ruleset.FetchSource(s.httpClient(), kind, format, url)
+	client, err := s.httpClient()
+	if err != nil {
+		return nil, format, err
+	}
+	return ruleset.FetchSource(client, kind, format, url)
 }
 
 // RefreshRemote refreshes every remote rule set; byID lists rule set IDs

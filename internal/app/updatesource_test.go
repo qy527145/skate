@@ -103,3 +103,24 @@ func TestIsLoopbackProxyPort(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateHTTPClientUseProxyRequiresRunningProxy(t *testing.T) {
+	core := NewCore(t.TempDir())
+	if err := core.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer core.Close()
+	svc := NewUpdateService(core)
+	if err := core.setSetting(settingUpdateUseProxy, "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.updateHTTPClient(); err == nil || !strings.Contains(err.Error(), "代理未运行") {
+		t.Fatalf("update client with proxy enabled while stopped = %v", err)
+	}
+	if err := core.setSetting(settingUpdateUseProxy, "0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.updateHTTPClient(); err != nil {
+		t.Fatalf("update client with proxy disabled: %v", err)
+	}
+}

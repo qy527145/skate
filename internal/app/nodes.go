@@ -155,11 +155,11 @@ func (s *NodesService) PreviewSubscriptionBody(body string) (PreviewResult, erro
 func (s *NodesService) fetchOptions(useProxy bool) (subscription.FetchOptions, error) {
 	opts := subscription.FetchOptions{Timeout: 30 * time.Second}
 	if useProxy {
-		st := s.core.rtm.status()
-		if !st.Running || st.MixedPort == 0 {
+		proxyURL, err := s.core.localProxyURL()
+		if err != nil {
 			return opts, errors.New("代理未运行，无法经代理拉取订阅")
 		}
-		opts.ProxyURL = fmt.Sprintf("http://127.0.0.1:%d", st.MixedPort)
+		opts.ProxyURL = proxyURL
 	}
 	return opts, nil
 }

@@ -107,6 +107,7 @@ export function RuleSets() {
   const [formError, setFormError] = useState<string | null>(null);
   const [preview, setPreview] = useState<RuleSet | null>(null);
   const [autoRefreshMinutes, setAutoRefreshMinutes] = useState("0");
+  const [useProxy, setUseProxy] = useState(false);
   const [savingRefresh, setSavingRefresh] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; rs: RuleSet } | null>(null);
 
@@ -115,6 +116,7 @@ export function RuleSets() {
       const [sets, all] = await Promise.all([RuleSetService.list(), SettingsService.all().catch(() => ({}) as Record<string, string>)]);
       setList(sets);
       setAutoRefreshMinutes(all.ruleSetRefreshMinutes || "0");
+      setUseProxy(all.ruleSetUseProxy === "1");
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -267,8 +269,16 @@ export function RuleSets() {
     setError(null);
     setNotice(null);
     try {
-      await SettingsService.set("ruleSetRefreshMinutes", String(minutes));
-      setNotice(minutes > 0 ? t("已开启远程规则集自动刷新（每 {n} 分钟检查一次）", { n: minutes }) : t("已关闭自动刷新"));
+      await Promise.all([
+        SettingsService.set("ruleSetRefreshMinutes", String(minutes)),
+        SettingsService.set("ruleSetUseProxy", useProxy ? "1" : "0"),
+      ]);
+      setNotice(
+        [
+          minutes > 0 ? t("已开启远程规则集自动刷新（每 {n} 分钟检查一次）", { n: minutes }) : t("已关闭自动刷新"),
+          useProxy ? t("规则集更新已设置为经本地代理") : t("规则集更新使用默认网络"),
+        ].join("，"),
+      );
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -385,6 +395,15 @@ export function RuleSets() {
               local: localCount,
             })}
           </span>
+        </div>
+        <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-line bg-panel-2/40 px-3 py-2">
+          <div className="min-w-0">
+            <div className="text-[12px] font-medium text-fg">{t("经本地代理更新")}</div>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+              {t("开启后规则集下载经 skate 本地混合端口进入内核（需先开启代理）；关闭时直接使用系统网络。")}
+            </p>
+          </div>
+          <Toggle checked={useProxy} onChange={() => setUseProxy((v) => !v)} label={t("经本地代理更新规则集")} />
         </div>
       </Card>
 

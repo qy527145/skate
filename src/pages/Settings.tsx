@@ -281,6 +281,7 @@ export function Settings({
   const installUpdate = useUpdateStore((s) => s.install);
   const setAutoCheck = useUpdateStore((s) => s.setAutoCheck);
   const setAccel = useUpdateStore((s) => s.setAccel);
+  const setUpdateUseProxy = useUpdateStore((s) => s.setUseProxy);
 
   const load = useCallback(async () => {
     try {
@@ -1870,6 +1871,17 @@ export function Settings({
                     checked={updateStatus?.accel ?? true}
                     onChange={() => void setAccel(!(updateStatus?.accel ?? true))}
                     label={t("GitHub 加速站")}
+                  />
+                </ToggleRow>
+                <ToggleRow
+                  icon="wifi"
+                  title={t("经本地代理更新")}
+                  description={t("开启后检查与下载更新经 skate 本地混合端口进入内核（需先开启代理）；关闭时沿用系统网络 / 系统代理。")}
+                >
+                  <Toggle
+                    checked={updateStatus?.useProxy ?? false}
+                    onChange={() => void setUpdateUseProxy(!(updateStatus?.useProxy ?? false))}
+                    label={t("经本地代理更新")}
                   />
                 </ToggleRow>
               </div>

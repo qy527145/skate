@@ -24,6 +24,7 @@ type UpdateStatus struct {
 	Enabled   bool `json:"enabled"`
 	AutoCheck bool `json:"autoCheck"`
 	Accel     bool `json:"accel"`
+	UseProxy  bool `json:"useProxy"`
 }
 
 // UpdateCheck is the outcome of one update check.
@@ -75,6 +76,7 @@ func (s *UpdateService) Status() UpdateStatus {
 		Enabled:   b.Enabled(),
 		AutoCheck: s.settingOn(settingUpdateAutoCheck),
 		Accel:     s.settingOn(settingUpdateAccel),
+		UseProxy:  s.settingFlag(settingUpdateUseProxy, false),
 	}
 }
 
@@ -87,7 +89,10 @@ func (s *UpdateService) Check(ctx context.Context) (UpdateCheck, error) {
 	if !b.Enabled() {
 		return UpdateCheck{Enabled: false, Current: current}, nil
 	}
-	client := s.updateHTTPClient()
+	client, err := s.updateHTTPClient()
+	if err != nil {
+		return UpdateCheck{Enabled: true, Current: current}, err
+	}
 	source := &skateUpdateSource{
 		client: client,
 		repo:   skateUpdateRepo,
@@ -134,7 +139,10 @@ func (s *UpdateService) Install(ctx context.Context, emit func(UpdateProgress) e
 		s.mu.Unlock()
 	}()
 
-	client := s.updateHTTPClient()
+	client, err := s.updateHTTPClient()
+	if err != nil {
+		return err
+	}
 	source := &skateUpdateSource{
 		client: client,
 		repo:   skateUpdateRepo,
@@ -178,18 +186,38 @@ func (s *UpdateService) Install(ctx context.Context, emit func(UpdateProgress) e
 	return nil
 }
 
-// updateHTTPClient applies the GitHub accelerator setting to the backend's
-// base transport, which adds the GitHub API fallback and bypasses skate's
-// own system proxy.
-func (s *UpdateService) updateHTTPClient() *http.Client {
-	base := s.backend().Transport()
-	if base == nil {
-		base = http.DefaultTransport
+// updateHTTPClient builds the HTTP client for update checks and downloads.
+// When "updateUseProxy" is on it routes through the running kernel's local
+// mixed port like subscription and rule set updates; otherwise it uses the
+// backend transport (the system proxy with skate's own mixed port bypassed,
+// so update checks do not depend on the selected node). The GitHub
+// accelerator wraps either base transport.
+func (s *UpdateService) updateHTTPClient() (*http.Client, error) {
+	var base http.RoundTripper
+	if s.settingFlag(settingUpdateUseProxy, false) {
+		tr, err := s.core.proxyTransport(true)
+		if err != nil {
+			return nil, errors.New("代理未运行，无法经本地代理更新软件")
+		}
+		base = tr
+	} else {
+		base = s.backend().Transport()
+		if base == nil {
+			base = http.DefaultTransport
+		}
 	}
 	if s.settingOn(settingUpdateAccel) {
-		return &http.Client{Transport: newGitHubAccelTransport(base, githubAccelPrefixes)}
+		return &http.Client{Transport: newGitHubAccelTransport(base, githubAccelPrefixes)}, nil
 	}
-	return &http.Client{Transport: base}
+	return &http.Client{Transport: base}, nil
+}
+
+// settingFlag reads a boolean setting with an explicit default.
+func (s *UpdateService) settingFlag(key string, def bool) bool {
+	if s.core == nil {
+		return def
+	}
+	return s.core.settingFlag(key, def)
 }
 
 // settingOn reads a boolean setting, defaulting to on when it was never set.

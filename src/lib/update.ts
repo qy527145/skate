@@ -42,6 +42,7 @@ interface UpdateState {
   dismiss: () => void;
   setAutoCheck: (on: boolean) => Promise<void>;
   setAccel: (on: boolean) => Promise<void>;
+  setUseProxy: (on: boolean) => Promise<void>;
 }
 
 let autoChecked = false;
@@ -135,6 +136,11 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
   setAccel: async (on) => {
     await SettingsService.set("updateAccel", on ? "1" : "0");
     set((s) => ({ status: s.status ? { ...s.status, accel: on } : s.status }));
+  },
+
+  setUseProxy: async (on) => {
+    await SettingsService.set("updateUseProxy", on ? "1" : "0");
+    set((s) => ({ status: s.status ? { ...s.status, useProxy: on } : s.status }));
   },
 }));
 

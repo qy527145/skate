@@ -874,6 +874,7 @@ export interface UpdateStatus {
   enabled: boolean;
   autoCheck: boolean;
   accel: boolean;
+  useProxy: boolean;
 }
 
 export interface Validation {
