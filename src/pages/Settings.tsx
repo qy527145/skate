@@ -938,7 +938,7 @@ export function Settings({
   const showGatewayAdvanced = gatewayAdvancedOpen || gatewayHasCustom;
 
   return (
-    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
+    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-5 sm:px-8 sm:py-6">
       <PageHeader
         icon={<Icon name="sliders" className="size-4" />}
         title={t("设置")}
@@ -995,7 +995,7 @@ export function Settings({
           {t("加载中…")}
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3.5">
           <Card
             id="settings-general"
             className="scroll-mt-24"

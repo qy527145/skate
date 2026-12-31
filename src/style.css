@@ -2,17 +2,17 @@
 
 @theme {
   /* Surfaces — cool graphite in dark mode, soft paper in light mode. */
-  --color-bg: light-dark(#f3f5f9, #080a0f);
-  --color-panel: light-dark(#ffffff, #0e1219);
-  --color-panel-2: light-dark(#eef1f6, #141922);
-  --color-panel-3: light-dark(#e4e9f1, #1b2230);
-  --color-line: light-dark(#e4e8f0, #1d2431);
-  --color-line-strong: light-dark(#cbd3df, #2b3546);
+  --color-bg: light-dark(#f4f6fa, #07090e);
+  --color-panel: light-dark(#ffffff, #0c1118);
+  --color-panel-2: light-dark(#eef2f7, #111823);
+  --color-panel-3: light-dark(#e4eaf2, #182231);
+  --color-line: light-dark(#e2e7ef, #1c2533);
+  --color-line-strong: light-dark(#c8d1de, #2b394d);
 
   /* Text hierarchy. */
-  --color-fg: light-dark(#0b1220, #edf1f7);
-  --color-muted: light-dark(#4d596c, #97a4b8);
-  --color-faint: light-dark(#68748a, #76859c);
+  --color-fg: light-dark(#0c1424, #edf2f9);
+  --color-muted: light-dark(#556175, #9aa7bb);
+  --color-faint: light-dark(#768297, #738196);
 
   /* Signal colors — one electric accent, cyan secondary, semantic states.
      `solid` is the deeper fill used behind white text so contrast stays >= 4.5:1. */
@@ -29,7 +29,7 @@
   --radius-lg: 11px;
   --radius-xl: 14px;
   --radius-2xl: 18px;
-  --radius-card: 16px;
+  --radius-card: 14px;
 
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text",
     "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", system-ui,
@@ -38,9 +38,8 @@
     Menlo, Consolas, monospace;
 
   --shadow-card:
-    0 1px 2px light-dark(rgba(15, 23, 42, 0.04), rgba(0, 0, 0, 0.4)),
-    0 12px 32px -24px light-dark(rgba(15, 23, 42, 0.22), rgba(0, 0, 0, 0.85)),
-    inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.035));
+    0 1px 2px light-dark(rgba(15, 23, 42, 0.035), rgba(0, 0, 0, 0.32)),
+    inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.03));
   --shadow-pop:
     0 24px 64px -20px light-dark(rgba(15, 23, 42, 0.26), rgba(0, 0, 0, 0.74)),
     0 0 0 1px light-dark(rgba(15, 23, 42, 0.06), rgba(255, 255, 255, 0.06));
@@ -68,12 +67,25 @@ body {
   margin: 0;
   color: var(--color-fg);
   background-color: var(--color-bg);
-  background-image:
-    radial-gradient(1000px 560px at 88% -18%, color-mix(in srgb, var(--color-accent) 9%, transparent), transparent 62%),
-    radial-gradient(820px 480px at -6% 112%, color-mix(in srgb, var(--color-cyan) 7%, transparent), transparent 60%);
-  background-attachment: fixed;
   overflow: hidden;
   transition: background-color 240ms ease, color 240ms ease;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+.font-mono,
+code,
+kbd,
+pre {
+  font-variant-numeric: tabular-nums;
 }
 
 /* While a modal or popover is open, keep the underlying page from scrolling. */
@@ -142,38 +154,25 @@ select:focus-visible {
   position: sticky;
   top: 0;
   z-index: 20;
-  background: color-mix(in srgb, var(--color-bg) 84%, transparent);
-  -webkit-backdrop-filter: blur(16px) saturate(1.4);
-  backdrop-filter: blur(16px) saturate(1.4);
+  background: color-mix(in srgb, var(--color-bg) 92%, transparent);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   border-bottom: 1px solid color-mix(in srgb, var(--color-line) 85%, transparent);
 }
 
-/* Elevated translucent surface for sticky editor headers and floating chrome. */
+/* Sticky editor headers and floating chrome share the solid panel surface. */
 .glass-panel {
-  background: color-mix(in srgb, var(--color-panel) 88%, transparent);
-  -webkit-backdrop-filter: blur(18px) saturate(1.5);
-  backdrop-filter: blur(18px) saturate(1.5);
+  background: var(--color-panel);
 }
 
-/* Subtle top sheen for cards so they read as physical surfaces. */
-.card-surface {
-  background-image: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--color-fg) 2.5%, transparent),
-    transparent 120px
-  );
-}
-
-/* Ambient glow for the dashboard control deck and the auth hero. */
+/* Cards stay flat and border-first; no decorative sheen or gradient. */
+.card-surface,
 .hero-panel {
-  background-image:
-    radial-gradient(560px 220px at 4% 0%, color-mix(in srgb, var(--color-accent) 10%, transparent), transparent 70%),
-    radial-gradient(460px 220px at 100% 110%, color-mix(in srgb, var(--color-cyan) 7%, transparent), transparent 70%);
+  background-color: var(--color-panel);
 }
 
 .sidebar-surface {
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--color-accent) 4%, var(--color-panel)), var(--color-panel) 240px);
+  background: var(--color-panel);
 }
 
 .overlay-backdrop {
@@ -315,11 +314,7 @@ select:focus-visible {
 
 /* Auth screen ambient background. */
 .auth-orb {
-  position: absolute;
-  border-radius: 999px;
-  filter: blur(80px);
-  opacity: 0.5;
-  pointer-events: none;
+  display: none;
 }
 .auth-orb-a {
   top: -18%;
@@ -343,11 +338,11 @@ select:focus-visible {
 }
 .auth-grid {
   background-image:
-    linear-gradient(to right, color-mix(in srgb, var(--color-fg) 5%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, var(--color-fg) 5%, transparent) 1px, transparent 1px);
-  background-size: 44px 44px;
-  mask-image: radial-gradient(ellipse 80% 70% at 40% 40%, #000 20%, transparent 78%);
-  opacity: 0.7;
+    linear-gradient(to right, color-mix(in srgb, var(--color-fg) 4%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--color-fg) 4%, transparent) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 40%, #000 10%, transparent 75%);
+  opacity: 0.55;
 }
 @keyframes orb-drift-a {
   from {

@@ -230,7 +230,7 @@ export function Logs() {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
+    <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-5 sm:px-8 sm:py-6">
       <PageHeader
         icon={<Icon name="terminal" className="size-4" />}
         title={t("日志")}

@@ -27,19 +27,9 @@ export function Toggle({
         "relative inline-flex shrink-0 items-center rounded-full border p-[3px] transition-[background-color,border-color,box-shadow] duration-200 ease-out disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
         sm ? "h-[22px] w-10" : "h-6 w-11",
         checked
-          ? "border-transparent text-white"
-          : "border-line-strong bg-panel-3 shadow-[inset_0_1px_2px_rgba(0,0,0,0.18)] hover:border-muted/50",
+          ? "border-transparent bg-solid text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
+          : "border-line-strong bg-panel-3 shadow-[inset_0_1px_2px_rgba(0,0,0,0.16)] hover:border-muted/50",
       )}
-      style={
-        checked
-          ? {
-              backgroundImage:
-                "linear-gradient(135deg, var(--color-solid), color-mix(in srgb, var(--color-solid) 72%, var(--color-cyan)))",
-              boxShadow:
-                "0 0 14px -4px color-mix(in srgb, var(--color-accent) 70%, transparent)",
-            }
-          : undefined
-      }
     >
       <span
         aria-hidden="true"

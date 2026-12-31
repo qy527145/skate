@@ -154,7 +154,7 @@ export function AnchoredPopover({
         visibility: pos.ready ? "visible" : "hidden",
       }}
       className={cn(
-        "animate-pop-in fixed z-[70] overflow-hidden rounded-2xl border border-line-strong/80 bg-panel/95 shadow-pop outline-none backdrop-blur-xl",
+        "animate-pop-in fixed z-[70] overflow-hidden rounded-[var(--radius-card)] border border-line-strong/80 bg-panel shadow-pop outline-none",
         className,
       )}
     >
@@ -358,7 +358,7 @@ export function SearchPicker({
               transformOrigin: `${pos.originX}px ${pos.originY}px`,
               visibility: pos.ready ? "visible" : "hidden",
             }}
-            className="animate-pop-in fixed z-[70] overflow-hidden rounded-2xl border border-line-strong/80 bg-panel/95 shadow-pop backdrop-blur-xl"
+            className="animate-pop-in fixed z-[70] overflow-hidden rounded-[var(--radius-card)] border border-line-strong/80 bg-panel shadow-pop"
           >
             {showSearch && (
               <div className="border-b border-line p-2.5">

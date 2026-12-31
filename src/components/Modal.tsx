@@ -112,12 +112,12 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         className={cn(
-          "animate-modal-in flex max-h-[min(88dvh,880px)] w-full flex-col overflow-hidden rounded-2xl border border-line-strong/80 bg-panel shadow-pop outline-none",
+          "animate-modal-in flex max-h-[min(88dvh,880px)] w-full flex-col overflow-hidden rounded-[var(--radius-card)] border border-line-strong/80 bg-panel shadow-pop outline-none",
           MODAL_SIZES[size],
         )}
       >
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-5 py-4">
-          <h2 id={titleId} className="min-w-0 truncate text-[15px] font-semibold tracking-[-0.01em] text-fg">
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-3">
+          <h2 id={titleId} className="min-w-0 truncate text-[14px] font-semibold text-fg">
             {title}
           </h2>
           <button
@@ -130,9 +130,9 @@ export function Modal({
             <Icon name="x" className="size-4" />
           </button>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">{children}</div>
         {footer && (
-          <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line bg-panel-2/50 px-5 py-3.5">
+          <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line bg-panel-2/30 px-4 py-3">
             {footer}
           </footer>
         )}

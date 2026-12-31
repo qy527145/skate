@@ -6,7 +6,7 @@ export function cn(...parts: Array<string | false | null | undefined>): string {
 }
 
 export const inputCls =
-  "w-full rounded-lg border border-line-strong bg-bg/70 px-3 py-[5px] text-[13px] leading-5 text-fg outline-none transition-[border-color,box-shadow,background-color] duration-150 placeholder:text-faint hover:border-line-strong hover:bg-bg focus:border-accent focus:bg-bg focus:shadow-[0_0_0_3px_var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-50";
+  "w-full rounded-lg border border-line-strong/80 bg-bg/60 px-3 py-[5px] text-[13px] leading-5 text-fg outline-none transition-[border-color,box-shadow,background-color] duration-150 placeholder:text-faint hover:border-line-strong hover:bg-bg focus:border-accent focus:bg-bg focus:shadow-[0_0_0_3px_var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-50";
 
 export const btnBase =
   "inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg text-[13px] font-medium transition-[background-color,border-color,color,box-shadow,transform,filter,opacity] duration-150 ease-out active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-bg";
@@ -66,12 +66,12 @@ export function IconButton({
 export type Tone = "neutral" | "accent" | "cyan" | "ok" | "warn" | "danger";
 
 const TONE_BADGE: Record<Tone, string> = {
-  neutral: "border-line bg-panel-2/80 text-muted",
+  neutral: "border-line bg-panel-2/70 text-muted",
   accent: "border-accent/25 bg-accent/10 text-accent",
-  cyan: "border-cyan/25 bg-cyan/10 text-cyan",
-  ok: "border-ok/25 bg-ok/10 text-ok",
-  warn: "border-warn/25 bg-warn/10 text-warn",
-  danger: "border-danger/25 bg-danger/10 text-danger",
+  cyan: "border-cyan/25 bg-cyan/8 text-cyan",
+  ok: "border-ok/25 bg-ok/8 text-ok",
+  warn: "border-warn/25 bg-warn/8 text-warn",
+  danger: "border-danger/25 bg-danger/8 text-danger",
 };
 
 export function Badge({
@@ -91,7 +91,7 @@ export function Badge({
     <span
       title={title}
       className={cn(
-        "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] leading-[1.35] font-medium",
+        "inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-[1px] text-[10.5px] leading-4 font-medium",
         TONE_BADGE[tone],
         className,
       )}
@@ -125,7 +125,7 @@ export function Alert({
     <div
       role={tone === "danger" ? "alert" : "status"}
       className={cn(
-        "animate-fade-up flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-[13px] leading-relaxed shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]",
+        "animate-fade-up flex items-start gap-2.5 rounded-lg border px-3 py-2 text-[12.5px] leading-relaxed",
         TONE_ALERT[tone],
       )}
     >
@@ -235,9 +235,9 @@ export function Field({
 }) {
   return (
     <label className={cn("block min-w-0", className)}>
-      <span className="mb-1.5 block text-[12px] leading-4 font-medium text-muted">{label}</span>
+      <span className="mb-1 block text-[11.5px] leading-4 font-medium text-muted">{label}</span>
       {children}
-      {hint && <span className="mt-1.5 block text-[11px] leading-relaxed text-faint">{hint}</span>}
+      {hint && <span className="mt-1 block text-[11px] leading-relaxed text-faint">{hint}</span>}
     </label>
   );
 }
@@ -264,7 +264,7 @@ export function Segmented<T extends string>({
       role="group"
       aria-label={ariaLabel}
       className={cn(
-        "inline-flex flex-wrap items-center gap-0.5 rounded-xl border border-line bg-panel-2/70 p-0.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)]",
+        "inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-line bg-panel-2/50 p-0.5",
         className,
       )}
     >
@@ -279,7 +279,7 @@ export function Segmented<T extends string>({
             onClick={() => onChange(o.id)}
             className={cn(
               "inline-flex items-center gap-1.5 rounded-[9px] font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 disabled:cursor-not-allowed disabled:opacity-40",
-              size === "sm" ? "h-6 px-2.5 text-[11.5px]" : "h-7 px-3 text-[12px]",
+              size === "sm" ? "h-5.5 px-2 text-[11px]" : "h-6.5 px-2.5 text-[12px]",
               fill && "flex-1 justify-center",
               active
                 ? "bg-panel text-fg shadow-[0_1px_2px_rgba(0,0,0,0.14)] ring-1 ring-line-strong/70"
@@ -354,16 +354,16 @@ export function ToggleRow({
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-start justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-panel-2/30">
-      <div className="flex min-w-0 items-start gap-3">
+    <div className="flex items-start justify-between gap-4 px-4 py-3 transition-colors hover:bg-panel-2/30">
+      <div className="flex min-w-0 items-start gap-2.5">
         {icon && (
-          <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg border border-line bg-panel-2/70 text-muted">
+          <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg border border-line bg-panel-2/60 text-muted">
             <Icon name={icon} className="size-3.5" />
           </span>
         )}
         <div className="min-w-0">
-          <div className="text-[13px] font-medium text-fg">{title}</div>
-          {description && <p className="mt-0.5 text-[11px] leading-relaxed text-muted">{description}</p>}
+          <div className="text-[12.5px] font-medium leading-5 text-fg">{title}</div>
+          {description && <p className="mt-0.5 text-[11px] leading-relaxed text-muted text-pretty">{description}</p>}
         </div>
       </div>
       <div className="shrink-0 pt-0.5">{children}</div>

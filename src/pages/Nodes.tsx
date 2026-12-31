@@ -692,7 +692,7 @@ export function Nodes() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
+    <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-5 sm:px-8 sm:py-6">
       <PageHeader
         icon={<Icon name="globe" className="size-4" />}
         title={t("节点")}
@@ -727,12 +727,12 @@ export function Nodes() {
       )}
 
       {subscriptions.length > 0 && (
-        <section className="mb-6">
-          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="flex items-center gap-1.5 text-[13px] font-semibold text-fg">
-              <Icon name="wifi" className="size-4 text-accent" />
+        <section className="mb-5">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-1.5 text-[12px] font-medium text-muted">
+              <Icon name="wifi" className="size-3.5" />
               {t("订阅")}
-              <span className="font-normal text-faint">{subscriptions.length}</span>
+              <span className="font-mono text-[11px] text-faint tabular-nums">{subscriptions.length}</span>
             </h2>
             <button type="button" disabled={busy} onClick={() => void refreshAll()} className={cn(smallBtnCls, smBtn)}>
               {busy ? <Spinner className="size-3" /> : <Icon name="refresh" className="size-3" />}
@@ -752,7 +752,7 @@ export function Nodes() {
                     openSubMenu(sub, e.clientX, e.clientY);
                   }}
                   className={cn(
-                    "card-surface rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card transition-[border-color,opacity] duration-150 hover:border-line-strong",
+                    "card-surface rounded-[var(--radius-card)] border border-line bg-panel p-3.5 shadow-card transition-[border-color,opacity] duration-150 hover:border-line-strong",
                     sub.enabled === false && "opacity-60",
                   )}
                 >

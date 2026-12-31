@@ -333,7 +333,7 @@ export function Rewrite() {
   })();
 
   return (
-    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
+    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-5 sm:px-8 sm:py-6">
       <PageHeader
         icon={<Icon name="zap" className="size-4" />}
         title={t("响应改写")}
@@ -406,7 +406,7 @@ export function Rewrite() {
 
       {status && (
         <section className="card-surface overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
-          <div className="flex flex-wrap items-center gap-3 px-5 py-4">
+          <div className="flex flex-wrap items-center gap-3 px-4 py-3.5">
             <span className="relative flex size-2.5 shrink-0">
               {pill?.tone === "ok" && (
                 <span className="animate-ping-ring absolute inline-flex size-full rounded-full bg-ok" />
@@ -467,7 +467,7 @@ export function Rewrite() {
             />
           </div>
 
-          <div className="space-y-3 px-5 py-4">
+          <div className="space-y-3 px-4 py-3.5">
             {status.domains.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="mr-0.5 flex items-center gap-1 text-[11px] text-faint">
@@ -562,7 +562,7 @@ export function Rewrite() {
       <div className="mt-5">
         <div className="mb-2 flex flex-wrap items-end justify-between gap-2 px-1">
           <div>
-            <h2 className="text-[14px] font-semibold tracking-tight text-fg">{t("规则")}</h2>
+            <h2 className="text-[13px] font-semibold text-fg">{t("规则")}</h2>
             <p className="mt-0.5 text-[11px] text-faint">
               {t("从上到下依次求值；所有命中规则的动作会叠加，固定返回、重定向和阻断会终止后续处理。")}
             </p>
@@ -588,7 +588,7 @@ export function Rewrite() {
                   <div
                     key={rule.id}
                     className={cn(
-                      "group relative flex gap-3 px-4 py-4 transition-colors hover:bg-panel-2/25 sm:px-5",
+                      "group relative flex gap-3 px-4 py-3.5 transition-colors hover:bg-panel-2/25",
                       !rule.enabled && "opacity-60",
                     )}
                   >
@@ -603,7 +603,7 @@ export function Rewrite() {
 
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[13px] font-semibold text-fg">{rule.name}</span>
+                        <span className="text-[12.5px] font-semibold text-fg">{rule.name}</span>
                         {rule.dryRun && <Badge tone="warn">{t("试运行")}</Badge>}
                         {rule.actions.some((a) => a.type === "script") && (
                           <Badge tone="cyan">{t("脚本")}</Badge>

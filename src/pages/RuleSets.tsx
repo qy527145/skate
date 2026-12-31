@@ -361,7 +361,7 @@ export function RuleSets() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
+    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-5 sm:px-8 sm:py-6">
       <PageHeader
         icon={<Icon name="layers" className="size-4" />}
         title={t("规则集")}
@@ -429,7 +429,7 @@ export function RuleSets() {
         </span>
       </section>
 
-      <div className="mt-4 space-y-2.5">
+      <div className="mt-3 space-y-2">
         {list === null ? (
           <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-muted">
             <Spinner />
@@ -443,12 +443,12 @@ export function RuleSets() {
           ordered.map((rs, idx) => (
             <Fragment key={rs.id}>
               {!rs.builtin && (idx === 0 || ordered[idx - 1]?.builtin) && (
-                <div className="flex items-center gap-2 pt-3 text-[12px] font-medium text-muted">
+                <div className="flex items-center gap-2 pt-2 text-[12px] font-medium text-muted">
                   {t("自定义规则集")}
-                  <span className="font-normal text-faint">{customCount}</span>
+                  <span className="font-mono text-[11px] font-normal text-faint tabular-nums">{customCount}</span>
                 </div>
               )}
-            <Card bodyClassName="p-4" className="transition-colors hover:border-line-strong">
+            <Card bodyClassName="px-4 py-3.5" className="transition-colors hover:border-line-strong">
               <div
                 className="flex flex-wrap items-start gap-3"
                 onContextMenu={(e) => {

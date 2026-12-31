@@ -145,7 +145,7 @@ export function ContextMenu({
       onKeyDown={onKeyDown}
       onContextMenu={(e) => e.preventDefault()}
       style={{ left: pos.x, top: pos.y, visibility: pos.ready ? "visible" : "hidden" }}
-      className="animate-pop-in fixed z-[70] min-w-52 max-w-80 cursor-default overflow-hidden rounded-xl border border-line-strong/80 bg-panel/95 p-1.5 shadow-pop outline-none backdrop-blur-xl select-none"
+      className="animate-pop-in fixed z-[70] min-w-52 max-w-80 cursor-default overflow-hidden rounded-[var(--radius-card)] border border-line-strong/80 bg-panel p-1.5 shadow-pop outline-none select-none"
     >
       {header && (
         <div className="px-2.5 pt-1.5 pb-2">

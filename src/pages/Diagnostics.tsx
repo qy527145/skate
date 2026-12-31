@@ -36,7 +36,7 @@ function CheckCard({
 }) {
   const meta = statusMeta(check.status);
   return (
-    <li className={cn("rounded-xl border p-3.5", meta.wrap)}>
+    <li className={cn("rounded-xl border p-3", meta.wrap)}>
       <div className="flex items-start gap-3">
         <span
           className={cn(
@@ -54,10 +54,10 @@ function CheckCard({
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[13px] font-medium text-fg">{t(check.title)}</span>
+            <span className="text-[12.5px] font-medium text-fg">{t(check.title)}</span>
             <Badge tone={meta.tone}>{t(meta.label)}</Badge>
           </div>
-          <p className="mt-1 text-[13px] leading-relaxed text-fg/90">{check.summary}</p>
+          <p className="mt-0.5 text-[12.5px] leading-relaxed text-fg/90 text-pretty">{check.summary}</p>
           {check.detail && (
             <pre className="mt-1.5 font-sans text-[12px] leading-relaxed whitespace-pre-wrap break-words text-muted">
               {check.detail}
@@ -136,7 +136,7 @@ export function Diagnostics() {
   const okCount = checks.filter((c) => c.status === "ok").length;
 
   return (
-    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
+    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-5 sm:px-8 sm:py-6">
       <PageHeader
         icon={<Icon name="activity" className="size-4" />}
         title={t("网络诊断")}
@@ -195,7 +195,7 @@ export function Diagnostics() {
         ) : checks.length === 0 ? (
           <p className="py-6 text-center text-[13px] text-muted">{t("暂无检测结果。")}</p>
         ) : (
-          <ul className="space-y-2.5">
+          <ul className="space-y-2">
             {checks.map((c) => (
               <CheckCard key={c.id} check={c} onFix={fix} fixing={fixingId === c.id} />
             ))}

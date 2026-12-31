@@ -27,13 +27,7 @@ export function UpdateNotice() {
   return (
     <div className="animate-fade-up fixed right-4 bottom-4 z-40 w-[368px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-line-strong/80 bg-panel shadow-pop">
       <div className="flex items-start gap-3 px-4 pt-4 pb-2">
-        <span
-          className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl border border-accent/20 text-accent"
-          style={{
-            backgroundImage:
-              "linear-gradient(135deg, color-mix(in srgb, var(--color-accent) 16%, transparent), color-mix(in srgb, var(--color-cyan) 10%, transparent))",
-          }}
-        >
+        <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg border border-accent/20 bg-accent/8 text-accent">
           <Icon name="download" className="size-4" />
         </span>
         <div className="min-w-0 flex-1">
@@ -66,11 +60,8 @@ export function UpdateNotice() {
         <div className="mx-4 mb-3">
           <div className="h-1.5 overflow-hidden rounded-full bg-panel-2">
             <div
-              className="h-full rounded-full transition-[width] duration-300"
-              style={{
-                width: pct == null ? "35%" : `${pct}%`,
-                backgroundImage: "linear-gradient(90deg, var(--color-accent), var(--color-cyan))",
-              }}
+              className="h-full rounded-full bg-accent transition-[width] duration-300"
+              style={{ width: pct == null ? "35%" : `${pct}%` }}
             />
           </div>
           <p className="mt-1.5 text-[11px] text-muted">

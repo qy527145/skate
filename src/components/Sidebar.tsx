@@ -106,12 +106,12 @@ export function Sidebar({
   ];
   const shortcut = isMacPlatform() ? "⌘K" : "Ctrl K";
   return (
-    <aside className="sidebar-surface flex w-[var(--sidebar-width)] shrink-0 flex-col gap-3.5 border-r border-line px-3 py-4">
+    <aside className="sidebar-surface flex w-[var(--sidebar-width)] shrink-0 flex-col gap-3 border-r border-line px-2.5 py-3.5">
       <div className="flex items-center gap-2.5 px-1.5">
-        <BrandMark className="size-9" iconClassName="size-5" />
+        <BrandMark className="size-8" iconClassName="size-[55%]" />
         <div className="min-w-0">
-          <div className="text-[16px] leading-tight font-semibold tracking-[-0.02em] text-fg">skate</div>
-          <div className="mt-0.5 text-[11px] leading-tight text-faint">{t("本地代理控制台")}</div>
+          <div className="text-[15px] leading-tight font-semibold text-fg">skate</div>
+          <div className="mt-0.5 text-[10.5px] leading-tight text-faint">{t("本地代理控制台")}</div>
         </div>
       </div>
 
@@ -120,7 +120,7 @@ export function Sidebar({
           type="button"
           onClick={onOpenPalette}
           title={t("跳转页面…")}
-          className="group flex h-8 items-center gap-2 rounded-lg border border-line bg-panel-2/50 px-2.5 text-[12px] text-muted transition-[border-color,background-color,color] duration-150 hover:border-line-strong hover:bg-panel-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+          className="group flex h-8 items-center gap-2 rounded-lg border border-line bg-panel-2/40 px-2.5 text-[12px] text-muted transition-[border-color,background-color,color] duration-150 hover:border-line-strong hover:bg-panel-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
         >
           <Icon name="search" className="size-3.5 shrink-0 text-faint transition-colors group-hover:text-muted" />
           <span className="min-w-0 flex-1 truncate text-left">{t("跳转页面…")}</span>
@@ -144,19 +144,14 @@ export function Sidebar({
                     onClick={() => onNavigate(it.id)}
                     aria-current={active ? "page" : undefined}
                     className={cn(
-                      "group relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-[background-color,color] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-accent/60",
+                      "group relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-[background-color,color] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-accent/60",
                       active
                         ? "bg-accent/10 font-medium text-fg"
-                        : "text-muted hover:bg-panel-2/80 hover:text-fg",
+                        : "text-muted hover:bg-panel-2/70 hover:text-fg",
                     )}
                   >
                     {active && (
-                      <span
-                        className="absolute top-1/2 left-0 h-4 w-[3px] -translate-y-1/2 rounded-full"
-                        style={{
-                          backgroundImage: "linear-gradient(180deg, var(--color-accent), var(--color-cyan))",
-                        }}
-                      />
+                      <span className="absolute top-1/2 left-0 h-4 w-0.5 -translate-y-1/2 rounded-full bg-accent" />
                     )}
                     <Icon
                       name={it.icon}
@@ -183,14 +178,14 @@ export function Sidebar({
         onFocus={() => setKernelDetailOpen(true)}
         onBlur={() => setKernelDetailOpen(false)}
         aria-describedby={kernelDetailOpen ? "sidebar-kernel-detail" : undefined}
-        className="relative rounded-xl border border-line bg-panel-2/50 p-3 text-left transition-[border-color,background-color] duration-150 hover:border-accent/35 hover:bg-panel-2/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+        className="relative rounded-lg border border-line bg-panel-2/40 p-2.5 text-left transition-[border-color,background-color] duration-150 hover:border-line-strong hover:bg-panel-2/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
       >
         <div className="flex items-center gap-2">
           <span className="relative flex size-2 shrink-0">
             {running && <span className="animate-ping-ring absolute inline-flex size-full rounded-full bg-ok" />}
             <span className={cn("relative inline-flex size-2 rounded-full", running ? "bg-ok" : "bg-faint")} />
           </span>
-          <span className="text-[12px] font-medium text-fg">
+          <span className="text-[11.5px] font-medium text-fg">
             {running ? t("代理运行中") : t("代理未运行")}
           </span>
           {running && status?.mixedPort ? (
@@ -206,7 +201,7 @@ export function Sidebar({
           <div
             id="sidebar-kernel-detail"
             role="tooltip"
-            className="animate-pop-in pointer-events-none absolute bottom-full left-0 z-50 mb-2 w-64 rounded-xl border border-line-strong/80 bg-panel/95 p-3 text-left shadow-pop backdrop-blur-xl"
+            className="animate-pop-in pointer-events-none absolute bottom-full left-0 z-50 mb-2 w-64 rounded-[var(--radius-card)] border border-line-strong/80 bg-panel p-3 text-left shadow-pop"
           >
             <p className="mb-2 text-[11px] font-semibold text-muted">{t("内核详情")}</p>
             <dl className="space-y-1.5 text-[11px]">

@@ -220,12 +220,12 @@ export function AuthPage({
       </div>
 
       <div className="relative z-10 mx-auto grid h-full w-full max-w-[1240px] lg:grid-cols-[1.05fr_0.95fr]">
-        <aside className="hidden flex-col justify-between px-12 py-12 lg:flex xl:px-16">
+        <aside className="hidden flex-col justify-between border-r border-line/70 px-12 py-12 lg:flex xl:px-16">
           <div className="flex items-center gap-3">
             <BrandMark className="size-11" />
             <div>
-              <div className="text-[20px] leading-tight font-semibold tracking-tight">skate</div>
-              <div className="mt-0.5 text-[12px] text-faint">{t("本地代理控制台")}</div>
+              <div className="text-[19px] leading-tight font-semibold">skate</div>
+              <div className="mt-0.5 text-[11.5px] text-faint">{t("本地代理控制台")}</div>
             </div>
           </div>
 
@@ -234,7 +234,7 @@ export function AuthPage({
               <Icon name="shield" className="size-3.5" />
               {t("仅本地与服务端校验，凭据加密保存")}
             </span>
-            <h1 className="mt-5 text-[36px] leading-[1.15] font-semibold tracking-[-0.03em] text-fg">
+            <h1 className="mt-5 text-[34px] leading-[1.15] font-semibold text-fg">
               {t("把网络交给自己掌控")}
             </h1>
             <p className="mt-3 text-[14px] leading-relaxed text-muted">
@@ -244,7 +244,7 @@ export function AuthPage({
             <ul className="mt-9 space-y-5">
               {FEATURES.map((f) => (
                 <li key={f.icon} className="flex items-start gap-3.5">
-                  <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl border border-accent/15 bg-accent/8 text-accent shadow-card">
+                  <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg border border-line bg-panel-2/60 text-accent">
                     <Icon name={f.icon} className="size-4" />
                   </span>
                   <div>
@@ -278,19 +278,13 @@ export function AuthPage({
           <div className="flex flex-1 items-center justify-center py-8">
             <div
               key={mode}
-              className="card-surface animate-fade-up w-full max-w-[420px] rounded-3xl border border-line bg-panel/75 p-6 shadow-card backdrop-blur-xl sm:p-8"
+              className="animate-fade-up w-full max-w-[400px] rounded-[var(--radius-card)] border border-line bg-panel p-6 shadow-card sm:p-7"
             >
-              <div className="mb-8">
-                <div
-                  className="grid size-11 place-items-center rounded-2xl border border-accent/20 text-accent"
-                  style={{
-                    backgroundImage:
-                      "linear-gradient(135deg, color-mix(in srgb, var(--color-accent) 18%, transparent), color-mix(in srgb, var(--color-cyan) 10%, transparent))",
-                  }}
-                >
-                  <Icon name={isSetup ? "shield" : "lock"} className="size-5" />
+              <div className="mb-7">
+                <div className="grid size-10 place-items-center rounded-lg border border-accent/20 bg-accent/8 text-accent">
+                  <Icon name={isSetup ? "shield" : "lock"} className="size-4.5" />
                 </div>
-                <h2 className="mt-5 text-[24px] leading-tight font-semibold tracking-[-0.02em] text-fg">
+                <h2 className="mt-4 text-[22px] leading-tight font-semibold text-fg">
                   {isSetup ? t("设置管理密码") : t("欢迎回来")}
                 </h2>
                 <p className="mt-2 text-[13px] leading-relaxed text-muted">
@@ -304,7 +298,7 @@ export function AuthPage({
                 <div
                   ref={errorRef}
                   role="alert"
-                  className="auth-shake mb-4 flex items-start gap-2.5 rounded-xl border border-danger/30 bg-danger/8 px-3.5 py-3 text-[12px] leading-relaxed text-danger"
+                  className="auth-shake mb-4 flex items-start gap-2.5 rounded-lg border border-danger/30 bg-danger/8 px-3 py-2.5 text-[12px] leading-relaxed text-danger"
                 >
                   <Icon name="alert" className="mt-0.5 size-4 shrink-0" />
                   <span className="min-w-0 flex-1 break-words">{error}</span>
@@ -349,8 +343,8 @@ export function AuthPage({
                   type="submit"
                   disabled={busy || (isSetup && !canSubmit)}
                   className={cn(
-                    "mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-solid text-[14px] font-medium text-white",
-                    "shadow-[0_10px_24px_-12px_var(--color-accent)] transition-[filter,transform,opacity,box-shadow] duration-150",
+                    "mt-1 inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-solid text-[13.5px] font-medium text-white",
+                    "shadow-[0_1px_2px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.16)] transition-[filter,transform,opacity] duration-150",
                     "hover:brightness-110 active:scale-[0.985] disabled:pointer-events-none disabled:opacity-50",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
                   )}
@@ -392,7 +386,7 @@ export function AuthPage({
                     <p className="text-[12px] leading-relaxed text-muted">
                       {t("在运行 skate 服务端的机器上执行以下命令清除密码，重启服务后刷新本页即可重新设置。")}
                     </p>
-                    <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-line bg-bg/60 py-1.5 pr-1.5 pl-3">
+                    <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-line bg-bg/60 py-1.5 pr-1.5 pl-3">
                       <code className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg">{RESET_COMMAND}</code>
                       <button
                         type="button"

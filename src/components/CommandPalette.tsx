@@ -114,7 +114,7 @@ export function CommandPalette({
         aria-modal="true"
         aria-label={t("跳转页面…")}
         onKeyDown={onKeyDown}
-        className="animate-modal-in w-full max-w-lg overflow-hidden rounded-2xl border border-line-strong/80 bg-panel shadow-pop"
+        className="animate-modal-in w-full max-w-lg overflow-hidden rounded-[var(--radius-card)] border border-line-strong/80 bg-panel shadow-pop"
       >
         <div className="flex items-center gap-3 border-b border-line px-4">
           <Icon name="search" className="size-4 shrink-0 text-faint" />
