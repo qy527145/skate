@@ -268,11 +268,11 @@ func TestRuleSetSourcesBuiltinRemoteLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, rs := range list {
-		if rs.Builtin && rs.Source.Type != ruleset.SourceBuiltin {
+		if rs.Builtin && rs.Source.Type != ruleset.SourceRemote {
 			t.Errorf("builtin %s source = %+v", rs.ID, rs.Source)
 		}
-		if rs.Builtin && rs.Source.Note == "" {
-			t.Errorf("builtin %s missing source note", rs.ID)
+		if rs.Builtin && (rs.Source.URL == "" || rs.Source.Note == "") {
+			t.Errorf("builtin %s missing online source metadata: %+v", rs.ID, rs.Source)
 		}
 	}
 

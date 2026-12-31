@@ -543,22 +543,123 @@ keyword:adserver`
 		}
 		return out
 	}
-	src := func(note string) RuleSetSource {
+	// Additional popular online lists: only a small offline fallback is
+	// embedded for first install; the full list is fetched by refreshing the
+	// built-in online source.
+	proxyFallback := `+.google.com
++.googleapis.com
++.youtube.com
++.googlevideo.com
++.twitter.com
++.x.com
++.telegram.org
++.t.me
++.facebook.com
++.instagram.com
++.wikipedia.org
++.reddit.com
++.discord.com
++.github.com
++.githubusercontent.com
++.openai.com
++.chatgpt.com`
+	gfwFallback := `+.google.com
++.youtube.com
++.twitter.com
++.x.com
++.facebook.com
++.instagram.com
++.telegram.org
++.t.me
++.wikipedia.org
++.reddit.com
++.blogspot.com
++.wordpress.com
++.github.com`
+	youtubeDomains := `+.youtube.com
++.googlevideo.com
++.youtu.be
++.ytimg.com
++.youtubei.googleapis.com`
+	netflixDomains := `+.netflix.com
++.nflxvideo.net
++.nflximg.net
++.nflxext.com
++.nflxso.net`
+	telegramDomains := `+.telegram.org
++.telegram.me
++.t.me
++.tdesktop.com
++.telesco.pe
++.tg.dev`
+	twitterDomains := `+.twitter.com
++.x.com
++.twimg.com
++.t.co`
+	githubDomains := `+.github.com
++.githubusercontent.com
++.githubassets.com
++.github.io
++.ghcr.io`
+	appleDomains := `+.apple.com
++.icloud.com
++.mzstatic.com
++.apple-cloudkit.com
++.cdn-apple.com
++.apple-dns.net`
+	microsoftDomains := `+.microsoft.com
++.live.com
++.windows.net
++.office.com
++.outlook.com
++.xboxlive.com
++.msftncsi.com`
+	bilibiliDomains := `+.bilibili.com
++.bilivideo.com
++.bilivideo.cn
++.hdslb.com
++.biliapi.net
++.biliapi.com`
+	metaNote := func(list string) string {
+		return "MetaCubeX/meta-rules-dat " + list + "（内置在线规则集，首次安装预置离线列表，可在规则集页刷新或开启自动刷新）"
+	}
+	loyalNote := func(list string) string {
+		return "Loyalsoldier/clash-rules " + list + "（内置在线规则集，首次安装预置离线列表，可在规则集页刷新或开启自动刷新）"
+	}
+	bmNote := func(list string) string {
+		return "blackmatrix7/ios_rule_script " + list + "（内置在线规则集，首次安装预置离线列表，可在规则集页刷新或开启自动刷新）"
+	}
+	online := func(rawURL, format, note string) RuleSetSource {
 		return RuleSetSource{
-			Type:   SourceBuiltin,
-			Format: FormatPlain,
+			Type:   SourceRemote,
+			URL:    rawURL,
+			Format: format,
 			Note:   note,
 		}
 	}
-	const builtinNote = "skate 内置预设：随应用打包，见 internal/ruleset/presets.go，不可编辑或刷新"
+	metaGeo := "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/"
+	bmClash := "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/"
+	loyalRules := "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/"
 	return []RuleSet{
-		{ID: "builtin:ads", Name: "广告拦截", Kind: KindDomain, Builtin: true, Description: "常见广告、统计与追踪域名。", Source: src(builtinNote), Entries: split(adDomains)},
-		{ID: "builtin:private", Name: "私有与局域域名", Kind: KindDomain, Builtin: true, Description: "local、内网、保留域名后缀。", Source: src(builtinNote), Entries: split(privateDomains)},
-		{ID: "builtin:ai", Name: "AI 服务", Kind: KindDomain, Builtin: true, Description: "OpenAI、Claude、Gemini、Copilot、OpenRouter、Cursor 等 AI 服务域名。", Source: src(builtinNote), Entries: split(aiDomains)},
-		{ID: "builtin:google", Name: "Google", Kind: KindDomain, Builtin: true, Description: "Google 搜索与常用 Google 服务域名（各国 google 站点、gstatic、googleapis 等）。", Source: src(builtinNote), Entries: split(googleSearch)},
-		{ID: "builtin:streaming", Name: "流媒体", Kind: KindDomain, Builtin: true, Description: "Netflix、Disney+、YouTube、Spotify、TikTok 等流媒体域名。", Source: src(builtinNote), Entries: split(streaming)},
-		{ID: "builtin:dev", Name: "开发与代码托管", Kind: KindDomain, Builtin: true, Description: "GitHub、Docker、npm、PyPI、Go 等开发服务域名。", Source: src(builtinNote), Entries: split(devDomains)},
-		{ID: "builtin:cn_domains", Name: "中国大陆常用网站", Kind: KindDomain, Builtin: true, Description: "国内常用网站与银行、政务域名。", Source: src(builtinNote), Entries: split(cnDirect)},
-		{ID: "builtin:cn_ip", Name: "中国大陆 IP 段（常用）", Kind: KindIPCIDR, Builtin: true, Description: "国内运营商与云厂商常用 IP 段。", Source: src(builtinNote), Entries: cidrs},
+		{ID: "builtin:ads", Name: "广告拦截", Kind: KindDomain, Builtin: true, Description: "常见广告、统计与追踪域名（来源 MetaCubeX category-ads-all）。", Source: online(metaGeo+"category-ads-all.yaml", FormatMihomo, metaNote("geosite category-ads-all")), Entries: split(adDomains)},
+		{ID: "builtin:private", Name: "私有与局域域名", Kind: KindDomain, Builtin: true, Description: "local、内网、保留域名后缀（来源 Loyalsoldier private）。", Source: online(loyalRules+"private.txt", FormatMihomo, loyalNote("private.txt")), Entries: split(privateDomains)},
+		{ID: "builtin:ai", Name: "AI 服务", Kind: KindDomain, Builtin: true, Description: "OpenAI、Claude、Gemini、Copilot、OpenRouter、Cursor 等 AI 服务域名（来源 MetaCubeX category-ai-chat-!cn）。", Source: online(metaGeo+"category-ai-chat-!cn.yaml", FormatMihomo, metaNote("geosite category-ai-chat-!cn")), Entries: split(aiDomains)},
+		{ID: "builtin:google", Name: "Google", Kind: KindDomain, Builtin: true, Description: "Google 搜索与常用 Google 服务域名（来源 MetaCubeX google）。", Source: online(metaGeo+"google.yaml", FormatMihomo, metaNote("geosite google")), Entries: split(googleSearch)},
+		{ID: "builtin:streaming", Name: "流媒体", Kind: KindDomain, Builtin: true, Description: "Netflix、Disney+、YouTube、Spotify、TikTok 等流媒体域名（来源 MetaCubeX category-entertainment）。", Source: online(metaGeo+"category-entertainment.yaml", FormatMihomo, metaNote("geosite category-entertainment")), Entries: split(streaming)},
+		{ID: "builtin:dev", Name: "开发与代码托管", Kind: KindDomain, Builtin: true, Description: "GitHub、Docker、npm、PyPI、Go 等开发服务域名（来源 MetaCubeX category-dev）。", Source: online(metaGeo+"category-dev.yaml", FormatMihomo, metaNote("geosite category-dev")), Entries: split(devDomains)},
+		{ID: "builtin:cn_domains", Name: "中国大陆常用网站", Kind: KindDomain, Builtin: true, Description: "国内常用网站与银行、政务域名（来源 MetaCubeX cn）。", Source: online(metaGeo+"cn.yaml", FormatMihomo, metaNote("geosite cn")), Entries: split(cnDirect)},
+		{ID: "builtin:cn_ip", Name: "中国大陆 IP 段（常用）", Kind: KindIPCIDR, Builtin: true, Description: "国内运营商与云厂商常用 IP 段（来源 MetaCubeX geoip cn）。", Source: online("https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.yaml", FormatMihomo, metaNote("geoip cn")), Entries: cidrs},
+		{ID: "builtin:proxy", Name: "代理域名（Loyalsoldier）", Kind: KindDomain, Builtin: true, Description: "常见需要走代理的域名列表（来源 Loyalsoldier proxy）。", Source: online(loyalRules+"proxy.txt", FormatMihomo, loyalNote("proxy.txt")), Entries: split(proxyFallback)},
+		{ID: "builtin:direct", Name: "直连域名（Loyalsoldier）", Kind: KindDomain, Builtin: true, Description: "明确应直连的域名列表（来源 Loyalsoldier direct）。", Source: online(loyalRules+"direct.txt", FormatMihomo, loyalNote("direct.txt")), Entries: split(cnDirect)},
+		{ID: "builtin:gfw", Name: "GFWList", Kind: KindDomain, Builtin: true, Description: "GFWList 被墙域名列表，Base64 编码（来源 gfwlist/gfwlist）。", Source: online("https://raw.githubusercontent.com/gfwlist/gfwlist/master/gfwlist.txt", FormatGFWList, "gfwlist/gfwlist（内置在线规则集，首次安装预置离线列表，可在规则集页刷新或开启自动刷新）"), Entries: split(gfwFallback)},
+		{ID: "builtin:geolocation_not_cn", Name: "非中国大陆域名", Kind: KindDomain, Builtin: true, Description: "不在中国大陆的常用域名集合（来源 MetaCubeX geolocation-!cn）。", Source: online(metaGeo+"geolocation-!cn.yaml", FormatMihomo, metaNote("geosite geolocation-!cn")), Entries: split(proxyFallback)},
+		{ID: "builtin:youtube", Name: "YouTube", Kind: KindDomain, Builtin: true, Description: "YouTube 相关域名（来源 MetaCubeX youtube）。", Source: online(metaGeo+"youtube.yaml", FormatMihomo, metaNote("geosite youtube")), Entries: split(youtubeDomains)},
+		{ID: "builtin:netflix", Name: "Netflix", Kind: KindDomain, Builtin: true, Description: "Netflix 相关域名（来源 MetaCubeX netflix）。", Source: online(metaGeo+"netflix.yaml", FormatMihomo, metaNote("geosite netflix")), Entries: split(netflixDomains)},
+		{ID: "builtin:telegram", Name: "Telegram", Kind: KindDomain, Builtin: true, Description: "Telegram 相关域名（来源 MetaCubeX telegram）。", Source: online(metaGeo+"telegram.yaml", FormatMihomo, metaNote("geosite telegram")), Entries: split(telegramDomains)},
+		{ID: "builtin:twitter", Name: "X / Twitter", Kind: KindDomain, Builtin: true, Description: "X（Twitter）相关域名（来源 MetaCubeX twitter）。", Source: online(metaGeo+"twitter.yaml", FormatMihomo, metaNote("geosite twitter")), Entries: split(twitterDomains)},
+		{ID: "builtin:github", Name: "GitHub", Kind: KindDomain, Builtin: true, Description: "GitHub 相关域名（来源 MetaCubeX github）。", Source: online(metaGeo+"github.yaml", FormatMihomo, metaNote("geosite github")), Entries: split(githubDomains)},
+		{ID: "builtin:apple", Name: "Apple", Kind: KindDomain, Builtin: true, Description: "Apple 与 iCloud 相关域名（来源 MetaCubeX apple）。", Source: online(metaGeo+"apple.yaml", FormatMihomo, metaNote("geosite apple")), Entries: split(appleDomains)},
+		{ID: "builtin:microsoft", Name: "Microsoft", Kind: KindDomain, Builtin: true, Description: "Microsoft、Windows 与 Office 相关域名（来源 blackmatrix7 Microsoft）。", Source: online(bmClash+"Microsoft/Microsoft.yaml", FormatMihomo, bmNote("Clash/Microsoft")), Entries: split(microsoftDomains)},
+		{ID: "builtin:bilibili", Name: "哔哩哔哩", Kind: KindDomain, Builtin: true, Description: "Bilibili 相关域名（来源 MetaCubeX bilibili）。", Source: online(metaGeo+"bilibili.yaml", FormatMihomo, metaNote("geosite bilibili")), Entries: split(bilibiliDomains)},
 	}
 }

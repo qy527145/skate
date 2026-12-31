@@ -456,7 +456,7 @@ export function RuleSets() {
                       <span>{sourceOf(rs).note || t("应用内置预设")}</span>
                     )}
                     {sourceOf(rs).type === "manual" && <span>{t("手动维护的条目")}</span>}
-                    {!rs.builtin && formatLabel(sourceOf(rs).format, sourceOf(rs).detectedFormat) && (
+                    {formatLabel(sourceOf(rs).format, sourceOf(rs).detectedFormat) && (
                       <span>{formatLabel(sourceOf(rs).format, sourceOf(rs).detectedFormat)}</span>
                     )}
                     {rs.updatedAt ? <span>{t("更新于 {time}", { time: formatTime(rs.updatedAt) })}</span> : null}

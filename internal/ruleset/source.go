@@ -224,10 +224,13 @@ func parseMihomo(kind, body string) ([]string, error) {
 			continue
 		}
 		if isClassicalLine(it) {
+			// Classical rule lines may target a different kind (for example
+			// IP-CIDR lines inside a domain list); skip those instead of
+			// treating the whole line as a domain.
 			if got, err := ParseClashClassical(kind, it); err == nil {
 				raw = append(raw, got...)
-				continue
 			}
+			continue
 		}
 		raw = append(raw, it)
 	}

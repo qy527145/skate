@@ -120,6 +120,10 @@ func TestBuiltinPresetsParse(t *testing.T) {
 		if len(errs) > 0 || len(clean) == 0 {
 			t.Errorf("preset %s invalid: errs=%v entries=%d", p.ID, errs, len(clean))
 		}
+		if p.Source.Type != SourceRemote || !strings.HasPrefix(p.Source.URL, "https://") ||
+			p.Source.Format == "" || p.Source.Format == FormatAuto || p.Source.Note == "" {
+			t.Errorf("preset %s should have an online source: %+v", p.ID, p.Source)
+		}
 	}
 	ads := presets[0]
 	if !MatchDomain(ads.ID, ads.Entries, "pagead2.googlesyndication.com").Matched {
@@ -169,8 +173,9 @@ func TestParseSourceFormats(t *testing.T) {
 		t.Fatalf("switchy entries = %v", got)
 	}
 
-	// Mihomo payload containing classical rule lines.
-	mihomo := "payload:\n  - DOMAIN-SUFFIX,mihomo.example.com\n  - '+.plain.example.com'\n"
+	// Mihomo payload containing classical rule lines; unrelated types
+	// (IP-CIDR inside a domain list) are skipped rather than misparsed.
+	mihomo := "payload:\n  - DOMAIN-SUFFIX,mihomo.example.com\n  - '+.plain.example.com'\n  - IP-CIDR,10.0.0.0/8\n"
 	got, detected, err = ParseSource(KindDomain, FormatAuto, mihomo)
 	if err != nil {
 		t.Fatal(err)

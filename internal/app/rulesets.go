@@ -637,16 +637,31 @@ func (s *RuleSetService) ensureBuiltinRuleSets() error {
 	now := time.Now().Unix()
 	for _, b := range ruleset.Builtin() {
 		if old, ok := existing[b.ID]; ok {
-			// Preserve enabled state; refresh entries from the preset only
-			// when the preset's entry count/content changed.
-			if len(old.Entries) == len(b.Entries) && old.Source.Type == ruleset.SourceBuiltin {
+			sameSrc := old.Source.Type == b.Source.Type && old.Source.URL == b.Source.URL &&
+				old.Source.Path == b.Source.Path && old.Source.Format == b.Source.Format
+			if sameSrc && old.Source.Note == b.Source.Note && len(old.Entries) == len(b.Entries) {
 				continue
 			}
-			b.UpdatedAt = old.UpdatedAt
+			rs := b
+			rs.UpdatedAt = old.UpdatedAt
+			switch {
+			case sameSrc && old.Source.Type == ruleset.SourceRemote:
+				// Built-in online list already pointed at this source: keep
+				// its downloaded entries and only sync metadata.
+				rs.Entries = old.Entries
+				rs.EntryCnt = len(old.Entries)
+				rs.Source.DetectedFormat = old.Source.DetectedFormat
+				rs.LastError = old.LastError
+			case !sameSrc && (old.Source.Type == ruleset.SourceBuiltin || old.Source.Type == "") && len(old.Entries) == len(b.Entries):
+				// Legacy hardcoded built-in upgrading to its online source:
+				// the offline fallback is the same content, keep the entries.
+				rs.Entries = old.Entries
+				rs.EntryCnt = len(old.Entries)
+			}
 			// Keep the row's position.
 			var pos int
 			_ = st.DB().QueryRow(`SELECT position FROM rule_sets WHERE id=?`, b.ID).Scan(&pos)
-			if err := s.save(b, pos, now); err != nil {
+			if err := s.save(rs, pos, now); err != nil {
 				return err
 			}
 			continue
