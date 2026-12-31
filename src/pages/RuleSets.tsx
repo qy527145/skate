@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { RuleSetService, SettingsService, type RuleSet, type RuleSetSource } from "../mygo";
 import { Card, PageHeader } from "../components/Card";
 import { ContextMenu, type MenuAction } from "../components/ContextMenu";
@@ -129,6 +129,12 @@ export function RuleSets() {
   const builtinCount = useMemo(() => (list ?? []).filter((r) => r.builtin).length, [list]);
   const remoteCount = useMemo(() => (list ?? []).filter((r) => sourceOf(r).type === "remote").length, [list]);
   const localCount = useMemo(() => (list ?? []).filter((r) => sourceOf(r).type === "local").length, [list]);
+  // Built-in rule sets first, custom rule sets after, keeping relative order.
+  const ordered = useMemo(
+    () => [...(list ?? [])].sort((a, b) => Number(b.builtin) - Number(a.builtin)),
+    [list],
+  );
+  const customCount = useMemo(() => (list ?? []).filter((r) => !r.builtin).length, [list]);
 
   const toggleEnabled = async (rs: RuleSet) => {
     setError(null);
@@ -338,7 +344,7 @@ export function RuleSets() {
       <PageHeader
         icon={<Icon name="layers" className="size-4" />}
         title={t("规则集")}
-        subtitle={t("把一长串域名或 IP 段整理成可复用的规则集：在路由策略规则中选「自定义规则集」即可引用。每条规则集都会标明来源（内置预设 / 远程 URL / 本地文件 / 手动维护），远程与本地来源支持 Mihomo、Clash、gfwlist、AutoProxy、SwitchyOmega 等格式并自动识别。")}
+        subtitle={t("整理域名 / IP 规则集供路由策略引用，每条都标明来源，支持 Mihomo、Clash、gfwlist、AutoProxy、SwitchyOmega 等格式自动识别。")}
         actions={
           <>
             <button type="button" disabled={refreshingAll} onClick={() => void refreshAll()} className={smallBtnCls}>
@@ -368,44 +374,39 @@ export function RuleSets() {
         </div>
       )}
 
-      <Card
-        icon={<Icon name="clock" className="size-4" />}
-        title={t("远程规则集自动刷新")}
-        subtitle={t("按间隔检查远程 URL 规则集是否到期，到期后重新下载并热加载内核。本地文件可用「重新读取」手动刷新。0 表示关闭。")}
-        actions={
-          <button type="button" disabled={savingRefresh} onClick={() => void saveRefresh()} className={smallBtnCls}>
-            {savingRefresh ? <Spinner className="size-3.5" /> : <Icon name="check" className="size-3.5" />}
-            {t("保存")}
-          </button>
-        }
-      >
-        <div className="flex flex-wrap items-center gap-3">
-          <input
-            value={autoRefreshMinutes}
-            inputMode="numeric"
-            onChange={(e) => setAutoRefreshMinutes(e.target.value)}
-            aria-label={t("自动刷新间隔（分钟）")}
-            className={cn(inputCls, "w-28 font-mono tabular-nums")}
-          />
-          <span className="text-[12px] text-muted">{t("分钟（0 表示关闭）")}</span>
-          <span className="ml-auto text-[12px] text-faint">
-            {t("{builtin} 个内置 · {remote} 个远程 · {local} 个本地", {
-              builtin: builtinCount,
-              remote: remoteCount,
-              local: localCount,
-            })}
-          </span>
+      <section className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[var(--radius-card)] border border-line bg-panel px-4 py-2.5 shadow-card">
+        <div className="flex items-center gap-2 text-[12px] font-medium text-fg">
+          <Icon name="clock" className="size-3.5 text-muted" />
+          {t("远程规则集自动刷新")}
         </div>
-        <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-line bg-panel-2/40 px-3 py-2">
-          <div className="min-w-0">
-            <div className="text-[12px] font-medium text-fg">{t("经本地代理更新")}</div>
-            <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
-              {t("开启后规则集下载经 skate 本地混合端口进入内核（需先开启代理）；关闭时直接使用系统网络。")}
-            </p>
+        <div className="flex items-center gap-1.5 text-[12px] text-muted">
+          <div className="w-16 shrink-0">
+            <input
+              value={autoRefreshMinutes}
+              inputMode="numeric"
+              onChange={(e) => setAutoRefreshMinutes(e.target.value)}
+              aria-label={t("自动刷新间隔（分钟）")}
+              className={cn(inputCls, "font-mono tabular-nums")}
+            />
           </div>
-          <Toggle checked={useProxy} onChange={() => setUseProxy((v) => !v)} label={t("经本地代理更新规则集")} />
+          <span>{t("分钟（0 关闭）")}</span>
         </div>
-      </Card>
+        <div className="flex items-center gap-1.5 text-[12px] text-muted" title={t("开启后规则集下载经 skate 本地混合端口进入内核（需先开启代理）；关闭时直接使用系统网络。")}>
+          <Toggle checked={useProxy} onChange={() => setUseProxy((v) => !v)} label={t("经本地代理更新规则集")} />
+          <span>{t("经本地代理更新")}</span>
+        </div>
+        <button type="button" disabled={savingRefresh} onClick={() => void saveRefresh()} className={smallBtnCls}>
+          {savingRefresh ? <Spinner className="size-3.5" /> : <Icon name="check" className="size-3.5" />}
+          {t("保存")}
+        </button>
+        <span className="ml-auto text-[12px] text-faint">
+          {t("{builtin} 个内置 · {remote} 个远程 · {local} 个本地", {
+            builtin: builtinCount,
+            remote: remoteCount,
+            local: localCount,
+          })}
+        </span>
+      </section>
 
       <div className="mt-4 space-y-2.5">
         {list === null ? (
@@ -418,8 +419,15 @@ export function RuleSets() {
             <p className="py-6 text-center text-[13px] text-muted">{t("还没有规则集。点击右上角「新建规则集」开始。")}</p>
           </Card>
         ) : (
-          list.map((rs) => (
-            <Card key={rs.id} bodyClassName="p-4" className="transition-colors hover:border-line-strong">
+          ordered.map((rs, idx) => (
+            <Fragment key={rs.id}>
+              {!rs.builtin && (idx === 0 || ordered[idx - 1]?.builtin) && (
+                <div className="flex items-center gap-2 pt-3 text-[12px] font-medium text-muted">
+                  {t("自定义规则集")}
+                  <span className="font-normal text-faint">{customCount}</span>
+                </div>
+              )}
+            <Card bodyClassName="p-4" className="transition-colors hover:border-line-strong">
               <div
                 className="flex flex-wrap items-start gap-3"
                 onContextMenu={(e) => {
@@ -523,6 +531,7 @@ export function RuleSets() {
                 </div>
               </div>
             </Card>
+            </Fragment>
           ))
         )}
       </div>

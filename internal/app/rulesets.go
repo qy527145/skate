@@ -117,6 +117,11 @@ func (s *RuleSetService) List() ([]ruleset.RuleSet, error) {
 		}
 		out = append(out, rs)
 	}
+	// Built-in rule sets always come first; custom sets follow in their saved
+	// position order, even when they were created before a built-in was added.
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].Builtin && !out[j].Builtin
+	})
 	return out, nil
 }
 

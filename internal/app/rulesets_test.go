@@ -465,3 +465,39 @@ func TestRuleSetUseProxyRequiresRunningProxy(t *testing.T) {
 		t.Fatalf("refresh with proxy enabled while stopped = %v", err)
 	}
 }
+
+func TestRuleSetListPutsBuiltinsFirst(t *testing.T) {
+	core := NewCore(t.TempDir())
+	if err := core.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer core.Close()
+	svc := NewRuleSetService(core)
+	custom, err := svc.Save(ruleset.RuleSet{Name: "我的规则", Kind: ruleset.KindDomain, Entries: []string{"+.mine.example"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := svc.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seenCustom := false
+	for _, rs := range list {
+		if rs.ID == custom.ID {
+			seenCustom = true
+			continue
+		}
+		if seenCustom && rs.Builtin {
+			t.Fatalf("builtin %s appeared after custom rule set", rs.ID)
+		}
+		if !rs.Builtin {
+			t.Fatalf("unexpected custom rule set order: %s", rs.ID)
+		}
+	}
+	if !seenCustom {
+		t.Fatal("custom rule set missing from list")
+	}
+	if list[len(list)-1].ID != custom.ID {
+		t.Fatalf("last rule set = %s, want custom %s", list[len(list)-1].ID, custom.ID)
+	}
+}
