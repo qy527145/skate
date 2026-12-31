@@ -374,13 +374,24 @@ function formatDateTime(unixSeconds?: number) {
   });
 }
 
-function HoverInfo({ children, content }: { children: React.ReactNode; content: React.ReactNode }) {
+function HoverInfo({
+  children,
+  content,
+  wide = false,
+}: {
+  children: React.ReactNode;
+  content: React.ReactNode;
+  wide?: boolean;
+}) {
   return (
     <span className="group/update relative inline-flex">
       {children}
       <span
         role="tooltip"
-        className="pointer-events-none invisible absolute top-full right-0 z-40 mt-1.5 w-64 rounded-lg border border-line-strong/80 bg-panel p-2.5 text-left text-[11px] shadow-pop opacity-0 transition-opacity duration-150 group-hover/update:visible group-hover/update:opacity-100 group-focus-within/update:visible group-focus-within/update:opacity-100"
+        className={cn(
+          "pointer-events-none invisible absolute top-full right-0 z-40 mt-1.5 rounded-lg border border-line-strong/80 bg-panel p-2.5 text-left text-[11px] shadow-pop opacity-0 transition-opacity duration-150 group-hover/update:visible group-hover/update:opacity-100 group-focus-within/update:visible group-focus-within/update:opacity-100",
+          wide ? "w-72" : "w-64",
+        )}
       >
         {content}
       </span>
@@ -961,18 +972,20 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
   );
   const subscriptionStats = useMemo(() => {
     const enabled = subs.filter((s) => s.enabled !== false);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const items = enabled.map((s) => {
+      const updated = s.updatedAt || 0;
+      const minutes = s.refreshMinutes ?? 0;
+      const next = minutes > 0 ? (updated > 0 ? updated + minutes * 60 : nowSec) : 0;
+      return { id: s.id, name: s.name, updatedAt: updated, minutes, next };
+    });
     let last = 0;
     let next = 0;
-    for (const s of enabled) {
-      const updated = s.updatedAt || 0;
-      if (updated > last) last = updated;
-      const minutes = s.refreshMinutes ?? 0;
-      if (minutes > 0) {
-        const due = updated > 0 ? updated + minutes * 60 : Math.floor(Date.now() / 1000);
-        if (!next || due < next) next = due;
-      }
+    for (const item of items) {
+      if (item.updatedAt > last) last = item.updatedAt;
+      if (item.next > 0 && (!next || item.next < next)) next = item.next;
     }
-    return { count: enabled.length, last, next };
+    return { count: enabled.length, last, next, items };
   }, [subs]);
   const ruleSetStats = useMemo(() => {
     let last = 0;
@@ -1159,24 +1172,44 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
 
             <div className="flex shrink-0 flex-wrap items-center gap-1.5">
               <HoverInfo
+                wide
                 content={
-                  <div className="space-y-1">
+                  <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-fg">{t("订阅更新")}</span>
                       <span className="font-mono text-[10px] text-faint">
                         {t("{n} 个启用", { n: subscriptionStats.count })}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-muted">{t("上次更新")}</span>
-                      <span className="font-mono text-fg">{formatDateTime(subscriptionStats.last)}</span>
-                    </div>
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-muted">{t("下次自动更新")}</span>
-                      <span className="font-mono text-fg">
-                        {subscriptionStats.next ? formatDateTime(subscriptionStats.next) : t("未开启")}
-                      </span>
-                    </div>
+                    {subscriptionStats.items.length === 0 ? (
+                      <p className="text-muted">{t("暂无启用的订阅")}</p>
+                    ) : (
+                      <div className="max-h-64 space-y-1.5 overflow-y-auto">
+                        {subscriptionStats.items.map((item) => (
+                          <div
+                            key={item.id}
+                            className="rounded-md border border-line bg-panel-2/40 px-2 py-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="min-w-0 truncate font-medium text-fg">{item.name}</span>
+                              <span className="shrink-0 font-mono text-[10px] text-faint">
+                                {item.minutes > 0 ? t("每 {n} 分钟", { n: item.minutes }) : t("手动更新")}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex items-center justify-between gap-3">
+                              <span className="text-muted">{t("上次更新")}</span>
+                              <span className="font-mono text-fg">{formatDateTime(item.updatedAt)}</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-muted">{t("下次自动更新")}</span>
+                              <span className="font-mono text-fg">
+                                {item.next ? formatDateTime(item.next) : t("未开启")}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 }
               >
