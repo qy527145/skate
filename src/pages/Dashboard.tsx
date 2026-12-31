@@ -4,6 +4,7 @@ import {
   GroupsService,
   NodesService,
   ProbeService,
+  RuleSetService,
   RuntimeService,
   SettingsService,
   StrategiesService,
@@ -514,11 +515,12 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
   const [portError, setPortError] = useState<string | null>(null);
   const [portBusy, setPortBusy] = useState(false);
   const [subBusy, setSubBusy] = useState(false);
+  const [ruleSetBusy, setRuleSetBusy] = useState(false);
   const [lanBusy, setLanBusy] = useState(false);
   const [actionNotice, setActionNotice] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
   const [strategyDetail, setStrategyDetail] = useState<StrategyDetail | null>(null);
   const [groupRefs, setGroupRefs] = useState<GroupRef[]>([]);
-  const [leftTab, setLeftTab] = useState<"test" | "connections">("test");
+  const [leftTab, setLeftTab] = useState<"test" | "connections">("connections");
 
   useEffect(() => {
     const chans = testChansRef.current;
@@ -690,6 +692,19 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
     }
     void loadOfflineGroups(activeStrategy);
   }, [running, activeStrategy, loadOfflineGroups]);
+
+  const refreshRuleSets = async () => {
+    setRuleSetBusy(true);
+    setActionNotice(null);
+    try {
+      const updated = await RuleSetService.refreshRemote([]);
+      setActionNotice({ tone: "ok", text: t("已刷新 {n} 个远程规则集", { n: updated.length }) });
+    } catch (e) {
+      setActionNotice({ tone: "danger", text: errorMessage(e) });
+    } finally {
+      setRuleSetBusy(false);
+    }
+  };
 
   const toggleProxy = async () => {
     if (running) {
@@ -1088,6 +1103,16 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                 {subBusy ? <Spinner className="size-3" /> : <Icon name="refresh" className="size-3" />}
                 {subBusy ? t("更新中…") : t("更新订阅")}
               </button>
+              <button
+                type="button"
+                disabled={ruleSetBusy}
+                onClick={() => void refreshRuleSets()}
+                title={t("刷新全部远程规则集")}
+                className={cn(smallBtnCls, "h-7 px-2.5 text-[12px]")}
+              >
+                {ruleSetBusy ? <Spinner className="size-3" /> : <Icon name="database" className="size-3" />}
+                {ruleSetBusy ? t("更新中…") : t("更新规则集")}
+              </button>
               {onNavigate && (
                 <button
                   type="button"
@@ -1112,8 +1137,8 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                     size="sm"
                     ariaLabel={t("路由测试与活动连接")}
                     options={[
-                      { id: "test" as const, label: t("路由测试") },
                       { id: "connections" as const, label: t("活动连接") },
+                      { id: "test" as const, label: t("路由测试") },
                     ]}
                   />
                   <p className="min-w-0 flex-1 truncate text-[11px] text-muted">
