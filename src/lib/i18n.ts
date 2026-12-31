@@ -236,7 +236,6 @@ const EN: Record<string, string> = {
   "导入成功": "Imported",
   "已粘贴导入 {n} 个节点": "Pasted and imported {n} nodes",
   "已粘贴导入 {n} 个节点，{failed} 条无效": "Pasted and imported {n} nodes; {failed} invalid",
-  "剪贴板中的节点已存在，未新增": "The pasted node already exists; nothing was added",
   "经本地代理拉取（需先开启代理）": "Fetch through local proxy (proxy must be running)",
   "User-Agent": "User-Agent",
   "自动选择（推荐）": "Auto (recommended)",

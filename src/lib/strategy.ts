@@ -66,20 +66,25 @@ export function matchTypeMeta(type: string): MatchTypeMeta {
   return MATCH_TYPES.find((m) => m.type === type) ?? { type, label: type || t("未知条件"), kind: "values" };
 }
 
-export const PROTOCOLS: { id: string; label: string }[] = [
-  { id: "vless", label: "VLESS" },
-  { id: "vmess", label: "VMess" },
-  { id: "trojan", label: "Trojan" },
-  { id: "ss", label: "Shadowsocks" },
-  { id: "hysteria2", label: "Hysteria2" },
-  { id: "tuic", label: "TUIC" },
-  { id: "anytls", label: "AnyTLS" },
-  { id: "socks", label: "SOCKS" },
-  { id: "http", label: "HTTP" },
+export const PROTOCOLS: { id: string; label: string; short: string }[] = [
+  { id: "vless", label: "VLESS", short: "VLESS" },
+  { id: "vmess", label: "VMess", short: "VMess" },
+  { id: "trojan", label: "Trojan", short: "Trojan" },
+  { id: "ss", label: "Shadowsocks", short: "SS" },
+  { id: "hysteria2", label: "Hysteria2", short: "Hy2" },
+  { id: "tuic", label: "TUIC", short: "TUIC" },
+  { id: "anytls", label: "AnyTLS", short: "AnyTLS" },
+  { id: "socks", label: "SOCKS", short: "SOCKS" },
+  { id: "http", label: "HTTP", short: "HTTP" },
 ];
 
 export function protocolLabel(proto: string): string {
   return PROTOCOLS.find((p) => p.id === proto)?.label ?? proto;
+}
+
+/** Compact protocol tag for tight badges, e.g. SS instead of Shadowsocks. */
+export function protocolShortLabel(proto: string): string {
+  return PROTOCOLS.find((p) => p.id === proto)?.short ?? proto;
 }
 
 export type GroupRef = { id: string; name: string };

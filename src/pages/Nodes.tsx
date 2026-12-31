@@ -30,7 +30,7 @@ import { t, useT } from "../lib/i18n";
 import { useNodes, type TestKind } from "../stores/useNodes";
 import { errorMessage, formatBytes, formatMbps, formatTime, latencyClass, speedClass } from "../lib/format";
 import { primaryDelay } from "../lib/latency";
-import { protocolLabel } from "../lib/strategy";
+import { protocolLabel, protocolShortLabel } from "../lib/strategy";
 
 const KIND_LABEL: Record<TestKind, string> = {
   tcping: "TCP 测活",
@@ -425,8 +425,6 @@ export function Nodes() {
   // Ctrl+V / Cmd+V anywhere on the node page (outside inputs and modals)
   // imports share links from the OS clipboard straight into the node pool,
   // matching V2RayN's paste-to-add workflow.
-  const nodesRef = useRef(nodes);
-  nodesRef.current = nodes;
   const tRef = useRef(t);
   tRef.current = t;
   const pasteBusyRef = useRef(false);
@@ -447,25 +445,16 @@ export function Nodes() {
       pasteBusyRef.current = true;
       void (async () => {
         try {
-          const existing = new Set(
-            nodesRef.current.filter((n) => !n.subscriptionId).map((n) => n.fingerprint ?? ""),
-          );
           const res = await NodesService.importLinks(text);
-          const fresh = new Set(
-            (res.nodes ?? [])
-              .map((n) => n.fingerprint ?? "")
-              .filter((fp) => fp !== "" && !existing.has(fp)),
-          );
+          const imported = (res.nodes ?? []).length;
           const failed = (res.errors ?? []).length;
-          if (fresh.size > 0) await reload();
-          if (fresh.size === 0) {
-            setNotice(tRef.current("剪贴板中的节点已存在，未新增"));
-          } else if (failed > 0) {
+          if (imported > 0) await reload();
+          if (failed > 0) {
             setNotice(
-              tRef.current("已粘贴导入 {n} 个节点，{failed} 条无效", { n: fresh.size, failed }),
+              tRef.current("已粘贴导入 {n} 个节点，{failed} 条无效", { n: imported, failed }),
             );
           } else {
-            setNotice(tRef.current("已粘贴导入 {n} 个节点", { n: fresh.size }));
+            setNotice(tRef.current("已粘贴导入 {n} 个节点", { n: imported }));
           }
         } catch (err) {
           setNotice(errorMessage(err));
@@ -1061,8 +1050,11 @@ export function Nodes() {
                             title={selecting ? t("单击选中或取消") : t("查看节点详情")}
                             className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
                           >
-                            <span className="grid h-6 w-12 shrink-0 place-items-center rounded-md border border-line bg-panel-2/70 font-mono text-[9px] font-medium uppercase tracking-wide text-muted">
-                              {protocolLabel(n.protocol)}
+                            <span
+                              title={protocolLabel(n.protocol)}
+                              className="inline-flex h-6 min-w-12 shrink-0 items-center justify-center rounded-md border border-line bg-panel-2/70 px-1.5 font-mono text-[9px] font-medium uppercase tracking-wide text-muted"
+                            >
+                              {protocolShortLabel(n.protocol)}
                             </span>
                             <span className="min-w-0 flex-1">
                               <span className="flex items-center gap-1.5">

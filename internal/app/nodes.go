@@ -661,22 +661,10 @@ func (s *NodesService) ImportLinks(text string) (PreviewResult, error) {
 		return PreviewResult{}, err
 	}
 	defer tx.Rollback()
-	seen := map[string]bool{}
 	for i := range res.Nodes {
 		n := &res.Nodes[i]
 		fp := n.ComputeFingerprint()
-		if seen[fp] {
-			continue
-		}
-		seen[fp] = true
 		n.Fingerprint = fp
-		var exists string
-		err := tx.QueryRow(`SELECT id FROM nodes WHERE fingerprint=? AND subscription_id=''`, fp).Scan(&exists)
-		if err == nil {
-			// Keep the existing manual node, avoid duplicates.
-			n.ID = exists
-			continue
-		}
 		n.ID = newID("n")
 		n.Enabled = true
 		if _, err := tx.Exec(`INSERT INTO nodes(id,subscription_id,fingerprint,name,protocol,server,port,enabled,data,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
@@ -723,8 +711,7 @@ type AddNodeRequest struct {
 }
 
 // AddNode validates a typed node definition from the manual form and saves it
-// as a standalone (subscription-less) node. It reuses ImportLinks' storage
-// path so fingerprint de-duplication and hot reload behave the same.
+// as a standalone (subscription-less) node, hot-reloading the kernel after.
 func (s *NodesService) AddNode(req AddNodeRequest) (node.Node, error) {
 	proto := strings.ToLower(strings.TrimSpace(req.Protocol))
 	switch proto {

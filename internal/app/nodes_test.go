@@ -40,12 +40,12 @@ func TestImportLinksAndList(t *testing.T) {
 	if err != nil || len(nodes) != 2 {
 		t.Fatalf("list = %d, %v", len(nodes), err)
 	}
-	// Re-importing the same links must not duplicate nodes.
+	// Pasting the same links again adds new standalone nodes, no dedupe.
 	if _, err := svc.ImportLinks(twoLinks); err != nil {
 		t.Fatal(err)
 	}
 	nodes, _ = svc.ListNodes()
-	if len(nodes) != 2 {
+	if len(nodes) != 4 {
 		t.Fatalf("after reimport nodes = %d", len(nodes))
 	}
 	if _, err := svc.ImportLinks("bad link"); err == nil {
