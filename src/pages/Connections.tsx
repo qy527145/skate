@@ -1362,6 +1362,7 @@ export function Connections({
   const [query, setQuery] = useState("");
   const [view, setView] = useState<ViewMode>(readView);
   const [procFilter, setProcFilter] = useState("");
+  const [srcFilter, setSrcFilter] = useState("");
   const [outFilter, setOutFilter] = useState("");
   const [connSort, setConnSort] = useState<SortKey>(() => readSort("conns"));
   const [groupSort, setGroupSort] = useState<SortKey>(() => readSort("processes"));
@@ -1479,6 +1480,17 @@ export function Connections({
     [list, t],
   );
 
+  const sourceFacets = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of list) {
+      const ip = c.sourceIp ?? "";
+      if (ip) counts.set(ip, (counts.get(ip) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([ip, count]) => ({ id: ip, label: ip, count }));
+  }, [list]);
+
   const outboundFacets = useMemo(() => {
     const counts = new Map<string, number>();
     for (const c of list) {
@@ -1494,6 +1506,7 @@ export function Connections({
     const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     let rows = list;
     if (procFilter) rows = rows.filter((c) => processIdentity(c.processPath).key === procFilter);
+    if (srcFilter) rows = rows.filter((c) => (c.sourceIp ?? "") === srcFilter);
     if (outFilter) rows = rows.filter((c) => connNode(c) === outFilter);
     if (tokens.length > 0) {
       rows = rows.filter((c) => {
@@ -1502,7 +1515,7 @@ export function Connections({
       });
     }
     return sortConnections(rows, connSort);
-  }, [list, query, procFilter, outFilter, connSort]);
+  }, [list, query, procFilter, srcFilter, outFilter, connSort]);
 
   const groups = useMemo(
     () => sortGroups(groupByProcess(filtered, t("未知进程")), groupSort),
@@ -1512,10 +1525,19 @@ export function Connections({
   const shown = filtered.slice(0, MAX_ROWS);
   const shownGroups = groups.slice(0, MAX_ROWS);
 
-  const hasFilters = query.trim() !== "" || procFilter !== "" || outFilter !== "";
+  const filteredTraffic = useMemo(
+    () =>
+      filtered.reduce(
+        (acc, c) => ({ up: acc.up + (c.upload ?? 0), down: acc.down + (c.download ?? 0) }),
+        { up: 0, down: 0 },
+      ),
+    [filtered],
+  );
+  const hasFilters = query.trim() !== "" || procFilter !== "" || srcFilter !== "" || outFilter !== "";
   const clearFilters = () => {
     setQuery("");
     setProcFilter("");
+    setSrcFilter("");
     setOutFilter("");
   };
 
@@ -1922,6 +1944,11 @@ export function Connections({
               : view === "processes"
                 ? t("共 {n} 个进程 · {m} 条连接", { n: groups.length, m: list.length })
                 : t("共 {n} 条连接", { n: list.length })}
+            {hasFilters && filtered.length > 0 && (
+              <span className="ml-1.5 font-mono text-[11px] text-faint">
+                ↑ {formatBytes(filteredTraffic.up)} ↓ {formatBytes(filteredTraffic.down)}
+              </span>
+            )}
           </span>
           <div className="ml-auto flex items-center gap-1.5">
             {running && (
@@ -1949,6 +1976,22 @@ export function Connections({
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <label className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 text-[11px] text-faint">{t("设备")}</span>
+            <Select
+              value={srcFilter}
+              onChange={(e) => setSrcFilter(e.target.value)}
+              aria-label={t("按设备 IP 筛选")}
+              className="w-56 [&_select]:h-8 [&_select]:font-mono [&_select]:text-[11.5px]"
+            >
+              <option value="">{t("全部设备")}</option>
+              {sourceFacets.map((f) => (
+                <option key={f.id} value={f.id} title={f.id}>
+                  {f.id} · {f.count}
+                </option>
+              ))}
+            </Select>
+          </label>
           <label className="flex min-w-0 items-center gap-1.5">
             <span className="shrink-0 text-[11px] text-faint">{t("进程")}</span>
             <Select
