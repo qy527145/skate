@@ -352,6 +352,8 @@ const EN: Record<string, string> = {
   "导入完成：路由策略 {strategies}、设置 {settings}、订阅 {subscriptions}、节点 {nodes}":
     "Import finished: {strategies} strategies, {settings} settings, {subscriptions} subscriptions, {nodes} nodes",
   "内核日志": "Kernel logs",
+  "日志": "Logs",
+  "日志设置": "Log settings",
   "日志已脱敏（隐藏订阅令牌、URL 凭据与密码等）。": "Logs are redacted (subscription tokens, URL credentials and passwords are masked).",
   "全部级别": "All levels",
   "清空日志": "Clear logs",

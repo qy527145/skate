@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Channel } from "../lib/rpc";
+import { useCallback, useEffect, useState } from "react";
 import {
   AppService,
   CaptureService,
@@ -8,12 +7,10 @@ import {
   RuntimeService,
   SettingsService,
   type Info,
-  type LogLine,
   type RuntimeStatus,
 } from "../mygo";
 import { CapturePanel } from "../components/CapturePanel";
 import { Card, PageHeader } from "../components/Card";
-import { Modal } from "../components/Modal";
 import { useConfirm } from "../components/Confirm";
 import { Toggle } from "../components/Toggle";
 import { Icon, type IconName } from "../components/Icon";
@@ -32,9 +29,7 @@ import {
   dangerBtnCls,
   inputCls,
   primaryBtnCls,
-  smBtn,
   smallBtnCls,
-  type Tone,
 } from "../components/ui";
 import { AuthService } from "../lib/auth";
 import { errorMessage, formatBytes } from "../lib/format";
@@ -84,7 +79,6 @@ interface SettingsForm {
   closeToTray: boolean;
   autoStartProxy: boolean;
   language: Lang;
-  logLevel: string;
   dnsPreset: string;
   dnsNameservers: string;
   dnsFallback: string;
@@ -112,7 +106,6 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
     closeToTray: all.closeToTray !== "0",
     autoStartProxy: all.autoStartProxy === "1",
     language: all.language === "en" ? "en" : "zh",
-    logLevel: all.logLevel || "info",
     dnsPreset: all.dnsPreset || "anti-poison",
     dnsNameservers: all.dnsNameservers || "",
     dnsFallback: all.dnsFallback || "",
@@ -127,27 +120,11 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
   };
 }
 
-const LOG_LEVELS = ["debug", "info", "warning", "error"] as const;
-
 function splitCaptureList(raw: string) {
   return raw
     .split(/[\n,;]+/)
     .map((s) => s.trim())
     .filter(Boolean);
-}
-
-function logTone(level: string): Tone {
-  switch (level) {
-    case "error":
-      return "danger";
-    case "warning":
-    case "warn":
-      return "warn";
-    case "debug":
-      return "neutral";
-    default:
-      return "cyan";
-  }
 }
 
 const DNS_PRESETS: { id: string; label: string; icon: IconName }[] = [
@@ -230,7 +207,6 @@ const SETTINGS_SECTIONS = [
   ["settings-capture", "抓包"],
   ["settings-sub", "订阅"],
   ["settings-data", "数据"],
-  ["settings-logs", "内核日志"],
   ["settings-web", "Web 访问"],
   ["settings-about", "关于"],
 ] as const;
@@ -256,9 +232,6 @@ export function Settings({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const [logs, setLogs] = useState<LogLine[]>([]);
-  const [logLevel, setLogLevel] = useState("all");
-  const [logExport, setLogExport] = useState<string | null>(null);
   const [mitmwebPath, setMitmwebPath] = useState("");
   const [savedDNS, setSavedDNS] = useState({ preset: "system", nameservers: "", fallback: "" });
   const [savedCapture, setSavedCapture] = useState({
@@ -336,33 +309,6 @@ export function Settings({
     return () => window.clearInterval(timer);
   }, []);
 
-  // Stream recent kernel/app logs while the page is open.
-  useEffect(() => {
-    let stopped = false;
-    RuntimeService.logs(400)
-      .then((lines) => {
-        if (!stopped) setLogs(lines);
-      })
-      .catch(() => {});
-    const ch = new Channel<LogLine>();
-    const done = RuntimeService.watchLogs(ch).catch(() => {});
-    (async () => {
-      try {
-        for await (const line of ch) {
-          if (stopped) break;
-          setLogs((prev) => [...prev.slice(-499), line]);
-        }
-      } catch {
-        // Stream closed.
-      }
-    })();
-    return () => {
-      stopped = true;
-      ch.close();
-      void done;
-    };
-  }, []);
-
   const persist = useCallback(
     async (section: string, entries: Record<string, string>, reloadKernel: boolean, okMessage: string) => {
       setBusy(section);
@@ -412,30 +358,6 @@ export function Settings({
       );
     } catch (e) {
       setForm((f) => ({ ...f, mixedPort: savedPort }));
-      setError(errorMessage(e));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const changeLogLevel = async (next: string) => {
-    const prev = form.logLevel;
-    if (next === prev) return;
-    setForm((f) => ({ ...f, logLevel: next }));
-    setBusy("logLevel");
-    setError(null);
-    setNotice(null);
-    try {
-      await SettingsService.set("logLevel", next);
-      let st = status;
-      if (status?.running) st = await RuntimeService.reload();
-      setStatus(st);
-      setNotice(
-        st?.running ? t("内核日志级别已热更新") : t("日志级别已保存，代理启动后生效"),
-      );
-    } catch (e) {
-      await SettingsService.set("logLevel", prev).catch(() => {});
-      setForm((f) => ({ ...f, logLevel: prev }));
       setError(errorMessage(e));
     } finally {
       setBusy(null);
@@ -879,34 +801,6 @@ export function Settings({
     }
   };
 
-  const clearLogs = async () => {
-    if (
-      !(await confirm({
-        title: t("清空日志"),
-        message: t("清空日志？"),
-        confirmLabel: t("清空"),
-        danger: true,
-      }))
-    )
-      return;
-    try {
-      await RuntimeService.clearLogs();
-      setLogs([]);
-      setNotice(t("日志已清空"));
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
-
-  const exportLogs = async () => {
-    try {
-      const text = await RuntimeService.exportLogs();
-      setLogExport(text || "");
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
-
   const saveWebPassword = async () => {
     setError(null);
     if (!webPwCurrent) {
@@ -943,21 +837,6 @@ export function Settings({
     }
     window.location.reload();
   };
-
-  const copyLogs = async () => {
-    if (logExport == null) return;
-    try {
-      await navigator.clipboard.writeText(logExport);
-      setNotice(t("已复制"));
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
-
-  const visibleLogs = useMemo(
-    () => (logLevel === "all" ? logs : logs.filter((l) => l.level === logLevel)),
-    [logs, logLevel],
-  );
 
   const [webPwCurrent, setWebPwCurrent] = useState("");
   const [webPwNew, setWebPwNew] = useState("");
@@ -1093,20 +972,6 @@ export function Settings({
                   placeholder="7890"
                   prefix={`${listenHost}:`}
                 />
-              </Field>
-              <Field label={t("日志级别")} hint={t("仅影响诊断输出，默认 info 即可。")}>
-                <Select
-                  className="w-full"
-                  value={form.logLevel}
-                  disabled={busy === "logLevel"}
-                  onChange={(e) => void changeLogLevel(e.target.value)}
-                >
-                  {LOG_LEVELS.map((lv) => (
-                    <option key={lv} value={lv}>
-                      {lv}
-                    </option>
-                  ))}
-                </Select>
               </Field>
               <Field
                 label={t("代理内核")}
@@ -1695,62 +1560,6 @@ export function Settings({
             </div>
           </Card>
 
-          <Card
-            id="settings-logs"
-            className="scroll-mt-24"
-            icon={cardIcon("terminal")}
-            title={t("内核日志")}
-            subtitle={t("日志已脱敏（隐藏订阅令牌、URL 凭据与密码等）。")}
-            actions={
-              <>
-                <Select value={logLevel} onChange={(e) => setLogLevel(e.target.value)} aria-label={t("日志级别")}>
-                  <option value="all">{t("全部级别")}</option>
-                  <option value="debug">debug</option>
-                  <option value="info">info</option>
-                  <option value="warning">warning</option>
-                  <option value="error">error</option>
-                </Select>
-                <button type="button" onClick={() => void exportLogs()} className={cn(smallBtnCls, smBtn)}>
-                  <Icon name="download" className="size-3" />
-                  {t("导出日志")}
-                </button>
-                <button type="button" onClick={() => void clearLogs()} className={cn(dangerBtnCls, smBtn)}>
-                  <Icon name="trash" className="size-3" />
-                  {t("清空日志")}
-                </button>
-              </>
-            }
-          >
-            <div className="mb-2 flex items-center justify-between text-[11px] text-faint">
-              <span className="font-mono tabular-nums">
-                {visibleLogs.length} / {logs.length}
-              </span>
-              <span>{t("实时日志流")}</span>
-            </div>
-            <div className="h-72 overflow-y-auto rounded-xl border border-line bg-bg/60 p-2 font-mono text-[11px] leading-relaxed">
-              {visibleLogs.length === 0 ? (
-                <p className="px-1 py-4 text-center text-muted">{t("暂无日志。")}</p>
-              ) : (
-                <ul className="space-y-0.5">
-                  {visibleLogs.map((line) => (
-                    <li key={line.seq} className="flex items-start gap-2 rounded px-1.5 py-0.5 hover:bg-panel-2/50">
-                      <span className="shrink-0 text-faint tabular-nums">{new Date(line.time).toLocaleTimeString()}</span>
-                      <span className="w-12 shrink-0">
-                        <Badge tone={logTone(line.level)} className="rounded px-1 py-0 text-[9px] uppercase">
-                          {line.level}
-                        </Badge>
-                      </span>
-                      {line.source === "app" && (
-                        <span className="shrink-0 rounded border border-line bg-panel-2 px-1 text-[9px] text-muted">app</span>
-                      )}
-                      <span className="min-w-0 flex-1 break-all text-fg/90">{line.message}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </Card>
-
           {serverMode && (
             <Card
               id="settings-web"
@@ -1964,27 +1773,6 @@ export function Settings({
         </div>
       )}
 
-      {logExport != null && (
-        <Modal
-          title={t("导出日志")}
-          onClose={() => setLogExport(null)}
-          footer={
-            <>
-              <button type="button" onClick={() => setLogExport(null)} className={smallBtnCls}>
-                {t("关闭")}
-              </button>
-              <button type="button" onClick={() => void copyLogs()} className={primaryBtnCls}>
-                <Icon name="copy" className="size-3.5" />
-                {t("复制到剪贴板")}
-              </button>
-            </>
-          }
-        >
-          <pre className="max-h-[60vh] overflow-auto rounded-xl border border-line bg-bg/60 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all">
-            {logExport || t("暂无日志。")}
-          </pre>
-        </Modal>
-      )}
     </div>
   );
 }

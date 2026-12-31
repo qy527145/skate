@@ -10,6 +10,7 @@ import { RuleSets } from "./pages/RuleSets";
 import { Connections } from "./pages/Connections";
 import { Rewrite } from "./pages/Rewrite";
 import { Diagnostics } from "./pages/Diagnostics";
+import { Logs } from "./pages/Logs";
 import { UpdateNotice } from "./components/UpdateNotice";
 import { useInitI18n, useT } from "./lib/i18n";
 import { autoCheckUpdate } from "./lib/update";
@@ -68,6 +69,7 @@ function Shell() {
             {page === "strategies" && <Strategies onNavigate={(p) => navigate(p)} />}
             {page === "rulesets" && <RuleSets />}
             {page === "connections" && <Connections onNavigate={navigate} />}
+            {page === "logs" && <Logs />}
             {page === "rewrite" && <Rewrite />}
             {page === "diagnostics" && <Diagnostics />}
             {page === "settings" && (
