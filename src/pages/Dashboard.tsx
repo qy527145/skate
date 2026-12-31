@@ -13,6 +13,7 @@ import {
   type GroupMember,
   type GroupView,
   type NodeTest,
+  type RuleSet,
   type StrategyDetail,
   type StrategySummary,
   type Subscription,
@@ -363,6 +364,30 @@ function ToggleLine({
   );
 }
 
+function formatDateTime(unixSeconds?: number) {
+  if (!unixSeconds) return "—";
+  return new Date(unixSeconds * 1000).toLocaleString([], {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function HoverInfo({ children, content }: { children: React.ReactNode; content: React.ReactNode }) {
+  return (
+    <span className="group/update relative inline-flex">
+      {children}
+      <span
+        role="tooltip"
+        className="pointer-events-none invisible absolute top-full right-0 z-40 mt-1.5 w-64 rounded-lg border border-line-strong/80 bg-panel p-2.5 text-left text-[11px] shadow-pop opacity-0 transition-opacity duration-150 group-hover/update:visible group-hover/update:opacity-100 group-focus-within/update:visible group-focus-within/update:opacity-100"
+      >
+        {content}
+      </span>
+    </span>
+  );
+}
+
 function connectionHost(c: Connection) {
   return `${c.host || c.destIp || "—"}${c.destPort ? `:${c.destPort}` : ""}`;
 }
@@ -521,6 +546,8 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
   const [strategyDetail, setStrategyDetail] = useState<StrategyDetail | null>(null);
   const [groupRefs, setGroupRefs] = useState<GroupRef[]>([]);
   const [leftTab, setLeftTab] = useState<"test" | "connections">("connections");
+  const [ruleSetList, setRuleSetList] = useState<RuleSet[]>([]);
+  const [ruleSetInterval, setRuleSetInterval] = useState(0);
 
   useEffect(() => {
     const chans = testChansRef.current;
@@ -542,9 +569,14 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
         setPrefAllowLan(all.allowLan === "1");
         const parsed = Number(all.mixedPort);
         setPrefPort(Number.isInteger(parsed) && parsed > 0 && parsed <= 65535 ? parsed : 7890);
+        const rsInterval = Number(all.ruleSetRefreshMinutes);
+        setRuleSetInterval(Number.isFinite(rsInterval) && rsInterval > 0 ? rsInterval : 0);
         setPrefLoaded(true);
       })
       .catch(() => setPrefLoaded(true));
+    RuleSetService.list()
+      .then(setRuleSetList)
+      .catch(() => {});
     NodesService.listSubscriptions()
       .then(setSubs)
       .catch(() => {});
@@ -640,7 +672,6 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
   const allowLanChecked = status?.allowLan ?? (prefLoaded && prefAllowLan);
   const currentPort = running && status?.mixedPort ? status.mixedPort : prefPort;
   const listenHost = allowLanChecked ? status?.lanIp || "0.0.0.0" : "127.0.0.1";
-  const enabledSubs = subs.filter((s) => s.enabled).length;
 
   const loadOfflineGroups = useCallback(async (strategyID: string) => {
     if (!strategyID) {
@@ -698,6 +729,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
     setActionNotice(null);
     try {
       const updated = await RuleSetService.refreshRemote([]);
+      setRuleSetList(await RuleSetService.list().catch(() => ruleSetList));
       setActionNotice({ tone: "ok", text: t("已刷新 {n} 个远程规则集", { n: updated.length }) });
     } catch (e) {
       setActionNotice({ tone: "danger", text: errorMessage(e) });
@@ -923,6 +955,39 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
     }
   };
 
+  const remoteRuleSets = useMemo(
+    () => ruleSetList.filter((rs) => rs.enabled !== false && rs.source?.type === "remote"),
+    [ruleSetList],
+  );
+  const subscriptionStats = useMemo(() => {
+    const enabled = subs.filter((s) => s.enabled !== false);
+    let last = 0;
+    let next = 0;
+    for (const s of enabled) {
+      const updated = s.updatedAt || 0;
+      if (updated > last) last = updated;
+      const minutes = s.refreshMinutes ?? 0;
+      if (minutes > 0) {
+        const due = updated > 0 ? updated + minutes * 60 : Math.floor(Date.now() / 1000);
+        if (!next || due < next) next = due;
+      }
+    }
+    return { count: enabled.length, last, next };
+  }, [subs]);
+  const ruleSetStats = useMemo(() => {
+    let last = 0;
+    let next = 0;
+    for (const rs of remoteRuleSets) {
+      const updated = rs.updatedAt || 0;
+      if (updated > last) last = updated;
+      if (ruleSetInterval > 0) {
+        const due = updated > 0 ? updated + ruleSetInterval * 60 : Math.floor(Date.now() / 1000);
+        if (!next || due < next) next = due;
+      }
+    }
+    return { count: remoteRuleSets.length, last, next };
+  }, [remoteRuleSets, ruleSetInterval]);
+
   const phaseLabel = status?.phase === "probing" ? t("测试中") : running ? t("运行中") : t("未运行");
   const phaseTone = status?.phase === "probing" ? "warn" : running ? "ok" : "neutral";
   const [groupRank, setGroupRank] = useState<Map<string, number>>(new Map());
@@ -1093,36 +1158,72 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                disabled={subBusy}
-                onClick={() => void refreshSubscriptions()}
-                title={t("{n} 个启用的订阅", { n: enabledSubs })}
-                className={cn(smallBtnCls, "h-7 px-2.5 text-[12px]")}
+              <HoverInfo
+                content={
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-fg">{t("订阅更新")}</span>
+                      <span className="font-mono text-[10px] text-faint">
+                        {t("{n} 个启用", { n: subscriptionStats.count })}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-muted">{t("上次更新")}</span>
+                      <span className="font-mono text-fg">{formatDateTime(subscriptionStats.last)}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-muted">{t("下次自动更新")}</span>
+                      <span className="font-mono text-fg">
+                        {subscriptionStats.next ? formatDateTime(subscriptionStats.next) : t("未开启")}
+                      </span>
+                    </div>
+                  </div>
+                }
               >
-                {subBusy ? <Spinner className="size-3" /> : <Icon name="refresh" className="size-3" />}
-                {subBusy ? t("更新中…") : t("更新订阅")}
-              </button>
-              <button
-                type="button"
-                disabled={ruleSetBusy}
-                onClick={() => void refreshRuleSets()}
-                title={t("刷新全部远程规则集")}
-                className={cn(smallBtnCls, "h-7 px-2.5 text-[12px]")}
-              >
-                {ruleSetBusy ? <Spinner className="size-3" /> : <Icon name="database" className="size-3" />}
-                {ruleSetBusy ? t("更新中…") : t("更新规则集")}
-              </button>
-              {onNavigate && (
                 <button
                   type="button"
-                  onClick={() => onNavigate("strategies")}
+                  disabled={subBusy}
+                  onClick={() => void refreshSubscriptions()}
+                  aria-label={t("更新订阅")}
                   className={cn(smallBtnCls, "h-7 px-2.5 text-[12px]")}
                 >
-                  <Icon name="route" className="size-3" />
-                  {t("路由策略")}
+                  {subBusy ? <Spinner className="size-3" /> : <Icon name="refresh" className="size-3" />}
+                  {subBusy ? t("更新中…") : t("更新订阅")}
                 </button>
-              )}
+              </HoverInfo>
+              <HoverInfo
+                content={
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-fg">{t("规则集更新")}</span>
+                      <span className="font-mono text-[10px] text-faint">
+                        {t("{n} 个远程", { n: ruleSetStats.count })}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-muted">{t("上次更新")}</span>
+                      <span className="font-mono text-fg">{formatDateTime(ruleSetStats.last)}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-muted">{t("下次自动更新")}</span>
+                      <span className="font-mono text-fg">
+                        {ruleSetStats.next ? formatDateTime(ruleSetStats.next) : t("未开启")}
+                      </span>
+                    </div>
+                  </div>
+                }
+              >
+                <button
+                  type="button"
+                  disabled={ruleSetBusy}
+                  onClick={() => void refreshRuleSets()}
+                  aria-label={t("更新规则集")}
+                  className={cn(smallBtnCls, "h-7 px-2.5 text-[12px]")}
+                >
+                  {ruleSetBusy ? <Spinner className="size-3" /> : <Icon name="database" className="size-3" />}
+                  {ruleSetBusy ? t("更新中…") : t("更新规则集")}
+                </button>
+              </HoverInfo>
             </div>
           </section>
 
@@ -1146,6 +1247,16 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                       ? t("快速查看当前策略命中哪条规则、走哪个出口；结果不对可直接添加为规则。")
                       : t("实时查看当前经过内核的活动连接、规则与出口。")}
                   </p>
+                  {onNavigate && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate("strategies")}
+                      className={cn(smallBtnCls, "h-6.5 shrink-0 px-2.5 text-[11.5px]")}
+                    >
+                      <Icon name="route" className="size-3" />
+                      {t("路由策略")}
+                    </button>
+                  )}
                 </header>
                 {leftTab === "test" ? (
                   strategyDetail ? (
