@@ -84,6 +84,8 @@ interface SettingsForm {
   dnsFallback: string;
   subscriptionUserAgent: string;
   subscriptionRefreshMinutes: string;
+  delayTestUrl: string;
+  speedTestUrl: string;
   kernel: string;
   captureEnabled: boolean;
   captureProcesses: string;
@@ -111,6 +113,8 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
     dnsFallback: all.dnsFallback || "",
     subscriptionUserAgent: all.subscriptionUserAgent || "clash.meta",
     subscriptionRefreshMinutes: all.subscriptionRefreshMinutes || "0",
+    delayTestUrl: all.delayTestUrl || "",
+    speedTestUrl: all.speedTestUrl || "",
     kernel: all.kernel === "mihomo" ? "mihomo" : "sing-box",
     captureEnabled: all.captureEnabled === "1",
     captureProcesses: all.captureProcesses || "",
@@ -126,6 +130,28 @@ function splitCaptureList(raw: string) {
     .map((s) => s.trim())
     .filter(Boolean);
 }
+
+const DEFAULT_DELAY_URL = "https://www.gstatic.com/generate_204";
+const DEFAULT_SPEED_URL = "https://speed.cloudflare.com/__down?bytes=25000000";
+
+const DELAY_URL_OPTIONS = [
+  DEFAULT_DELAY_URL,
+  "https://cp.cloudflare.com/generate_204",
+  "https://www.google.com/generate_204",
+  "https://www.apple.com/library/test/success.html",
+  "http://www.gstatic.com/generate_204",
+  "http://connect.rom.miui.com/generate_204",
+];
+
+const SPEED_URL_OPTIONS = [
+  DEFAULT_SPEED_URL,
+  "https://speed.cloudflare.com/__down?bytes=100000000",
+  "https://proof.ovh.net/files/100Mb.dat",
+  "https://speed.hetzner.de/100MB.bin",
+  "http://speedtest.tele2.net/100MB.zip",
+  "http://cachefly.cachefly.net/100mb.test",
+  "https://mirrors.tuna.tsinghua.edu.cn/ubuntu/ls-lR.gz",
+];
 
 const DNS_PRESETS: { id: string; label: string; icon: IconName }[] = [
   { id: "system", label: "系统DNS", icon: "cpu" },
@@ -204,6 +230,7 @@ function dnsPresetInfo(preset: string, kernel: string, tun: boolean): { badge: s
 const SETTINGS_SECTIONS = [
   ["settings-general", "基础"],
   ["settings-dns", "DNS"],
+  ["settings-test", "节点测试"],
   ["settings-capture", "抓包"],
   ["settings-sub", "订阅"],
   ["settings-data", "数据"],
@@ -233,6 +260,7 @@ export function Settings({
   const [notice, setNotice] = useState<string | null>(null);
 
   const [mitmwebPath, setMitmwebPath] = useState("");
+  const [savedTestUrls, setSavedTestUrls] = useState({ delay: "", speed: "" });
   const [savedDNS, setSavedDNS] = useState({ preset: "system", nameservers: "", fallback: "" });
   const [savedCapture, setSavedCapture] = useState({
     processes: "",
@@ -268,6 +296,7 @@ export function Settings({
       setInfo(inf);
       setStatus(st);
       setMitmwebPath(all.captureMitmwebPath || "");
+      setSavedTestUrls({ delay: nextForm.delayTestUrl.trim(), speed: nextForm.speedTestUrl.trim() });
       setSavedDNS({
         preset: nextForm.dnsPreset,
         nameservers: nextForm.dnsNameservers.trim(),
@@ -706,6 +735,33 @@ export function Settings({
       setNotice(t("已保存"));
     } catch (e) {
       setMitmwebPath(savedCapture.mitmwebPath);
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // saveTestURL persists one node-test target URL. Empty resets to the
+  // built-in default; tests read the setting on every run, so no reload.
+  const saveTestURL = async (kind: "delay" | "speed", raw: string) => {
+    const key = kind === "delay" ? "delayTestUrl" : "speedTestUrl";
+    const next = raw.trim();
+    const saved = kind === "delay" ? savedTestUrls.delay : savedTestUrls.speed;
+    if (next === saved) return;
+    if (next !== "" && !/^https?:\/\/[^\s]+$/i.test(next)) {
+      setError(t("测试地址需以 http:// 或 https:// 开头"));
+      setForm((f) => ({ ...f, [key]: saved }));
+      return;
+    }
+    setBusy(key);
+    setError(null);
+    setNotice(null);
+    try {
+      await SettingsService.set(key, next);
+      setSavedTestUrls((u) => (kind === "delay" ? { ...u, delay: next } : { ...u, speed: next }));
+      setNotice(t("测试地址已保存，下次测试生效"));
+    } catch (e) {
+      setForm((f) => ({ ...f, [key]: saved }));
       setError(errorMessage(e));
     } finally {
       setBusy(null);
@@ -1283,6 +1339,61 @@ export function Settings({
                 </Field>
               </div>
             )}
+          </Card>
+
+          <Card
+            id="settings-test"
+            className="scroll-mt-24"
+            icon={cardIcon("activity")}
+            title={t("节点测试")}
+            subtitle={t("测延迟与测速时使用的目标地址；修改后下次测试生效，留空使用默认值。")}
+          >
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field
+                label={t("延迟测试 URL")}
+                hint={t("默认 {url}。", { url: DEFAULT_DELAY_URL })}
+              >
+                <input
+                  className={cn(inputCls, "font-mono text-[12px]")}
+                  list="delay-test-url-options"
+                  value={form.delayTestUrl}
+                  placeholder={DEFAULT_DELAY_URL}
+                  disabled={busy === "delayTestUrl"}
+                  onChange={(e) => setForm((f) => ({ ...f, delayTestUrl: e.target.value }))}
+                  onBlur={(e) => void saveTestURL("delay", e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                />
+                <datalist id="delay-test-url-options">
+                  {DELAY_URL_OPTIONS.map((u) => (
+                    <option key={u} value={u} />
+                  ))}
+                </datalist>
+              </Field>
+              <Field
+                label={t("测速 URL")}
+                hint={t("默认 {url}。", { url: DEFAULT_SPEED_URL })}
+              >
+                <input
+                  className={cn(inputCls, "font-mono text-[12px]")}
+                  list="speed-test-url-options"
+                  value={form.speedTestUrl}
+                  placeholder={DEFAULT_SPEED_URL}
+                  disabled={busy === "speedTestUrl"}
+                  onChange={(e) => setForm((f) => ({ ...f, speedTestUrl: e.target.value }))}
+                  onBlur={(e) => void saveTestURL("speed", e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                />
+                <datalist id="speed-test-url-options">
+                  {SPEED_URL_OPTIONS.map((u) => (
+                    <option key={u} value={u} />
+                  ))}
+                </datalist>
+              </Field>
+            </div>
           </Card>
 
           <Card

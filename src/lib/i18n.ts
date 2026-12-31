@@ -357,6 +357,14 @@ const EN: Record<string, string> = {
   "实时查看内核与应用日志；日志已脱敏（隐藏订阅令牌、URL 凭据与密码等）。":
     "Watch kernel and app logs live; logs are redacted (subscription tokens, URL credentials and passwords are masked).",
   "回到最新": "Jump to latest",
+  "节点测试": "Node tests",
+  "测延迟与测速时使用的目标地址；修改后下次测试生效，留空使用默认值。":
+    "Target URLs used by delay and speed tests; changes apply to the next test, leave empty for the default.",
+  "延迟测试 URL": "Delay test URL",
+  "测速 URL": "Speed test URL",
+  "默认 {url}。": "Default: {url}.",
+  "测试地址需以 http:// 或 https:// 开头": "The test URL must start with http:// or https://",
+  "测试地址已保存，下次测试生效": "Test URL saved; applies to the next test",
   "日志已脱敏（隐藏订阅令牌、URL 凭据与密码等）。": "Logs are redacted (subscription tokens, URL credentials and passwords are masked).",
   "全部级别": "All levels",
   "清空日志": "Clear logs",
