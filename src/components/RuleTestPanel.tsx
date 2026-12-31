@@ -764,11 +764,11 @@ export function RuleTestPanel({
   return (
     <section
       className={cn(
-        "card-surface relative min-w-0 rounded-[var(--radius-card)] border border-line bg-panel shadow-card",
+        "card-surface relative flex min-w-0 flex-col rounded-[var(--radius-card)] border border-line bg-panel shadow-card",
         className,
       )}
     >
-      <div className="p-4">
+      <div className="flex min-h-0 flex-1 flex-col p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg border border-cyan/25 bg-cyan/10 text-cyan">
@@ -828,7 +828,7 @@ export function RuleTestPanel({
         )}
 
         {result && (
-          <div className="mt-4 space-y-3 border-t border-line pt-4">
+          <div className="mt-4 min-h-0 space-y-3 overflow-y-auto border-t border-line pt-4 pr-1">
             <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
               <span className="rounded-lg border border-line bg-panel-2/60 px-2 py-0.5">
                 {t("主机")} <span className="font-mono text-fg">{result.input.host}</span>

@@ -17,7 +17,6 @@ import {
   type TrafficSample,
 } from "../mygo";
 import { Channel } from "../lib/rpc";
-import { Card, PageHeader } from "../components/Card";
 import { Modal } from "../components/Modal";
 import { RuleTestPanel, insertRuleAt, type AddRulePayload } from "../components/RuleTestPanel";
 import { SearchPicker } from "../components/Popover";
@@ -100,19 +99,18 @@ function GroupRow({
   const members = group.members ?? [];
   const kind = kindOfGroup(group);
   const isSelect = kind === "select" || kind === "fallback";
-  const rowCls =
-    "grid grid-cols-1 gap-x-4 gap-y-1.5 py-2.5 first:pt-0 last:pb-0 md:grid-cols-[minmax(0,240px)_minmax(0,1fr)] md:items-center";
-  const metaCls = "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1";
+  const rowCls = "grid grid-cols-[minmax(0,112px)_minmax(0,1fr)] items-center gap-2.5 py-1.5";
+  const metaCls = "flex min-w-0 flex-col gap-0.5";
   if (!isSelect) {
     return (
       <li className={rowCls}>
         <div className={metaCls}>
-          <span className="truncate text-[13px] font-medium text-fg">{group.name}</span>
-          <Badge tone="cyan">{t(GROUP_TYPE_LABEL[group.type] ?? group.type)}</Badge>
-          <span className="text-[11px] text-faint">{t("{n} 个节点", { n: members.length })}</span>
+          <span className="truncate text-[12px] font-medium text-fg">{group.name}</span>
+          <span className="truncate text-[10px] text-faint">
+            {t(GROUP_TYPE_LABEL[group.type] ?? group.type)} · {t("{n} 个节点", { n: members.length })}
+          </span>
         </div>
-        <span className="inline-flex min-w-0 items-center gap-2 px-3 text-[12px] text-muted">
-          <span className="shrink-0 text-[11px] text-faint">{t("当前")}</span>
+        <span className="inline-flex h-7 min-w-0 items-center gap-2 rounded-lg border border-line bg-bg/50 px-2.5 text-[12px] text-muted">
           <span className="min-w-0 truncate font-medium text-fg">{group.now || "—"}</span>
           <DelayBadge test={tests[group.exitNodeId ?? group.nowNodeId ?? ""]} />
         </span>
@@ -204,9 +202,10 @@ function GroupRow({
   return (
     <li className={rowCls}>
       <div className={metaCls}>
-        <span className="truncate text-[13px] font-medium text-fg">{group.name}</span>
-        <Badge tone={kind === "fallback" ? "ok" : "accent"}>{t(GROUP_TYPE_LABEL[group.type] ?? group.type)}</Badge>
-        <span className="text-[11px] text-faint">{t("{n} 个节点", { n: members.length })}</span>
+        <span className="truncate text-[12px] font-medium text-fg">{group.name}</span>
+        <span className="truncate text-[10px] text-faint">
+          {t(GROUP_TYPE_LABEL[group.type] ?? group.type)} · {t("{n} 个节点", { n: members.length })}
+        </span>
       </div>
       {members.length > 0 ? (
         <SearchPicker
@@ -221,7 +220,7 @@ function GroupRow({
           emptyText={t("没有匹配的节点")}
           toolbar={toolbar}
           width={380}
-          triggerClassName="flex h-8 w-full items-center justify-between gap-2 rounded-lg border border-line-strong bg-bg/70 px-3 text-left text-[13px] text-fg outline-none transition-[border-color,box-shadow,background-color] hover:bg-bg focus-visible:border-accent focus-visible:shadow-[0_0_0_3px_var(--focus-ring)] disabled:opacity-50"
+          triggerClassName="flex h-7 w-full items-center justify-between gap-2 rounded-lg border border-line-strong bg-bg/70 px-2.5 text-left text-[12px] text-fg outline-none transition-[border-color,box-shadow,background-color] hover:bg-bg focus-visible:border-accent focus-visible:shadow-[0_0_0_3px_var(--focus-ring)] disabled:opacity-50"
           trigger={
             <>
               <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -242,11 +241,16 @@ function GroupRow({
   );
 }
 
-function TrafficSparkline({ samples }: { samples: TrafficSample[] }) {
+function TrafficSparkline({ samples, heightClass = "h-28" }: { samples: TrafficSample[]; heightClass?: string }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   if (samples.length < 2) {
     return (
-      <div className="flex h-28 items-center justify-center rounded-xl border border-dashed border-line bg-bg/30 text-[12px] text-muted">
+      <div
+        className={cn(
+          heightClass,
+          "flex items-center justify-center rounded-xl border border-dashed border-line bg-bg/30 text-[12px] text-muted",
+        )}
+      >
         {t("等待流量数据…")}
       </div>
     );
@@ -273,7 +277,7 @@ function TrafficSparkline({ samples }: { samples: TrafficSample[] }) {
   const downEnd = lastPoint("down");
   const upEnd = lastPoint("up");
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="h-28 w-full" aria-hidden="true">
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className={cn(heightClass, "w-full")} aria-hidden="true">
       <defs>
         <linearGradient id={`down-${id}`} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="var(--color-accent)" stopOpacity="0.24" />
@@ -337,17 +341,19 @@ function ToggleLine({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-start justify-between gap-3 px-3 py-2.5">
-      <div className="flex min-w-0 items-start gap-2.5">
-        <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg border border-line bg-panel text-muted">
+    <div className="flex items-center justify-between gap-3 px-2.5 py-2">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span className="grid size-7 shrink-0 place-items-center rounded-lg border border-line bg-panel text-muted">
           <Icon name={icon} className="size-3.5" />
         </span>
         <div className="min-w-0">
-          <div className="text-[13px] font-medium text-fg">{title}</div>
-          <p className="mt-0.5 text-[11px] leading-relaxed text-muted">{description}</p>
+          <div className="text-[12px] leading-tight font-medium text-fg">{title}</div>
+          <p className="mt-0.5 truncate text-[11px] leading-snug text-muted" title={description}>
+            {description}
+          </p>
         </div>
       </div>
-      <div className="shrink-0 pt-0.5">{children}</div>
+      <span className="shrink-0">{children}</span>
     </div>
   );
 }
@@ -792,25 +798,33 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
   }, [running, status?.groups, offlineGroups, groupRank]);
 
   return (
-    <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
-      <PageHeader
-        icon={<Icon name="dashboard" className="size-4" />}
-        title={t("总览")}
-        subtitle={t("代理状态、当前路由策略与出口一目了然。")}
-      />
+    <div className="mx-auto flex h-full w-full max-w-[1400px] min-w-0 flex-col gap-3 px-4 py-4 sm:px-6 lg:h-dvh lg:overflow-hidden lg:px-8">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="flex items-center gap-2">
+          <span className="grid size-7 place-items-center rounded-lg border border-accent/20 bg-accent/10 text-accent">
+            <Icon name="dashboard" className="size-3.5" />
+          </span>
+          <h1 className="text-[17px] leading-tight font-semibold tracking-[-0.02em] text-balance text-fg">
+            {t("总览")}
+          </h1>
+        </div>
+        <p className="text-[12px] leading-relaxed text-pretty text-muted">
+          {t("代理状态、当前路由策略与出口一目了然。")}
+        </p>
+      </header>
 
       {(error || status?.lastError) && (
-        <div className="mb-4">
+        <div className="shrink-0">
           <Alert tone="danger">{error || status?.lastError}</Alert>
         </div>
       )}
       {status?.systemProxyRecovered && (
-        <div className="mb-4">
+        <div className="shrink-0">
           <Alert tone="warn">{t("检测到上次异常退出残留的系统代理设置，已恢复为原有状态。")}</Alert>
         </div>
       )}
       {actionNotice && (
-        <div className="mb-4">
+        <div className="shrink-0">
           <Alert tone={actionNotice.tone} onDismiss={() => setActionNotice(null)} dismissLabel={t("关闭")}>
             {actionNotice.text}
           </Alert>
@@ -818,164 +832,225 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
       )}
 
       {!status ? (
-        <div className="grid items-start gap-4 md:grid-cols-2">
-          <Skeleton className="h-56 md:col-span-2" />
-          <Skeleton className="h-64" />
-          <Skeleton className="h-64" />
+        <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_380px]">
+          <div className="flex min-h-0 flex-col gap-3">
+            <Skeleton className="min-h-0 flex-1" />
+            <Skeleton className="h-24 shrink-0" />
+          </div>
+          <div className="flex min-h-0 flex-col gap-3">
+            <Skeleton className="h-56 shrink-0" />
+            <Skeleton className="min-h-0 flex-1" />
+          </div>
         </div>
       ) : (
-        <div className="grid items-start gap-4 md:grid-cols-2">
-          {/* Control deck */}
-          <section className="card-surface hero-panel min-w-0 overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel shadow-card md:col-span-2">
-            <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_332px]">
-              <div className="flex min-w-0 flex-col gap-5">
-                <div className="flex items-center gap-4">
-                  <span className="relative grid size-[68px] shrink-0 place-items-center">
-                    <span
-                      className={cn(
-                        "absolute inset-0 rounded-full border transition-colors duration-200",
-                        running ? "border-ok/30" : "border-line",
-                      )}
-                      aria-hidden="true"
-                    />
-                    {running && (
-                      <span className="animate-ping-ring absolute inset-0 rounded-full bg-ok/20" aria-hidden="true" />
+        <>
+          {/* Control strip: power, status, strategy and quick actions */}
+          <section className="card-surface hero-panel flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2.5 rounded-[var(--radius-card)] border border-line bg-panel px-4 py-3 shadow-card">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="relative grid size-12 shrink-0 place-items-center">
+                <span
+                  className={cn(
+                    "absolute inset-0 rounded-full border transition-colors duration-200",
+                    running ? "border-ok/30" : "border-line",
+                  )}
+                  aria-hidden="true"
+                />
+                {running && (
+                  <span className="animate-ping-ring absolute inset-0 rounded-full bg-ok/20" aria-hidden="true" />
+                )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void toggleProxy()}
+                  aria-label={running ? t("停止代理") : t("开启代理")}
+                  title={running ? t("停止代理") : t("开启代理")}
+                  className={cn(
+                    "relative grid size-12 place-items-center rounded-full text-white transition-[transform,filter,box-shadow] duration-200 hover:brightness-110 active:scale-[0.95] disabled:cursor-not-allowed disabled:opacity-60",
+                    running
+                      ? "bg-ok shadow-[0_8px_20px_-8px_var(--color-ok),inset_0_1px_0_rgba(255,255,255,0.28)]"
+                      : "bg-accent shadow-[0_8px_20px_-8px_var(--color-accent),inset_0_1px_0_rgba(255,255,255,0.28)]",
+                  )}
+                >
+                  <Icon name="power" className="size-5" strokeWidth={2.2} />
+                </button>
+              </span>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <h2 className="text-[17px] leading-tight font-semibold tracking-[-0.02em] text-fg">
+                    {running ? t("代理运行中") : phaseLabel}
+                  </h2>
+                  {status.phase === "probing" && (
+                    <Badge tone={phaseTone} dot>
+                      {phaseLabel}
+                    </Badge>
+                  )}
+                  {running && status.tun && <Badge tone="cyan">TUN</Badge>}
+                  {running && status.gateway && <Badge tone="cyan">{t("网关")}</Badge>}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-muted">
+                  <span
+                    className={cn(
+                      "rounded-md border border-line bg-bg/60 px-1.5 py-0.5 font-mono text-[11px] tabular-nums",
+                      running ? "text-fg" : "text-muted",
                     )}
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void toggleProxy()}
-                      aria-label={running ? t("停止代理") : t("开启代理")}
-                      title={running ? t("停止代理") : t("开启代理")}
-                      className={cn(
-                        "relative grid size-14 place-items-center rounded-full text-white transition-[transform,filter,box-shadow] duration-200 hover:brightness-110 active:scale-[0.95] disabled:cursor-not-allowed disabled:opacity-60",
-                        running
-                          ? "bg-gradient-to-br from-ok to-cyan shadow-[0_10px_26px_-8px_var(--color-ok),inset_0_1px_0_rgba(255,255,255,0.28)]"
-                          : "bg-gradient-to-br from-accent to-cyan shadow-[0_10px_26px_-8px_var(--color-accent),inset_0_1px_0_rgba(255,255,255,0.28)]",
-                      )}
-                    >
-                      <Icon name="power" className="size-5" strokeWidth={2.2} />
-                    </button>
+                  >
+                    {listenHost}:{currentPort}
                   </span>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-[20px] leading-tight font-semibold tracking-[-0.02em] text-fg">
-                        {running ? t("代理运行中") : phaseLabel}
-                      </h2>
-                      {status.phase === "probing" && (
-                        <Badge tone={phaseTone} dot>
-                          {phaseLabel}
-                        </Badge>
-                      )}
-                      {running && status.tun && <Badge tone="cyan">TUN</Badge>}
-                      {running && status.gateway && <Badge tone="cyan">{t("网关")}</Badge>}
-                    </div>
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
-                      <span
+                  <CopyButton text={`${listenHost}:${currentPort}`} label={t("复制端口")} />
+                  <IconButton icon="edit" label={t("修改端口")} size="sm" onClick={openPortModal} />
+                  <span>{running ? t("本地混合端口") : t("本地混合端口（下次启动使用）")}</span>
+                  {allowLanChecked && <Badge tone="cyan">{t("局域网可见")}</Badge>}
+                </div>
+              </div>
+            </div>
+
+            <div className="hidden h-10 w-px shrink-0 bg-line xl:block" aria-hidden="true" />
+
+            <div className="min-w-0 flex-1 basis-64">
+              <div className="flex items-center gap-2">
+                <span className="flex shrink-0 items-center gap-1 text-[11px] font-medium text-muted">
+                  <Icon name="route" className="size-3.5" />
+                  {t("路由策略")}
+                </span>
+                <div className="flex min-w-0 flex-wrap gap-1">
+                  {strategies.map((sItem) => {
+                    const active = strategy === sItem.id;
+                    return (
+                      <button
+                        key={sItem.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void runtime.setStrategy(sItem.id)}
+                        title={sItem.description || sItem.name}
+                        aria-pressed={active}
                         className={cn(
-                          "rounded-md border border-line bg-bg/60 px-2 py-0.5 font-mono text-[12px] tabular-nums",
-                          running ? "text-fg" : "text-muted",
+                          "inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-[background-color,border-color,color] duration-150 disabled:opacity-50",
+                          active
+                            ? "border-accent/45 bg-accent/10 text-accent"
+                            : "border-line bg-panel-2/50 text-muted hover:border-line-strong hover:bg-panel-2 hover:text-fg",
                         )}
                       >
-                        {listenHost}:{currentPort}
-                      </span>
-                      <CopyButton text={`${listenHost}:${currentPort}`} label={t("复制端口")} />
-                      <IconButton icon="edit" label={t("修改端口")} size="sm" onClick={openPortModal} />
-                      <span>{running ? t("本地混合端口") : t("本地混合端口（下次启动使用）")}</span>
-                      {allowLanChecked && <Badge tone="cyan">{t("局域网可见")}</Badge>}
-                    </div>
-                    <p className="mt-2 text-[12px] leading-relaxed text-muted">
-                      {running ? t("点击电源按钮可停止代理。") : t("点击电源按钮开启代理。")}
-                    </p>
-                  </div>
+                        {sItem.name}
+                        {!sItem.builtin && <span className="size-1 rounded-full bg-current opacity-70" aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
                 </div>
+              </div>
+              <p
+                className="mt-1 truncate text-[11px] leading-relaxed text-muted"
+                title={strategyMeta?.description || undefined}
+              >
+                {strategyMeta?.description || t("在「代理组」页管理出口，在「路由策略」页编辑路由规则，切换后立即生效。")}
+              </p>
+            </div>
 
-                <div className="border-t border-line pt-4">
-                  <div className="flex items-center gap-1.5 text-[12px] font-medium text-muted">
-                    <Icon name="route" className="size-3.5" />
-                    {t("路由策略")}
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {strategies.map((s) => {
-                      const active = strategy === s.id;
-                      return (
-                        <button
-                          key={s.id}
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void runtime.setStrategy(s.id)}
-                          title={s.description || s.name}
-                          aria-pressed={active}
-                          className={cn(
-                            "inline-flex h-7 items-center gap-1.5 rounded-lg border px-3 text-[12px] font-medium transition-[background-color,border-color,color,box-shadow] duration-150 disabled:opacity-50",
-                            active
-                              ? "border-accent/45 bg-accent/10 text-accent shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]"
-                              : "border-line bg-panel-2/50 text-muted hover:border-line-strong hover:bg-panel-2 hover:text-fg",
-                          )}
-                        >
-                          {s.name}
-                          {!s.builtin && <span className="size-1.5 rounded-full bg-current opacity-70" aria-hidden="true" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <p className="mt-2 text-[12px] leading-relaxed text-muted">
-                    {strategyMeta?.description || t("在「代理组」页管理出口，在「路由策略」页编辑路由规则，切换后立即生效。")}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={subBusy}
+                onClick={() => void refreshSubscriptions()}
+                title={t("{n} 个启用的订阅", { n: enabledSubs })}
+                className={cn(smallBtnCls, "h-7 px-2.5 text-[12px]")}
+              >
+                {subBusy ? <Spinner className="size-3" /> : <Icon name="refresh" className="size-3" />}
+                {subBusy ? t("更新中…") : t("更新订阅")}
+              </button>
+              {onNavigate && (
+                <>
                   <button
                     type="button"
-                    disabled={subBusy}
-                    onClick={() => void refreshSubscriptions()}
-                    className={smallBtnCls}
+                    onClick={() => onNavigate("groups")}
+                    className={cn(smallBtnCls, "h-7 px-2.5 text-[12px]")}
                   >
-                    {subBusy ? <Spinner className="size-3" /> : <Icon name="refresh" className="size-3" />}
-                    {subBusy ? t("更新中…") : t("更新订阅")}
+                    <Icon name="layers" className="size-3" />
+                    {t("代理组")}
                   </button>
-                  <span className="text-[11px] text-faint">
-                    {t("{n} 个启用的订阅", { n: enabledSubs })}
-                  </span>
-                  <div className="ml-auto flex flex-wrap items-center gap-1.5">
-                    {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate("strategies")}
+                    className={cn(smallBtnCls, "h-7 px-2.5 text-[12px]")}
+                  >
+                    <Icon name="route" className="size-3" />
+                    {t("路由策略")}
+                  </button>
+                </>
+              )}
+            </div>
+          </section>
+
+          <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_380px]">
+            {/* Left: route test + traffic */}
+            <div className="flex min-h-0 flex-col gap-3">
+              {strategyDetail ? (
+                <RuleTestPanel
+                  key={strategyDetail.strategy.id}
+                  strategy={strategyDetail.strategy}
+                  groups={groupRefs}
+                  strategyID={strategyDetail.strategy.id}
+                  strategyName={strategyDetail.strategy.name}
+                  builtin={!!strategyDetail.strategy.builtin}
+                  validation={strategyDetail.validation}
+                  onAddRule={addRuleFromDashboard}
+                  title={t("路由测试")}
+                  description={t("快速查看当前策略命中哪条规则、走哪个出口；结果不对可直接添加为规则。")}
+                  className="min-h-0 flex-1 overflow-hidden shadow-none"
+                />
+              ) : (
+                <div className="flex min-h-0 flex-1 items-center justify-center rounded-[var(--radius-card)] border border-dashed border-line bg-panel-2/20 text-[12px] text-muted">
+                  <Spinner className="mr-1.5 size-3.5" />
+                  {t("正在加载当前路由策略…")}
+                </div>
+              )}
+
+              <section className="shrink-0 rounded-[var(--radius-card)] border border-line bg-panel px-4 py-3 shadow-card">
+                <div className="flex items-center gap-4">
+                  <div className="flex shrink-0 items-center gap-4">
+                    <div>
+                      <div className="flex items-center gap-1 text-[11px] text-muted">
+                        <Icon name="download" className="size-3 text-accent" />
+                        {t("下行")}
+                      </div>
+                      <div className="mt-1 font-mono text-[18px] leading-none font-semibold tracking-[-0.02em] text-fg tabular-nums">
+                        {traffic ? formatRate(traffic.down) : "—"}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-1 text-[11px] text-muted">
+                        <Icon name="upload" className="size-3 text-ok" />
+                        {t("上行")}
+                      </div>
+                      <div className="mt-1 font-mono text-[18px] leading-none font-semibold tracking-[-0.02em] text-fg tabular-nums">
+                        {traffic ? formatRate(traffic.up) : "—"}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    {running ? (
                       <>
-                        <button type="button" onClick={() => onNavigate("groups")} className={smallBtnCls}>
-                          <Icon name="layers" className="size-3" />
-                          {t("代理组")}
-                        </button>
-                        <button type="button" onClick={() => onNavigate("strategies")} className={smallBtnCls}>
-                          <Icon name="route" className="size-3" />
-                          {t("路由策略")}
-                        </button>
+                        <TrafficSparkline samples={samples} heightClass="h-14" />
+                        {traffic && (
+                          <p className="mt-1 text-right font-mono text-[10px] text-faint tabular-nums">
+                            {t("累计 ↓ {down} · ↑ {up}", {
+                              down: formatBytes(traffic.downTotal),
+                              up: formatBytes(traffic.upTotal),
+                            })}
+                          </p>
+                        )}
                       </>
+                    ) : (
+                      <div className="flex h-14 items-center justify-center rounded-xl border border-dashed border-line bg-bg/30 text-[12px] text-muted">
+                        {t("开启代理后显示实时速率。")}
+                      </div>
                     )}
                   </div>
                 </div>
+              </section>
+            </div>
 
-                {strategyDetail ? (
-                  <RuleTestPanel
-                    key={strategyDetail.strategy.id}
-                    strategy={strategyDetail.strategy}
-                    groups={groupRefs}
-                    strategyID={strategyDetail.strategy.id}
-                    strategyName={strategyDetail.strategy.name}
-                    builtin={!!strategyDetail.strategy.builtin}
-                    validation={strategyDetail.validation}
-                    onAddRule={addRuleFromDashboard}
-                    title={t("路由测试")}
-                    description={t("输入域名、网址、IP 或 IP:端口，快速查看当前路由策略会命中哪条规则、走哪个出口；结果不对可直接添加为规则。")}
-                    className="shadow-none"
-                  />
-                ) : (
-                  <div className="rounded-xl border border-dashed border-line bg-panel-2/20 px-4 py-5 text-center text-[12px] text-muted">
-                    <Spinner className="mr-1.5 inline size-3.5" />
-                    {t("正在加载当前路由策略…")}
-                  </div>
-                )}
-              </div>
-
-              <div className="flex flex-col gap-0.5 self-start rounded-xl border border-line bg-bg/50 p-1.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)]">
+            {/* Right: toggles + exit groups */}
+            <div className="flex min-h-0 flex-col gap-3">
+              <section className="shrink-0 rounded-[var(--radius-card)] border border-line bg-bg/40 p-1.5 shadow-card">
                 <ToggleLine
                   icon="layers"
                   title={t("TUN 模式")}
@@ -1034,7 +1109,10 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                   />
                 </ToggleLine>
                 {!sysSupported && (
-                  <p className="px-3 pb-2 text-[11px] leading-relaxed text-muted">
+                  <p
+                    className="truncate px-2.5 pb-2 text-[10px] text-muted"
+                    title={t("当前平台暂不支持自动设置系统代理，可在系统设置中手动填写上面的本地端口。")}
+                  >
                     {t("当前平台暂不支持自动设置系统代理，可在系统设置中手动填写上面的本地端口。")}
                   </p>
                 )}
@@ -1055,133 +1133,91 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                     label={t("局域网可见")}
                   />
                 </ToggleLine>
-              </div>
-            </div>
-          </section>
+              </section>
 
-          <Card
-            className="md:col-span-2"
-            icon={<Icon name="activity" className="size-4" />}
-            title={t("实时流量")}
-            subtitle={running ? t("每秒钟更新，蓝色为下行，绿色虚线为上行。") : t("开启代理后显示实时速率。")}
-          >
-            <div className="grid gap-4 lg:grid-cols-[minmax(0,240px)_minmax(0,1fr)] lg:items-center">
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-1">
-                <div className="rounded-xl border border-line bg-panel-2/40 p-3.5 transition-colors hover:border-line-strong">
-                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
-                    <span className="grid size-5 place-items-center rounded-md bg-accent/10 text-accent">
-                      <Icon name="download" className="size-3" />
-                    </span>
-                    {t("下行")}
+              <section className="flex min-h-0 flex-1 flex-col rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
+                <header className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+                  <div className="min-w-0">
+                    <h2 className="flex items-center gap-1.5 text-[13px] leading-tight font-semibold text-fg">
+                      <Icon name="route" className="size-3.5 text-muted" />
+                      {t("出口与代理组")}
+                    </h2>
+                    <p
+                      className="mt-0.5 truncate text-[11px] text-muted"
+                      title={
+                        running
+                          ? t("手动选择组点击节点栏即可切换；自动组由内核按延迟选择。")
+                          : t("代理未运行：选择会保存并在下次开启后生效。")
+                      }
+                    >
+                      {running
+                        ? t("点击节点栏切换出口；自动组由内核按延迟选择。")
+                        : t("代理未运行：选择会保存并在下次开启后生效。")}
+                    </p>
                   </div>
-                  <div className="mt-2 font-mono text-[23px] leading-none font-semibold tracking-[-0.02em] text-fg tabular-nums">
-                    {traffic ? formatRate(traffic.down) : "—"}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-line bg-panel-2/40 p-3.5 transition-colors hover:border-line-strong">
-                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
-                    <span className="grid size-5 place-items-center rounded-md bg-ok/10 text-ok">
-                      <Icon name="upload" className="size-3" />
-                    </span>
-                    {t("上行")}
-                  </div>
-                  <div className="mt-2 font-mono text-[23px] leading-none font-semibold tracking-[-0.02em] text-fg tabular-nums">
-                    {traffic ? formatRate(traffic.up) : "—"}
-                  </div>
-                </div>
-              </div>
-              <div className="flex min-w-0 flex-col">
-                {running ? (
-                  <>
-                    <TrafficSparkline samples={samples} />
-                    {traffic && (
-                      <p className="mt-2 font-mono text-[11px] text-muted tabular-nums">
-                        {t("累计 ↓ {down} · ↑ {up}", {
-                          down: formatBytes(traffic.downTotal),
-                          up: formatBytes(traffic.upTotal),
-                        })}
-                      </p>
-                    )}
-                  </>
-                ) : (
-                  <div className="flex h-28 items-center justify-center rounded-xl border border-dashed border-line bg-bg/30 text-[12px] text-muted">
-                    {t("开启代理后显示实时速率。")}
-                  </div>
-                )}
-              </div>
-            </div>
-          </Card>
-
-          <Card
-            className="md:col-span-2"
-            icon={<Icon name="route" className="size-4" />}
-            title={t("出口与代理组")}
-            subtitle={
-              running
-                ? t("手动选择组点击节点栏即可切换；自动组由内核按延迟选择。")
-                : t("代理未运行：选择会保存并在下次开启后生效。")
-            }
-            actions={
-              onNavigate ? (
-                <button
-                  type="button"
-                  onClick={() => onNavigate("groups")}
-                  className={smallBtnCls}
-                >
-                  <Icon name="layers" className="size-3" />
-                  {t("管理代理组")}
-                </button>
-              ) : undefined
-            }
-          >
-            {groupsView.length > 0 ? (
-              <ul className="divide-y divide-line">
-                {groupsView.map((g) => (
-                  <GroupRow
-                    key={g.id || g.name}
-                    group={g}
-                    busy={busy || nodePending !== null}
-                    pendingNodeId={nodePending}
-                    tests={nodeTests}
-                    testingNodes={testingNodes}
-                    onSelect={(groupID, nodeID) => void selectNode(groupID, nodeID)}
-                    onTestNode={testNode}
-                    onTestNodes={testNodes}
-                  />
-                ))}
-              </ul>
-            ) : (
-              <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-line bg-panel-2/30 px-4 py-8 text-center">
-                <Icon name="route" className="size-5 text-faint" />
-                <p className="max-w-md text-[13px] leading-relaxed text-muted">
-                  {running
-                    ? t("当前路由策略没有代理组，流量按规则直连或拒绝。")
-                    : t("当前路由策略没有代理组，或尚未加载。前往路由策略页为规则添加代理组出口。")}
-                </p>
-                <div className="mt-1 flex flex-wrap justify-center gap-2">
                   {onNavigate && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => onNavigate("strategies")}
-                        className={smallBtnCls}
-                      >
-                        {t("前往路由策略页")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onNavigate("groups")}
-                        className={smallBtnCls}
-                      >
-                        {t("管理代理组")}
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate("groups")}
+                      className={cn(smallBtnCls, "h-7 shrink-0 px-2.5 text-[12px]")}
+                    >
+                      <Icon name="layers" className="size-3" />
+                      {t("管理代理组")}
+                    </button>
+                  )}
+                </header>
+                <div className="min-h-0 flex-1 overflow-y-auto px-4 py-1.5">
+                  {groupsView.length > 0 ? (
+                    <ul className="divide-y divide-line">
+                      {groupsView.map((g) => (
+                        <GroupRow
+                          key={g.id || g.name}
+                          group={g}
+                          busy={busy || nodePending !== null}
+                          pendingNodeId={nodePending}
+                          tests={nodeTests}
+                          testingNodes={testingNodes}
+                          onSelect={(groupID, nodeID) => void selectNode(groupID, nodeID)}
+                          onTestNode={testNode}
+                          onTestNodes={testNodes}
+                        />
+                      ))}
+                    </ul>
+                  ) : (
+                    <div className="flex flex-col items-center gap-2 px-4 py-6 text-center">
+                      <Icon name="route" className="size-5 text-faint" />
+                      <p className="max-w-md text-[12px] leading-relaxed text-muted">
+                        {running
+                          ? t("当前路由策略没有代理组，流量按规则直连或拒绝。")
+                          : t("当前路由策略没有代理组，或尚未加载。前往路由策略页为规则添加代理组出口。")}
+                      </p>
+                      <div className="mt-1 flex flex-wrap justify-center gap-2">
+                        {onNavigate && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onNavigate("strategies")}
+                              className={smallBtnCls}
+                            >
+                              {t("前往路由策略页")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onNavigate("groups")}
+                              className={smallBtnCls}
+                            >
+                              {t("管理代理组")}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
                   )}
                 </div>
-              </div>
-            )}
-          </Card>
-        </div>
+              </section>
+            </div>
+          </div>
+        </>
       )}
 
       {portOpen && (
