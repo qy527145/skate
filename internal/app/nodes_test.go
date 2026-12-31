@@ -123,7 +123,7 @@ func TestSubscriptionAddRefreshPreservesOverrides(t *testing.T) {
 	defer srv.Close()
 
 	svc, _ := newTestNodesService(t)
-	sub, err := svc.AddSubscription("我的订阅", srv.URL, "ag", false)
+	sub, err := svc.AddSubscription("我的订阅", srv.URL, "ag", false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,17 +173,17 @@ func TestSubscriptionAddRefreshPreservesOverrides(t *testing.T) {
 
 func TestSubscriptionErrors(t *testing.T) {
 	svc, _ := newTestNodesService(t)
-	if _, err := svc.AddSubscription("x", "", "", false); err == nil {
+	if _, err := svc.AddSubscription("x", "", "", false, 0); err == nil {
 		t.Fatal("empty url should fail")
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("nothing useful"))
 	}))
 	defer srv.Close()
-	if _, err := svc.AddSubscription("x", srv.URL, "", false); err == nil {
+	if _, err := svc.AddSubscription("x", srv.URL, "", false, 0); err == nil {
 		t.Fatal("unparseable body should fail")
 	}
-	if _, err := svc.AddSubscription("x", "http://example.com", "", true); err == nil {
+	if _, err := svc.AddSubscription("x", "http://example.com", "", true, 0); err == nil {
 		t.Fatal("proxy fetch should fail as unsupported")
 	}
 	if _, err := svc.RefreshSubscription("missing"); err == nil {
@@ -246,18 +246,18 @@ func TestSubscriptionSettingsAndScheduledRefresh(t *testing.T) {
 	if err := core.setSetting(settingSubscriptionUA, "global-ua/1.0"); err != nil {
 		t.Fatal(err)
 	}
-	sub, err := svc.AddSubscription("定时订阅", srv.URL, "", false)
+	sub, err := svc.AddSubscription("定时订阅", srv.URL, "", false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if lastUA != "global-ua/1.0" {
 		t.Fatalf("global UA = %q", lastUA)
 	}
-	if err := svc.UpdateSubscription(sub.ID, "改名订阅", srv.URL, "custom-ua/2.0", false, true); err != nil {
+	if err := svc.UpdateSubscription(sub.ID, "改名订阅", srv.URL, "custom-ua/2.0", false, true, 30); err != nil {
 		t.Fatal(err)
 	}
 	subs, _ := svc.ListSubscriptions()
-	if len(subs) != 1 || subs[0].Name != "改名订阅" || subs[0].UserAgent != "custom-ua/2.0" {
+	if len(subs) != 1 || subs[0].Name != "改名订阅" || subs[0].UserAgent != "custom-ua/2.0" || subs[0].RefreshMinutes != 30 {
 		t.Fatalf("subs = %+v", subs)
 	}
 	if err := svc.SetSubscriptionEnabled(sub.ID, false); err != nil {
@@ -273,10 +273,8 @@ func TestSubscriptionSettingsAndScheduledRefresh(t *testing.T) {
 	if err := svc.SetSubscriptionEnabled(sub.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	// Interval configured but subscription just updated: not due.
-	if err := core.setSetting(settingSubscriptionRefreshMinutes, "30"); err != nil {
-		t.Fatal(err)
-	}
+	// Per-subscription interval configured (30 min) and subscription just
+	// updated: not due.
 	res, err = svc.RefreshSubscriptions(true)
 	if err != nil {
 		t.Fatal(err)
@@ -385,7 +383,7 @@ func TestSubscriptionImportManyNodesUniqueIDs(t *testing.T) {
 	defer srv.Close()
 
 	svc, _ := newTestNodesService(t)
-	sub, err := svc.AddSubscription("大订阅", srv.URL, "clash.meta", false)
+	sub, err := svc.AddSubscription("大订阅", srv.URL, "clash.meta", false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +417,7 @@ func TestSubscriptionImportReusesPreview(t *testing.T) {
 	if hits != 1 || len(pv.Nodes) != 2 {
 		t.Fatalf("preview hits=%d nodes=%d", hits, len(pv.Nodes))
 	}
-	sub, err := svc.AddSubscription("复用预览", srv.URL, "clash.meta", false)
+	sub, err := svc.AddSubscription("复用预览", srv.URL, "clash.meta", false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +428,7 @@ func TestSubscriptionImportReusesPreview(t *testing.T) {
 		t.Fatalf("sub = %+v", sub)
 	}
 	// Different parameters must not reuse the cached preview.
-	if _, err := svc.AddSubscription("另一个", srv.URL, "other-ua", false); err != nil {
+	if _, err := svc.AddSubscription("另一个", srv.URL, "other-ua", false, 0); err != nil {
 		t.Fatal(err)
 	}
 	if hits != 2 {
@@ -537,7 +535,7 @@ func TestSubscriptionAutoUserAgentFallback(t *testing.T) {
 		t.Fatalf("preview = %+v", preview)
 	}
 	before := requests
-	sub, err := svc.AddSubscription("自动 UA", srv.URL, preview.UserAgent, false)
+	sub, err := svc.AddSubscription("自动 UA", srv.URL, preview.UserAgent, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -588,7 +586,7 @@ func TestSubscriptionExplicitUserAgentNoFallback(t *testing.T) {
 	}))
 	defer srv.Close()
 	svc, _ := newTestNodesService(t)
-	if _, err := svc.AddSubscription("显式", srv.URL, "custom-ua/1.0", false); err == nil {
+	if _, err := svc.AddSubscription("显式", srv.URL, "custom-ua/1.0", false, 0); err == nil {
 		t.Fatal("explicit UA should not fall back")
 	}
 	if requests != 1 {
@@ -632,7 +630,7 @@ func TestSubscriptionLegacyEmptyUARefreshResolvesFixed(t *testing.T) {
 	}))
 	defer srv.Close()
 	svc, core := newTestNodesService(t)
-	sub, err := svc.AddSubscription("旧订阅", srv.URL, "Shadowrocket/2110", false)
+	sub, err := svc.AddSubscription("旧订阅", srv.URL, "Shadowrocket/2110", false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -748,11 +746,11 @@ func TestUpdateSubscriptionURL(t *testing.T) {
 	defer srvB.Close()
 
 	svc, _ := newTestNodesService(t)
-	sub, err := svc.AddSubscription("订阅", srvA.URL, "", false)
+	sub, err := svc.AddSubscription("订阅", srvA.URL, "", false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.UpdateSubscription(sub.ID, "改名", srvB.URL, "", false, true); err != nil {
+	if err := svc.UpdateSubscription(sub.ID, "改名", srvB.URL, "", false, true, 0); err != nil {
 		t.Fatal(err)
 	}
 	subs, _ := svc.ListSubscriptions()
@@ -764,7 +762,7 @@ func TestUpdateSubscriptionURL(t *testing.T) {
 		t.Fatalf("nodes after URL edit = %+v", nodes)
 	}
 	// A failed fetch keeps the existing URL and nodes.
-	if err := svc.UpdateSubscription(sub.ID, "改名", "http://127.0.0.1:1/unreachable", "", false, true); err == nil {
+	if err := svc.UpdateSubscription(sub.ID, "改名", "http://127.0.0.1:1/unreachable", "", false, true, 0); err == nil {
 		t.Fatal("unreachable URL accepted")
 	}
 	subs, _ = svc.ListSubscriptions()

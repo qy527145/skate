@@ -84,7 +84,6 @@ interface SettingsForm {
   dnsNameservers: string;
   dnsFallback: string;
   subscriptionUserAgent: string;
-  subscriptionRefreshMinutes: string;
   delayTestUrl: string;
   speedTestUrl: string;
   kernel: string;
@@ -113,7 +112,6 @@ function formFromSettings(all: Record<string, string>): SettingsForm {
     dnsNameservers: all.dnsNameservers || "",
     dnsFallback: all.dnsFallback || "",
     subscriptionUserAgent: all.subscriptionUserAgent || "clash.meta",
-    subscriptionRefreshMinutes: all.subscriptionRefreshMinutes || "0",
     delayTestUrl: all.delayTestUrl || "",
     speedTestUrl: all.speedTestUrl || "",
     kernel: all.kernel === "mihomo" ? "mihomo" : "sing-box",
@@ -772,16 +770,10 @@ export function Settings({
   };
 
   const saveSubscription = async () => {
-    const minutes = Number(form.subscriptionRefreshMinutes);
-    if (!Number.isInteger(minutes) || minutes < 0) {
-      setError(t("刷新间隔需为不小于 0 的整数。"));
-      return;
-    }
     await persist(
       "sub",
       {
         subscriptionUserAgent: form.subscriptionUserAgent.trim(),
-        subscriptionRefreshMinutes: String(minutes),
       },
       false,
       t("订阅设置已保存。"),
@@ -1601,7 +1593,7 @@ export function Settings({
             className="scroll-mt-24"
             icon={cardIcon("refresh")}
             title={t("订阅")}
-            subtitle={t("订阅拉取使用的默认 User-Agent 与定时刷新。")}
+            subtitle={t("订阅拉取使用的默认 User-Agent；自动刷新间隔请在各订阅的编辑设置中单独配置。")}
             actions={
               <button
                 type="button"
@@ -1614,37 +1606,14 @@ export function Settings({
               </button>
             }
           >
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label={t("默认 User-Agent（自动模式下最先尝试）")}>
-                <input
-                  value={form.subscriptionUserAgent}
-                  onChange={(e) => setForm((f) => ({ ...f, subscriptionUserAgent: e.target.value }))}
-                  placeholder="clash.meta"
-                  className={cn(inputCls, "font-mono text-[12px]")}
-                />
-              </Field>
-              <Field label={t("自动刷新间隔（分钟，0 表示关闭）")}>
-                <input
-                  value={form.subscriptionRefreshMinutes}
-                  inputMode="numeric"
-                  onChange={(e) => setForm((f) => ({ ...f, subscriptionRefreshMinutes: e.target.value }))}
-                  className={cn(inputCls, "font-mono tabular-nums")}
-                />
-              </Field>
-            </div>
-            <p
-              className={cn(
-                "mt-3 flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-[12px]",
-                Number(form.subscriptionRefreshMinutes) > 0 ? "bg-ok/8 text-ok" : "bg-panel-2/50 text-muted",
-              )}
-            >
-              <Icon name={Number(form.subscriptionRefreshMinutes) > 0 ? "clock" : "info"} className="size-3.5 shrink-0" />
-              {Number(form.subscriptionRefreshMinutes) > 0
-                ? t("每 {n} 分钟检查一次启用的订阅，到期后自动刷新并热加载内核。", {
-                    n: form.subscriptionRefreshMinutes,
-                  })
-                : t("自动刷新已关闭。")}
-            </p>
+            <Field label={t("默认 User-Agent（自动模式下最先尝试）")}>
+              <input
+                value={form.subscriptionUserAgent}
+                onChange={(e) => setForm((f) => ({ ...f, subscriptionUserAgent: e.target.value }))}
+                placeholder="clash.meta"
+                className={cn(inputCls, "font-mono text-[12px]")}
+              />
+            </Field>
           </Card>
 
           <Card

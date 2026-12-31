@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,23 +22,25 @@ import (
 )
 
 const (
-	settingSubscriptionRefreshMinutes = "subscriptionRefreshMinutes"
-	settingSubscriptionUA             = "subscriptionUserAgent"
-	defaultSubscriptionUA             = "clash.meta"
+	settingSubscriptionUA = "subscriptionUserAgent"
+	defaultSubscriptionUA = "clash.meta"
 )
 
 // Subscription is a saved subscription source.
 type Subscription struct {
-	ID        string            `json:"id"`
-	Name      string            `json:"name"`
-	URL       string            `json:"url"`
-	Enabled   bool              `json:"enabled"`
-	UserAgent string            `json:"userAgent"`
-	UseProxy  bool              `json:"useProxy"`
-	Info      subscription.Info `json:"info"`
-	UpdatedAt int64             `json:"updatedAt"`
-	LastError string            `json:"lastError"`
-	NodeCount int               `json:"nodeCount"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	Enabled   bool   `json:"enabled"`
+	UserAgent string `json:"userAgent"`
+	UseProxy  bool   `json:"useProxy"`
+	// RefreshMinutes is the per-subscription automatic refresh interval in
+	// minutes; 0 disables scheduled refreshes for this subscription.
+	RefreshMinutes int               `json:"refreshMinutes"`
+	Info           subscription.Info `json:"info"`
+	UpdatedAt      int64             `json:"updatedAt"`
+	LastError      string            `json:"lastError"`
+	NodeCount      int               `json:"nodeCount"`
 }
 
 // PreviewResult summarizes a parse before saving.
@@ -289,7 +290,7 @@ func (s *NodesService) ListSubscriptions() ([]Subscription, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := st.DB().Query(`SELECT s.id, s.name, s.url, s.enabled, s.user_agent, s.use_proxy, s.info, s.updated_at, s.last_error,
+	rows, err := st.DB().Query(`SELECT s.id, s.name, s.url, s.enabled, s.user_agent, s.use_proxy, s.refresh_minutes, s.info, s.updated_at, s.last_error,
 		(SELECT count(*) FROM nodes n WHERE n.subscription_id = s.id)
 		FROM subscriptions s ORDER BY s.id`)
 	if err != nil {
@@ -301,7 +302,7 @@ func (s *NodesService) ListSubscriptions() ([]Subscription, error) {
 		var sub Subscription
 		var enabled, useProxy int
 		var infoJSON string
-		if err := rows.Scan(&sub.ID, &sub.Name, &sub.URL, &enabled, &sub.UserAgent, &useProxy, &infoJSON, &sub.UpdatedAt, &sub.LastError, &sub.NodeCount); err != nil {
+		if err := rows.Scan(&sub.ID, &sub.Name, &sub.URL, &enabled, &sub.UserAgent, &useProxy, &sub.RefreshMinutes, &infoJSON, &sub.UpdatedAt, &sub.LastError, &sub.NodeCount); err != nil {
 			return nil, err
 		}
 		sub.Enabled = enabled != 0
@@ -314,8 +315,8 @@ func (s *NodesService) ListSubscriptions() ([]Subscription, error) {
 
 // AddSubscription fetches the URL, parses it and saves the subscription and
 // its nodes after a successful parse.
-func (s *NodesService) AddSubscription(name, rawURL, userAgent string, useProxy bool) (Subscription, error) {
-	return s.addOrUpdateSubscription(context.Background(), "", name, rawURL, userAgent, useProxy)
+func (s *NodesService) AddSubscription(name, rawURL, userAgent string, useProxy bool, refreshMinutes int) (Subscription, error) {
+	return s.addOrUpdateSubscription(context.Background(), "", name, rawURL, userAgent, useProxy, refreshMinutes)
 }
 
 // RefreshSubscription re-fetches a subscription and merges its nodes,
@@ -334,12 +335,12 @@ func (s *NodesService) refreshSubscription(id string) (Subscription, error) {
 		return Subscription{}, err
 	}
 	var name, rawURL, ua string
-	var useProxy int
-	err = st.DB().QueryRow(`SELECT name, url, user_agent, use_proxy FROM subscriptions WHERE id=?`, id).Scan(&name, &rawURL, &ua, &useProxy)
+	var useProxy, refreshMinutes int
+	err = st.DB().QueryRow(`SELECT name, url, user_agent, use_proxy, refresh_minutes FROM subscriptions WHERE id=?`, id).Scan(&name, &rawURL, &ua, &useProxy, &refreshMinutes)
 	if err != nil {
 		return Subscription{}, fmt.Errorf("subscription %q not found: %w", id, err)
 	}
-	return s.addOrUpdateSubscription(context.Background(), id, name, rawURL, ua, useProxy != 0)
+	return s.addOrUpdateSubscription(context.Background(), id, name, rawURL, ua, useProxy != 0, refreshMinutes)
 }
 
 // SubscriptionRefreshResult is the outcome of refreshing one subscription.
@@ -349,19 +350,6 @@ type SubscriptionRefreshResult struct {
 	OK        bool   `json:"ok"`
 	Error     string `json:"error,omitempty"`
 	NodeCount int    `json:"nodeCount,omitempty"`
-}
-
-// refreshIntervalMinutes reads the configured automatic refresh interval.
-func (s *NodesService) refreshIntervalMinutes() int {
-	v := strings.TrimSpace(s.core.getSetting(settingSubscriptionRefreshMinutes, ""))
-	if v == "" {
-		return 0
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil || n < 0 {
-		return 0
-	}
-	return n
 }
 
 // subscriptionDue reports whether a subscription last updated at updatedAt
@@ -377,13 +365,13 @@ func subscriptionDue(updatedAt, now int64, intervalMinutes int) bool {
 }
 
 // RefreshSubscriptions refreshes enabled subscriptions. When onlyDue is true
-// it refreshes only those due under the subscriptionRefreshMinutes setting.
+// it refreshes only those due under each subscription's own RefreshMinutes
+// interval (0 disables scheduled refreshes for that subscription).
 func (s *NodesService) RefreshSubscriptions(onlyDue bool) ([]SubscriptionRefreshResult, error) {
 	subs, err := s.ListSubscriptions()
 	if err != nil {
 		return nil, err
 	}
-	interval := s.refreshIntervalMinutes()
 	now := time.Now().Unix()
 	out := []SubscriptionRefreshResult{}
 	changed := false
@@ -391,7 +379,7 @@ func (s *NodesService) RefreshSubscriptions(onlyDue bool) ([]SubscriptionRefresh
 		if !sub.Enabled {
 			continue
 		}
-		if onlyDue && !subscriptionDue(sub.UpdatedAt, now, interval) {
+		if onlyDue && !subscriptionDue(sub.UpdatedAt, now, sub.RefreshMinutes) {
 			continue
 		}
 		updated, err := s.refreshSubscription(sub.ID)
@@ -415,13 +403,16 @@ func (s *NodesService) RefreshSubscriptions(onlyDue bool) ([]SubscriptionRefresh
 // new address is fetched immediately and the node pool is merged from it, so
 // an edited subscription takes effect without a separate refresh. A failed
 // fetch keeps the old URL and returns the fetch error.
-func (s *NodesService) UpdateSubscription(id, name, rawURL, userAgent string, useProxy, enabled bool) error {
+func (s *NodesService) UpdateSubscription(id, name, rawURL, userAgent string, useProxy, enabled bool, refreshMinutes int) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("订阅 ID 不能为空")
 	}
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
 		return errors.New("订阅地址不能为空")
+	}
+	if refreshMinutes < 0 {
+		return errors.New("自动刷新间隔不能小于 0")
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -436,17 +427,17 @@ func (s *NodesService) UpdateSubscription(id, name, rawURL, userAgent string, us
 		return fmt.Errorf("订阅 %q 不存在：%w", id, err)
 	}
 	if oldURL != rawURL {
-		if _, err := s.addOrUpdateSubscription(context.Background(), id, name, rawURL, userAgent, useProxy); err != nil {
+		if _, err := s.addOrUpdateSubscription(context.Background(), id, name, rawURL, userAgent, useProxy, refreshMinutes); err != nil {
 			return err
 		}
-		if _, err := st.DB().Exec(`UPDATE subscriptions SET enabled=? WHERE id=?`, boolInt(enabled), id); err != nil {
+		if _, err := st.DB().Exec(`UPDATE subscriptions SET enabled=?, refresh_minutes=? WHERE id=?`, boolInt(enabled), refreshMinutes, id); err != nil {
 			return err
 		}
 		s.reloadAfterNodeChange()
 		return nil
 	}
-	res, err := st.DB().Exec(`UPDATE subscriptions SET name=?, user_agent=?, use_proxy=?, enabled=? WHERE id=?`,
-		name, strings.TrimSpace(userAgent), boolInt(useProxy), boolInt(enabled), id)
+	res, err := st.DB().Exec(`UPDATE subscriptions SET name=?, user_agent=?, use_proxy=?, enabled=?, refresh_minutes=? WHERE id=?`,
+		name, strings.TrimSpace(userAgent), boolInt(useProxy), boolInt(enabled), refreshMinutes, id)
 	if err != nil {
 		return err
 	}
@@ -482,9 +473,12 @@ func (s *NodesService) reloadAfterNodeChange() {
 	s.core.requestReload()
 }
 
-func (s *NodesService) addOrUpdateSubscription(ctx context.Context, id, name, rawURL, userAgent string, useProxy bool) (Subscription, error) {
+func (s *NodesService) addOrUpdateSubscription(ctx context.Context, id, name, rawURL, userAgent string, useProxy bool, refreshMinutes int) (Subscription, error) {
 	if strings.TrimSpace(rawURL) == "" {
 		return Subscription{}, errors.New("订阅地址不能为空")
+	}
+	if refreshMinutes < 0 {
+		return Subscription{}, errors.New("自动刷新间隔不能小于 0")
 	}
 	if name == "" {
 		name = "订阅"
@@ -529,14 +523,14 @@ func (s *NodesService) addOrUpdateSubscription(ctx context.Context, id, name, ra
 	now := time.Now().Unix()
 	if id == "" {
 		id = newID("sub")
-		_, err = st.DB().Exec(`INSERT INTO subscriptions(id,name,url,enabled,user_agent,use_proxy,info,updated_at,last_error) VALUES(?,?,?,?,?,?,?,?,'')`,
-			id, name, rawURL, 1, resolvedUA, boolInt(useProxy), mustJSON(info), now)
+		_, err = st.DB().Exec(`INSERT INTO subscriptions(id,name,url,enabled,user_agent,use_proxy,refresh_minutes,info,updated_at,last_error) VALUES(?,?,?,?,?,?,?,?,?,'')`,
+			id, name, rawURL, 1, resolvedUA, boolInt(useProxy), refreshMinutes, mustJSON(info), now)
 		if err != nil {
 			return Subscription{}, err
 		}
 	} else {
-		_, err = st.DB().Exec(`UPDATE subscriptions SET name=?, url=?, user_agent=?, use_proxy=?, info=?, updated_at=?, last_error='' WHERE id=?`,
-			name, rawURL, resolvedUA, boolInt(useProxy), mustJSON(info), now, id)
+		_, err = st.DB().Exec(`UPDATE subscriptions SET name=?, url=?, user_agent=?, use_proxy=?, refresh_minutes=?, info=?, updated_at=?, last_error='' WHERE id=?`,
+			name, rawURL, resolvedUA, boolInt(useProxy), refreshMinutes, mustJSON(info), now, id)
 		if err != nil {
 			return Subscription{}, err
 		}

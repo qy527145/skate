@@ -42,13 +42,10 @@ func (c *Core) stopBackground() {
 }
 
 // autoRefreshSubscriptions refreshes subscriptions that are due according to
-// the subscriptionRefreshMinutes setting. It is a no-op when the interval is
-// zero (disabled).
+// each subscription's own RefreshMinutes interval. Subscriptions with interval
+// zero (or disabled) are skipped by RefreshSubscriptions.
 func (c *Core) autoRefreshSubscriptions() {
 	svc := NewNodesService(c)
-	if svc.refreshIntervalMinutes() <= 0 {
-		return
-	}
 	results, err := svc.RefreshSubscriptions(true)
 	if err != nil {
 		if c.logs != nil {

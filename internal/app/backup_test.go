@@ -25,7 +25,7 @@ func TestBackupExportImportRoundTrip(t *testing.T) {
 		w.Write([]byte(twoLinks))
 	}))
 	defer srv.Close()
-	sub, err := nodesSvc.AddSubscription("备份订阅", srv.URL, "ua-test", false)
+	sub, err := nodesSvc.AddSubscription("备份订阅", srv.URL, "ua-test", false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

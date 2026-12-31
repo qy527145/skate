@@ -556,6 +556,7 @@ export interface RuleSetSource {
   format?: string;
   note?: string;
   detectedFormat?: string;
+  downloaded?: boolean;
 }
 
 /** RuleSuggestion is a prefilled condition derived from the user's input. */
@@ -735,6 +736,11 @@ export interface Subscription {
   enabled: boolean;
   userAgent: string;
   useProxy: boolean;
+  /**
+   * RefreshMinutes is the per-subscription automatic refresh interval in
+   * minutes; 0 disables scheduled refreshes for this subscription.
+   */
+  refreshMinutes: number;
   info: SubscriptionInfo;
   updatedAt: number;
   lastError: string;
@@ -904,7 +910,7 @@ export const NodesService = {
    * AddSubscription fetches the URL, parses it and saves the subscription and
    * its nodes after a successful parse.
    */
-  addSubscription: bind<[string, string, string, boolean], Subscription>("NodesService.AddSubscription", (name: string, rawURL: string, userAgent: string, useProxy: boolean) => [name, rawURL, userAgent, useProxy]),
+  addSubscription: bind<[string, string, string, boolean, number], Subscription>("NodesService.AddSubscription", (name: string, rawURL: string, userAgent: string, useProxy: boolean, refreshMinutes: number) => [name, rawURL, userAgent, useProxy, refreshMinutes]),
   /**
    * CloneNode duplicates a stored node as a standalone manual node so it can be
    * edited, enabled or routed independently of the original. The clone gets a
@@ -943,7 +949,8 @@ export const NodesService = {
   refreshSubscription: bind<[string], Subscription>("NodesService.RefreshSubscription", (id: string) => [id]),
   /**
    * RefreshSubscriptions refreshes enabled subscriptions. When onlyDue is true
-   * it refreshes only those due under the subscriptionRefreshMinutes setting.
+   * it refreshes only those due under each subscription's own RefreshMinutes
+   * interval (0 disables scheduled refreshes for that subscription).
    */
   refreshSubscriptions: bind<[boolean], SubscriptionRefreshResult[]>("NodesService.RefreshSubscriptions", (onlyDue: boolean) => [onlyDue]),
   /**
@@ -982,7 +989,7 @@ export const NodesService = {
    * an edited subscription takes effect without a separate refresh. A failed
    * fetch keeps the old URL and returns the fetch error.
    */
-  updateSubscription: bind<[string, string, string, string, boolean, boolean], void>("NodesService.UpdateSubscription", (id: string, name: string, rawURL: string, userAgent: string, useProxy: boolean, enabled: boolean) => [id, name, rawURL, userAgent, useProxy, enabled]),
+  updateSubscription: bind<[string, string, string, string, boolean, boolean, number], void>("NodesService.UpdateSubscription", (id: string, name: string, rawURL: string, userAgent: string, useProxy: boolean, enabled: boolean, refreshMinutes: number) => [id, name, rawURL, userAgent, useProxy, enabled, refreshMinutes]),
 } as const;
 
 /**

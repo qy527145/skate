@@ -189,6 +189,7 @@ export function Nodes() {
   const [editUA, setEditUA] = useState("");
   const [editUseProxy, setEditUseProxy] = useState(false);
   const [editEnabled, setEditEnabled] = useState(true);
+  const [editRefreshMinutes, setEditRefreshMinutes] = useState("0");
   const [editSubError, setEditSubError] = useState<string | null>(null);
   const [savingSub, setSavingSub] = useState(false);
   const [selecting, setSelecting] = useState(false);
@@ -517,6 +518,7 @@ export function Nodes() {
     setEditUA(sub.userAgent ?? "");
     setEditUseProxy(!!sub.useProxy);
     setEditEnabled(sub.enabled !== false);
+    setEditRefreshMinutes(String(sub.refreshMinutes ?? 0));
     setEditSubError(null);
   };
 
@@ -527,10 +529,23 @@ export function Nodes() {
       setEditSubError(t("订阅地址不能为空"));
       return;
     }
+    const refreshMinutes = Number(editRefreshMinutes.trim() || "0");
+    if (!Number.isInteger(refreshMinutes) || refreshMinutes < 0) {
+      setEditSubError(t("自动刷新间隔需为不小于 0 的整数。"));
+      return;
+    }
     setSavingSub(true);
     setEditSubError(null);
     try {
-      await NodesService.updateSubscription(editSub.id, editName, url, editUA, editUseProxy, editEnabled);
+      await NodesService.updateSubscription(
+        editSub.id,
+        editName,
+        url,
+        editUA,
+        editUseProxy,
+        editEnabled,
+        refreshMinutes,
+      );
       await reload();
       setEditSub(null);
       setNotice(url !== editSub.url ? t("订阅地址已更新，节点已刷新") : t("订阅设置已更新"));
@@ -752,6 +767,9 @@ export function Nodes() {
                           {sub.nodeCount} {t("个节点")}
                         </Badge>
                         {sub.useProxy && <Badge tone="accent">{t("经代理拉取")}</Badge>}
+                        {sub.enabled !== false && (sub.refreshMinutes ?? 0) > 0 && (
+                          <Badge>{t("每 {n} 分钟更新", { n: sub.refreshMinutes })}</Badge>
+                        )}
                         {sub.enabled === false && <Badge>{t("已停用")}</Badge>}
                       </div>
                       <p className="mt-1 truncate font-mono text-[11px] text-faint">{sub.url}</p>
@@ -1342,6 +1360,22 @@ export function Nodes() {
                   <p className="mt-0.5 text-[11px] text-muted">{t("启用后参与定时刷新与一键更新。")}</p>
                 </div>
                 <Toggle checked={editEnabled} onChange={() => setEditEnabled((v) => !v)} label={t("自动刷新")} />
+              </div>
+              <div className="flex items-center justify-between gap-3 py-3">
+                <div>
+                  <div className="text-[13px] font-medium text-fg">{t("自动更新频率")}</div>
+                  <p className="mt-0.5 text-[11px] text-muted">{t("每隔多少分钟检查并刷新一次该订阅，0 表示不自动更新。")}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <input
+                    value={editRefreshMinutes}
+                    inputMode="numeric"
+                    aria-label={t("自动更新频率（分钟）")}
+                    onChange={(e) => setEditRefreshMinutes(e.target.value)}
+                    className={cn(inputCls, "w-20 text-right font-mono tabular-nums")}
+                  />
+                  <span className="text-[11px] text-muted">{t("分钟")}</span>
+                </div>
               </div>
             </div>
           </form>

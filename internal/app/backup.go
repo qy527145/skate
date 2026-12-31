@@ -53,12 +53,13 @@ type BackupStrategy struct {
 
 // BackupSubscription is one subscription source without its fetched info.
 type BackupSubscription struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	URL       string `json:"url"`
-	Enabled   bool   `json:"enabled"`
-	UserAgent string `json:"userAgent"`
-	UseProxy  bool   `json:"useProxy"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	URL            string `json:"url"`
+	Enabled        bool   `json:"enabled"`
+	UserAgent      string `json:"userAgent"`
+	UseProxy       bool   `json:"useProxy"`
+	RefreshMinutes int    `json:"refreshMinutes,omitempty"`
 }
 
 // BackupNode is one stored node including its full protocol data.
@@ -213,14 +214,14 @@ func (s *DataService) Export(includeNodes bool) (string, error) {
 	}
 
 	if includeNodes {
-		subRows, err := st.DB().Query(`SELECT id, name, url, enabled, user_agent, use_proxy FROM subscriptions ORDER BY id`)
+		subRows, err := st.DB().Query(`SELECT id, name, url, enabled, user_agent, use_proxy, refresh_minutes FROM subscriptions ORDER BY id`)
 		if err != nil {
 			return "", err
 		}
 		for subRows.Next() {
 			var sub BackupSubscription
 			var enabled, useProxy int
-			if err := subRows.Scan(&sub.ID, &sub.Name, &sub.URL, &enabled, &sub.UserAgent, &useProxy); err != nil {
+			if err := subRows.Scan(&sub.ID, &sub.Name, &sub.URL, &enabled, &sub.UserAgent, &useProxy, &sub.RefreshMinutes); err != nil {
 				subRows.Close()
 				return "", err
 			}
@@ -417,10 +418,13 @@ func (s *DataService) Import(payload string) (ImportResult, error) {
 		if sub.ID == "" {
 			continue
 		}
-		if _, err := tx.Exec(`INSERT INTO subscriptions(id,name,url,enabled,user_agent,use_proxy,info,updated_at,last_error)
-			VALUES(?,?,?,?,?,?,'{}',0,'')
-			ON CONFLICT(id) DO UPDATE SET name=excluded.name, url=excluded.url, enabled=excluded.enabled, user_agent=excluded.user_agent, use_proxy=excluded.use_proxy`,
-			sub.ID, sub.Name, sub.URL, boolInt(sub.Enabled), sub.UserAgent, boolInt(sub.UseProxy)); err != nil {
+		if sub.RefreshMinutes < 0 {
+			sub.RefreshMinutes = 0
+		}
+		if _, err := tx.Exec(`INSERT INTO subscriptions(id,name,url,enabled,user_agent,use_proxy,refresh_minutes,info,updated_at,last_error)
+			VALUES(?,?,?,?,?,?,?,'{}',0,'')
+			ON CONFLICT(id) DO UPDATE SET name=excluded.name, url=excluded.url, enabled=excluded.enabled, user_agent=excluded.user_agent, use_proxy=excluded.use_proxy, refresh_minutes=excluded.refresh_minutes`,
+			sub.ID, sub.Name, sub.URL, boolInt(sub.Enabled), sub.UserAgent, boolInt(sub.UseProxy), sub.RefreshMinutes); err != nil {
 			return ImportResult{}, err
 		}
 		res.Subscriptions++

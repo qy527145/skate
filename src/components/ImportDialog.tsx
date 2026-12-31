@@ -60,6 +60,7 @@ export function ImportDialog({
   const [subUrl, setSubUrl] = useState("");
   const [ua, setUa] = useState("");
   const [useProxy, setUseProxy] = useState(false);
+  const [refreshMinutes, setRefreshMinutes] = useState("0");
   const [links, setLinks] = useState("");
   const [manual, setManual] = useState<NodeFormValues>(() => emptyNodeForm());
   const [preview, setPreview] = useState<PreviewResult | null>(null);
@@ -96,12 +97,17 @@ export function ImportDialog({
   };
 
   const save = async () => {
+    const minutes = Number(refreshMinutes.trim() || "0");
+    if (tab === "subscription" && (!Number.isInteger(minutes) || minutes < 0)) {
+      setError(t("自动刷新间隔需为不小于 0 的整数。"));
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       if (tab === "subscription") {
         const effectiveUA = preview?.userAgent || ua.trim();
-        await NodesService.addSubscription(subName.trim() || t("订阅"), subUrl.trim(), effectiveUA, useProxy);
+        await NodesService.addSubscription(subName.trim() || t("订阅"), subUrl.trim(), effectiveUA, useProxy, minutes);
       } else if (tab === "manual") {
         await NodesService.addNode(nodeFormToAddRequest(manual));
       } else {
@@ -193,6 +199,14 @@ export function ImportDialog({
               }}
             />
           </div>
+          <Field label={t("自动更新频率（分钟，0 表示关闭）")} hint={t("导入后每隔多少分钟自动刷新一次该订阅。")}>
+            <input
+              value={refreshMinutes}
+              inputMode="numeric"
+              onChange={(e) => setRefreshMinutes(e.target.value)}
+              className={cn(inputCls, "w-28 font-mono tabular-nums")}
+            />
+          </Field>
           <label className="flex items-center gap-2 text-[12px] text-muted">
             <input
               type="checkbox"
