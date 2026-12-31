@@ -1,6 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
-import { useRuntime } from "../stores/useRuntime";
-import { AppService, DiagnosticsService, type DiagnosticCheck, type DiagnosticsReport } from "../mygo";
+import { useEffect } from "react";
+import { AppService, DiagnosticsService, type DiagnosticCheck } from "../mygo";
+import {
+  ensureDiagnostics,
+  fixDiagnostic,
+  runDiagnostics,
+  setDiagnosticsError,
+  setDiagnosticsNotice,
+  useDiagnosticsStore,
+} from "../stores/diagnostics";
 import { Card, PageHeader } from "../components/Card";
 import { Icon, type IconName } from "../components/Icon";
 import { Alert, Badge, Spinner, cn, primaryBtnCls, smallBtnCls, smBtn, type Tone } from "../components/ui";
@@ -75,53 +82,22 @@ function CheckCard({
 
 export function Diagnostics() {
   useT();
-  const runtime = useRuntime();
-  const [report, setReport] = useState<DiagnosticsReport | null>(null);
-  const [running, setRunning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [fixingId, setFixingId] = useState<string | null>(null);
-
-  const { refresh } = runtime;
-  const run = useCallback(async () => {
-    setRunning(true);
-    setError(null);
-    try {
-      const rep = await DiagnosticsService.run();
-      setReport(rep);
-      await refresh();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setRunning(false);
-    }
-  }, [refresh]);
+  const report = useDiagnosticsStore((s) => s.report);
+  const running = useDiagnosticsStore((s) => s.running);
+  const error = useDiagnosticsStore((s) => s.error);
+  const notice = useDiagnosticsStore((s) => s.notice);
+  const fixingId = useDiagnosticsStore((s) => s.fixingId);
 
   useEffect(() => {
-    void run();
-    // Only on first mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    ensureDiagnostics();
   }, []);
 
-  const fix = async (id: string) => {
-    setFixingId(id);
-    setError(null);
-    setNotice(null);
-    try {
-      const rep = await DiagnosticsService.fix(id);
-      setReport(rep);
-      setNotice(t("修复完成，已重新检测"));
-      await refresh();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setFixingId(null);
-    }
-  };
+  const run = runDiagnostics;
+  const fix = (id: string) => void fixDiagnostic(id);
 
   const exportReport = async () => {
-    setError(null);
-    setNotice(null);
+    setDiagnosticsError(null);
+    setDiagnosticsNotice(null);
     try {
       const info = await AppService.info().catch(() => null);
       if (info?.mode === "server" && report) {
@@ -135,13 +111,13 @@ export function Diagnostics() {
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        setNotice(t("已导出到 {path}", { path: filename }));
+        setDiagnosticsNotice(t("已导出到 {path}", { path: filename }));
       } else {
         const path = await DiagnosticsService.exportFile();
-        if (path) setNotice(t("已导出到 {path}", { path }));
+        if (path) setDiagnosticsNotice(t("已导出到 {path}", { path }));
       }
     } catch (e) {
-      setError(errorMessage(e));
+      setDiagnosticsError(errorMessage(e));
     }
   };
 
@@ -149,9 +125,9 @@ export function Diagnostics() {
     if (!report) return;
     try {
       await navigator.clipboard.writeText(report.text);
-      setNotice(t("已复制诊断报告"));
+      setDiagnosticsNotice(t("已复制诊断报告"));
     } catch (e) {
-      setError(errorMessage(e));
+      setDiagnosticsError(errorMessage(e));
     }
   };
 
@@ -185,14 +161,14 @@ export function Diagnostics() {
 
       {error && (
         <div className="mb-4">
-          <Alert tone="danger" onDismiss={() => setError(null)} dismissLabel={t("关闭")}>
+          <Alert tone="danger" onDismiss={() => setDiagnosticsError(null)} dismissLabel={t("关闭")}>
             {error}
           </Alert>
         </div>
       )}
       {notice && !error && (
         <div className="mb-4">
-          <Alert tone="ok" onDismiss={() => setNotice(null)} dismissLabel={t("关闭")}>
+          <Alert tone="ok" onDismiss={() => setDiagnosticsNotice(null)} dismissLabel={t("关闭")}>
             {notice}
           </Alert>
         </div>
@@ -221,7 +197,7 @@ export function Diagnostics() {
         ) : (
           <ul className="space-y-2.5">
             {checks.map((c) => (
-              <CheckCard key={c.id} check={c} onFix={(id) => void fix(id)} fixing={fixingId === c.id} />
+              <CheckCard key={c.id} check={c} onFix={fix} fixing={fixingId === c.id} />
             ))}
           </ul>
         )}
