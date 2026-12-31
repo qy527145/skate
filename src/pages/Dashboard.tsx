@@ -19,6 +19,7 @@ import {
 import { Channel } from "../lib/rpc";
 import { Card, PageHeader } from "../components/Card";
 import { Modal } from "../components/Modal";
+import { RuleTestPanel, insertRuleAt, type AddRulePayload } from "../components/RuleTestPanel";
 import { SearchPicker } from "../components/Popover";
 import { Toggle } from "../components/Toggle";
 import { Icon } from "../components/Icon";
@@ -38,6 +39,7 @@ import type { PageId } from "../components/Sidebar";
 import { useRuntime } from "../stores/useRuntime";
 import { errorMessage, formatBytes, formatRate } from "../lib/format";
 import { primaryDelay } from "../lib/latency";
+import type { GroupRef } from "../lib/strategy";
 import { t, useT } from "../lib/i18n";
 
 const GROUP_TYPE_LABEL: Record<string, string> = {
@@ -377,6 +379,8 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
   const [subBusy, setSubBusy] = useState(false);
   const [lanBusy, setLanBusy] = useState(false);
   const [actionNotice, setActionNotice] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [strategyDetail, setStrategyDetail] = useState<StrategyDetail | null>(null);
+  const [groupRefs, setGroupRefs] = useState<GroupRef[]>([]);
 
   useEffect(() => {
     const chans = testChansRef.current;
@@ -426,6 +430,66 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
     () => strategies.find((s) => s.id === strategy) ?? null,
     [strategies, strategy],
   );
+  const loadStrategyDetail = useCallback(async (id: string) => {
+    if (!id) {
+      setStrategyDetail(null);
+      return;
+    }
+    try {
+      setStrategyDetail(await StrategiesService.get(id));
+    } catch {
+      setStrategyDetail(null);
+    }
+  }, []);
+  useEffect(() => {
+    void loadStrategyDetail(activeStrategy);
+  }, [activeStrategy, loadStrategyDetail]);
+  useEffect(() => {
+    GroupsService.list()
+      .then(setGroupRefs)
+      .catch(() => {});
+  }, []);
+  const addRuleFromDashboard = useCallback(
+    async (payload: AddRulePayload): Promise<string | null> => {
+      const detail = strategyDetail;
+      if (!detail) return t("当前没有可用的路由策略");
+      try {
+        let targetID = detail.strategy.id;
+        let base = detail.strategy;
+        if (payload.copyBuiltin) {
+          const cp = await StrategiesService.copy(base.id);
+          targetID = cp.strategy.id;
+          base = {
+            ...base,
+            id: cp.strategy.id,
+            name: cp.strategy.name,
+            builtin: false,
+            basedOn: cp.strategy.basedOn || base.id,
+          };
+        }
+        const next = insertRuleAt(base, payload.rule, payload.position, payload.hitRuleIndex);
+        const res = await StrategiesService.save(next);
+        if (!res.ok) {
+          if (payload.copyBuiltin) await StrategiesService.delete(targetID).catch(() => {});
+          return res.error ?? t("保存失败，请检查路由策略内容");
+        }
+        if (payload.copyBuiltin) {
+          await runtime.setStrategy(targetID);
+          setActionNotice({ tone: "ok", text: t("已复制为「{name}」并添加规则", { name: res.detail.strategy.name }) });
+        } else {
+          setActionNotice({ tone: "ok", text: t("已添加规则并保存到「{name}」", { name: res.detail.strategy.name }) });
+        }
+        await loadStrategies();
+        await loadStrategyDetail(targetID);
+        await runtime.refresh();
+        return null;
+      } catch (e) {
+        return errorMessage(e);
+      }
+    },
+    [strategyDetail, runtime, loadStrategies, loadStrategyDetail],
+  );
+
   const running = status?.running ?? false;
   const sysSupported = status?.systemProxySupported ?? false;
   const sysChecked = running ? (status?.systemProxy ?? false) : prefLoaded && prefSystemProxy;
@@ -888,6 +952,27 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                     )}
                   </div>
                 </div>
+
+                {strategyDetail ? (
+                  <RuleTestPanel
+                    key={strategyDetail.strategy.id}
+                    strategy={strategyDetail.strategy}
+                    groups={groupRefs}
+                    strategyID={strategyDetail.strategy.id}
+                    strategyName={strategyDetail.strategy.name}
+                    builtin={!!strategyDetail.strategy.builtin}
+                    validation={strategyDetail.validation}
+                    onAddRule={addRuleFromDashboard}
+                    title={t("路由测试")}
+                    description={t("输入域名、网址、IP 或 IP:端口，快速查看当前路由策略会命中哪条规则、走哪个出口；结果不对可直接添加为规则。")}
+                    className="shadow-none"
+                  />
+                ) : (
+                  <div className="rounded-xl border border-dashed border-line bg-panel-2/20 px-4 py-5 text-center text-[12px] text-muted">
+                    <Spinner className="mr-1.5 inline size-3.5" />
+                    {t("正在加载当前路由策略…")}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-col justify-center gap-0.5 rounded-xl border border-line bg-bg/50 p-1.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)]">

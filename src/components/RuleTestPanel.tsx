@@ -679,6 +679,9 @@ export function RuleTestPanel({
   builtin,
   validation,
   onAddRule,
+  title,
+  description,
+  className,
 }: {
   strategy: Strategy;
   groups: GroupRef[];
@@ -687,6 +690,9 @@ export function RuleTestPanel({
   builtin: boolean;
   validation: Validation | null;
   onAddRule: (payload: AddRulePayload) => Promise<string | null>;
+  title?: string;
+  description?: string;
+  className?: string;
 }) {
 
   const [input, setInput] = useState("");
@@ -756,7 +762,12 @@ export function RuleTestPanel({
   const enabledTotal = result?.evaluation.enabledTotal ?? 0;
 
   return (
-    <section className="card-surface relative min-w-0 rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
+    <section
+      className={cn(
+        "card-surface relative min-w-0 rounded-[var(--radius-card)] border border-line bg-panel shadow-card",
+        className,
+      )}
+    >
       <div className="p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -764,9 +775,10 @@ export function RuleTestPanel({
               <Icon name="terminal" className="size-4" />
             </span>
             <div>
-              <h2 className="text-[14px] font-semibold tracking-tight text-fg">{t("规则测试")}</h2>
+              <h2 className="text-[14px] font-semibold tracking-tight text-fg">{title ?? t("规则测试")}</h2>
               <p className="mt-0.5 text-[12px] leading-relaxed text-muted">
-                {t("输入域名、网址、IP 或 IP:端口，立即查看当前编辑中的路由策略会命中哪条规则、走哪个出口。")}
+                {description ??
+                  t("输入域名、网址、IP 或 IP:端口，立即查看当前编辑中的路由策略会命中哪条规则、走哪个出口。")}
               </p>
             </div>
           </div>
