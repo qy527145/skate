@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { RuleSetService, SettingsService, type RuleSet } from "../mygo";
+import { RuleSetService, SettingsService, type RuleSet, type RuleSetSource } from "../mygo";
 import { Card, PageHeader } from "../components/Card";
 import { ContextMenu, type MenuAction } from "../components/ContextMenu";
 import { Modal } from "../components/Modal";
@@ -21,12 +21,18 @@ import {
 import { errorMessage } from "../lib/format";
 import { t, useT } from "../lib/i18n";
 
+type SourceType = "manual" | "remote" | "local";
+
 interface RuleSetForm {
   id: string;
   name: string;
   kind: "domain" | "ipcidr";
   description: string;
+  sourceType: SourceType;
   url: string;
+  sourcePath: string;
+  sourceFormat: string;
+  sourceNote: string;
   entries: string;
   builtin: boolean;
 }
@@ -36,10 +42,52 @@ const EMPTY_FORM: RuleSetForm = {
   name: "",
   kind: "domain",
   description: "",
+  sourceType: "manual",
   url: "",
+  sourcePath: "",
+  sourceFormat: "auto",
+  sourceNote: "",
   entries: "",
   builtin: false,
 };
+
+const FORMAT_OPTIONS: [string, string][] = [
+  ["auto", "自动识别"],
+  ["mihomo", "Mihomo rule-provider YAML（payload）"],
+  ["clash", "Clash 规则（DOMAIN-SUFFIX,example.com）"],
+  ["gfwlist", "gfwlist.txt（Base64）"],
+  ["autoproxy", "AutoProxy 规则（||example.com）"],
+  ["switchy", "SwitchyOmega / Zero Omega 规则"],
+  ["plain", "纯域名 / IP 列表"],
+];
+
+function sourceOf(rs: RuleSet): RuleSetSource {
+  if (rs.source?.type) return rs.source;
+  if (rs.builtin) return { type: "builtin" };
+  if (rs.url) return { type: "remote", url: rs.url, format: "auto" };
+  return { type: "manual", format: "auto" };
+}
+
+function sourceLabel(type: string) {
+  switch (type) {
+    case "builtin":
+      return "内置";
+    case "remote":
+      return "远程";
+    case "local":
+      return "本地";
+    default:
+      return "手动";
+  }
+}
+
+function formatLabel(format?: string, detected?: string) {
+  const label = (f: string) => FORMAT_OPTIONS.find(([v]) => v === f)?.[1] ?? f;
+  if (!format || format === "auto") {
+    return detected ? `自动识别为 ${label(detected)}` : "";
+  }
+  return label(format);
+}
 
 function formatTime(unixSeconds?: number) {
   if (!unixSeconds) return "";
@@ -77,7 +125,8 @@ export function RuleSets() {
   }, [load]);
 
   const builtinCount = useMemo(() => (list ?? []).filter((r) => r.builtin).length, [list]);
-  const remoteCount = useMemo(() => (list ?? []).filter((r) => !!r.url).length, [list]);
+  const remoteCount = useMemo(() => (list ?? []).filter((r) => sourceOf(r).type === "remote").length, [list]);
+  const localCount = useMemo(() => (list ?? []).filter((r) => sourceOf(r).type === "local").length, [list]);
 
   const toggleEnabled = async (rs: RuleSet) => {
     setError(null);
@@ -150,12 +199,17 @@ export function RuleSets() {
   };
 
   const openEdit = (rs: RuleSet) => {
+    const src = sourceOf(rs);
     setForm({
       id: rs.id,
       name: rs.name,
       kind: rs.kind === "ipcidr" ? "ipcidr" : "domain",
       description: rs.description ?? "",
-      url: rs.url ?? "",
+      sourceType: src.type === "remote" ? "remote" : src.type === "local" ? "local" : "manual",
+      url: src.url ?? rs.url ?? "",
+      sourcePath: src.path ?? "",
+      sourceFormat: src.format || "auto",
+      sourceNote: src.note ?? "",
       entries: (rs.entries ?? []).join("\n"),
       builtin: rs.builtin,
     });
@@ -175,13 +229,21 @@ export function RuleSets() {
         .split(/\r?\n/)
         .map((l) => l.trim())
         .filter(Boolean);
+      const source: RuleSetSource = {
+        type: form.sourceType,
+        url: form.sourceType === "remote" ? form.url.trim() : "",
+        path: form.sourceType === "local" ? form.sourcePath.trim() : "",
+        format: form.sourceType === "manual" ? "auto" : form.sourceFormat || "auto",
+        note: form.sourceNote.trim(),
+      };
       const saved = await RuleSetService.save({
         id: form.id,
         name: form.name.trim(),
         kind: form.kind,
         description: form.description.trim(),
         builtin: false,
-        url: form.url.trim(),
+        url: source.type === "remote" ? source.url : "",
+        source,
         entries,
         enabled: true,
       });
@@ -223,7 +285,8 @@ export function RuleSets() {
         onSelect: () => setPreview(rs),
       },
     ];
-    if (rs.url) {
+    const srcType = sourceOf(rs).type;
+    if (srcType === "remote" || srcType === "local") {
       items.push({
         id: "refresh",
         label: t("刷新"),
@@ -265,7 +328,7 @@ export function RuleSets() {
       <PageHeader
         icon={<Icon name="layers" className="size-4" />}
         title={t("规则集")}
-        subtitle={t("把一长串域名或 IP 段整理成可复用的规则集：在路由策略规则中选「自定义规则集」即可引用，可手动编辑，也可订阅 Clash 兼容的远程规则列表。")}
+        subtitle={t("把一长串域名或 IP 段整理成可复用的规则集：在路由策略规则中选「自定义规则集」即可引用。每条规则集都会标明来源（内置预设 / 远程 URL / 本地文件 / 手动维护），远程与本地来源支持 Mihomo、Clash、gfwlist、AutoProxy、SwitchyOmega 等格式并自动识别。")}
         actions={
           <>
             <button type="button" disabled={refreshingAll} onClick={() => void refreshAll()} className={smallBtnCls}>
@@ -298,7 +361,7 @@ export function RuleSets() {
       <Card
         icon={<Icon name="clock" className="size-4" />}
         title={t("远程规则集自动刷新")}
-        subtitle={t("按间隔检查带 URL 的规则集是否到期，到期后重新下载并热加载内核。0 表示关闭。")}
+        subtitle={t("按间隔检查远程 URL 规则集是否到期，到期后重新下载并热加载内核。本地文件可用「重新读取」手动刷新。0 表示关闭。")}
         actions={
           <button type="button" disabled={savingRefresh} onClick={() => void saveRefresh()} className={smallBtnCls}>
             {savingRefresh ? <Spinner className="size-3.5" /> : <Icon name="check" className="size-3.5" />}
@@ -316,7 +379,11 @@ export function RuleSets() {
           />
           <span className="text-[12px] text-muted">{t("分钟（0 表示关闭）")}</span>
           <span className="ml-auto text-[12px] text-faint">
-            {t("{builtin} 个内置 · {remote} 个远程", { builtin: builtinCount, remote: remoteCount })}
+            {t("{builtin} 个内置 · {remote} 个远程 · {local} 个本地", {
+              builtin: builtinCount,
+              remote: remoteCount,
+              local: localCount,
+            })}
           </span>
         </div>
       </Card>
@@ -348,8 +415,21 @@ export function RuleSets() {
                     <Badge tone={rs.kind === "ipcidr" ? "warn" : "cyan"}>
                       {rs.kind === "ipcidr" ? t("IP 段") : t("域名")}
                     </Badge>
-                    {rs.builtin && <Badge tone="neutral">{t("内置")}</Badge>}
-                    {rs.url && <Badge tone="accent">{t("远程")}</Badge>}
+                    {rs.builtin ? (
+                      <Badge tone="neutral">{t("内置")}</Badge>
+                    ) : (
+                      <Badge
+                        tone={
+                          sourceOf(rs).type === "remote"
+                            ? "accent"
+                            : sourceOf(rs).type === "local"
+                              ? "warn"
+                              : "neutral"
+                        }
+                      >
+                        {t(sourceLabel(sourceOf(rs).type))}
+                      </Badge>
+                    )}
                     {!rs.enabled && <Badge tone="neutral">{t("已停用")}</Badge>}
                     <span className="font-mono text-[11px] text-faint">
                       {t("{n} 条", { n: rs.entryCount ?? 0 })}
@@ -360,13 +440,30 @@ export function RuleSets() {
                   )}
                   <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-faint">
                     <span className="font-mono">{rs.id}</span>
-                    {rs.url && (
-                      <span className="min-w-0 max-w-full truncate font-mono" title={rs.url}>
-                        {rs.url}
+                    {sourceOf(rs).type === "remote" && sourceOf(rs).url && (
+                      <span className="min-w-0 max-w-full truncate font-mono" title={sourceOf(rs).url}>
+                        {t("来源：")}
+                        {sourceOf(rs).url}
                       </span>
+                    )}
+                    {sourceOf(rs).type === "local" && sourceOf(rs).path && (
+                      <span className="min-w-0 max-w-full truncate font-mono" title={sourceOf(rs).path}>
+                        {t("来源：")}
+                        {sourceOf(rs).path}
+                      </span>
+                    )}
+                    {sourceOf(rs).type === "builtin" && (
+                      <span>{sourceOf(rs).note || t("应用内置预设")}</span>
+                    )}
+                    {sourceOf(rs).type === "manual" && <span>{t("手动维护的条目")}</span>}
+                    {!rs.builtin && formatLabel(sourceOf(rs).format, sourceOf(rs).detectedFormat) && (
+                      <span>{formatLabel(sourceOf(rs).format, sourceOf(rs).detectedFormat)}</span>
                     )}
                     {rs.updatedAt ? <span>{t("更新于 {time}", { time: formatTime(rs.updatedAt) })}</span> : null}
                   </div>
+                  {sourceOf(rs).note && sourceOf(rs).type !== "builtin" && (
+                    <p className="mt-1 text-[11px] text-faint">{sourceOf(rs).note}</p>
+                  )}
                   {rs.lastError && (
                     <p className="mt-1.5 text-[12px] text-danger">{t("最近刷新失败：{error}", { error: rs.lastError })}</p>
                   )}
@@ -383,7 +480,7 @@ export function RuleSets() {
                   <button type="button" onClick={() => setPreview(rs)} className={cn(smallBtnCls, smBtn)}>
                     {t("查看")}
                   </button>
-                  {rs.url && (
+                  {(sourceOf(rs).type === "remote" || sourceOf(rs).type === "local") && (
                     <button
                       type="button"
                       disabled={busyId === rs.id}
@@ -391,7 +488,7 @@ export function RuleSets() {
                       className={cn(smallBtnCls, smBtn)}
                     >
                       {busyId === rs.id ? <Spinner className="size-3" /> : <Icon name="refresh" className="size-3" />}
-                      {t("刷新")}
+                      {sourceOf(rs).type === "local" ? t("重新读取") : t("刷新")}
                     </button>
                   )}
                   {!rs.builtin && (
@@ -482,15 +579,78 @@ export function RuleSets() {
                 className={inputCls}
               />
             </Field>
-            <Field
-              label={t("远程 URL（可选）")}
-              hint={t("填写后可从该地址下载并刷新列表，支持 Clash 规则格式（DOMAIN-SUFFIX,example.com）或纯域名/IP 列表。")}
-            >
+            <Field label={t("来源")} hint={t("规则集从哪里来：手动填写、远程 URL 订阅，或服务器本机上的文件。")}>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    ["manual", t("手动填写")],
+                    ["remote", t("远程 URL")],
+                    ["local", t("本地文件")],
+                  ] as const
+                ).map(([type, label]) => (
+                  <button
+                    key={type}
+                    type="button"
+                    aria-pressed={form.sourceType === type}
+                    onClick={() => setForm({ ...form, sourceType: type })}
+                    className={cn(
+                      "rounded-lg border px-3 py-1.5 text-[12px] font-medium transition-colors",
+                      form.sourceType === type
+                        ? "border-accent/50 bg-accent/10 text-accent"
+                        : "border-line-strong bg-panel-2/50 text-muted hover:text-fg",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </Field>
+            {form.sourceType === "remote" && (
+              <Field
+                label={t("远程 URL")}
+                hint={t("支持 Mihomo rule-provider YAML、Clash 规则、gfwlist.txt、AutoProxy、SwitchyOmega / Zero Omega 规则以及纯域名/IP 列表；格式选「自动识别」即可。")}
+              >
+                <input
+                  value={form.url}
+                  onChange={(e) => setForm({ ...form, url: e.target.value })}
+                  placeholder="https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/reject.txt"
+                  className={cn(inputCls, "font-mono text-[12px]")}
+                />
+              </Field>
+            )}
+            {form.sourceType === "local" && (
+              <Field
+                label={t("本地文件路径")}
+                hint={t("填写服务器运行环境可访问的绝对路径；点击「重新读取」时会重新解析该文件。")}
+              >
+                <input
+                  value={form.sourcePath}
+                  onChange={(e) => setForm({ ...form, sourcePath: e.target.value })}
+                  placeholder="/path/to/rules.yaml"
+                  className={cn(inputCls, "font-mono text-[12px]")}
+                />
+              </Field>
+            )}
+            {form.sourceType !== "manual" && (
+              <Field label={t("规则格式")} hint={t("不确定时保持「自动识别」。")}>
+                <select
+                  value={form.sourceFormat}
+                  onChange={(e) => setForm({ ...form, sourceFormat: e.target.value })}
+                  className={inputCls}
+                >
+                  {FORMAT_OPTIONS.map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {t(label)}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            <Field label={t("来源备注（可选）")} hint={t("说明这条规则集的上游来源，方便以后辨认，例如 Loyalsoldier/clash-rules reject。")}>
               <input
-                value={form.url}
-                onChange={(e) => setForm({ ...form, url: e.target.value })}
-                placeholder="https://example.com/rules.yaml"
-                className={cn(inputCls, "font-mono text-[12px]")}
+                value={form.sourceNote}
+                onChange={(e) => setForm({ ...form, sourceNote: e.target.value })}
+                className={inputCls}
               />
             </Field>
             <Field
@@ -501,8 +661,8 @@ export function RuleSets() {
               }
               hint={
                 form.kind === "ipcidr"
-                  ? t("例如 10.0.0.0/8、192.168.1.0/24；单个 IP 会自动补全为 /32。")
-                  : t("example.com 匹配该域名及子域名（后缀）；+.example.com 同样表示后缀；keyword:abc 匹配关键词；re:^ad\\. 匹配正则。留空且填写了 URL 时，保存后通过「刷新」拉取内容。")
+                  ? t("例如 10.0.0.0/8、192.168.1.0/24；单个 IP 会自动补全为 /32。选择远程 URL 或本地文件来源时可以留空，保存后刷新拉取。")
+                  : t("example.com 匹配该域名；+.example.com 匹配该域名及子域名；keyword:abc 匹配关键词；re:^ad\\. 匹配正则。选择远程 URL 或本地文件来源时可以留空，保存后刷新拉取。")
               }
             >
               <textarea
@@ -539,6 +699,30 @@ export function RuleSets() {
               <span className="font-mono text-[11px] text-faint">{t("{n} 条", { n: preview.entryCount ?? 0 })}</span>
             </div>
             {preview.description && <p className="text-[12px] leading-relaxed text-muted">{preview.description}</p>}
+            <div className="rounded-xl border border-line bg-panel-2/40 px-3 py-2 text-[12px] leading-relaxed text-muted">
+              <div>
+                <span className="text-faint">{t("来源：")}</span>
+                {sourceOf(preview).type === "remote"
+                  ? sourceOf(preview).url
+                  : sourceOf(preview).type === "local"
+                    ? sourceOf(preview).path
+                    : sourceOf(preview).type === "builtin"
+                      ? sourceOf(preview).note || t("应用内置预设")
+                      : t("手动维护的条目")}
+              </div>
+              {formatLabel(sourceOf(preview).format, sourceOf(preview).detectedFormat) && (
+                <div>
+                  <span className="text-faint">{t("格式：")}</span>
+                  {formatLabel(sourceOf(preview).format, sourceOf(preview).detectedFormat)}
+                </div>
+              )}
+              {sourceOf(preview).note && sourceOf(preview).type !== "builtin" && (
+                <div>
+                  <span className="text-faint">{t("备注：")}</span>
+                  {sourceOf(preview).note}
+                </div>
+              )}
+            </div>
             <pre className="max-h-[55vh] overflow-auto rounded-xl border border-line bg-bg/60 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all">
               {(preview.entries ?? []).join("\n") || t("（空）")}
             </pre>

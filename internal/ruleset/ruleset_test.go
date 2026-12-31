@@ -1,6 +1,7 @@
 package ruleset
 
 import (
+	"encoding/base64"
 	"net"
 	"strings"
 	"testing"
@@ -12,7 +13,7 @@ func TestNormalizeDomain(t *testing.T) {
 	if len(errs) > 0 {
 		t.Fatalf("errs = %v", errs)
 	}
-	want := []string{"example.com", "+.foo.com", "+.bar.com", "keyword:ad", "re:^x\\.", "domain-suffix,baz.com", "exact.com"}
+	want := []string{"example.com", "+.foo.com", "+.bar.com", "keyword:ad", "re:^x\\.", "+.baz.com", "exact.com"}
 	if strings.Join(clean, "|") != strings.Join(want, "|") {
 		t.Fatalf("clean = %v, want %v", clean, want)
 	}
@@ -123,5 +124,77 @@ func TestBuiltinPresetsParse(t *testing.T) {
 	ads := presets[0]
 	if !MatchDomain(ads.ID, ads.Entries, "pagead2.googlesyndication.com").Matched {
 		t.Error("ads preset should match googlesyndication")
+	}
+}
+
+func TestParseSourceFormats(t *testing.T) {
+	// gfwlist.txt: base64-encoded AutoProxy rules.
+	gfw := "[AutoProxy]\n! comment\n||ads.example.com\n@@||ok.example.com\n.google.com\n/^ad[0-9]+\\./\n"
+	encoded := base64.StdEncoding.EncodeToString([]byte(gfw))
+	got, detected, err := ParseSource(KindDomain, FormatAuto, encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detected != FormatGFWList {
+		t.Fatalf("detected = %s, want gfwlist", detected)
+	}
+	want := "+.ads.example.com|+.google.com|re:^ad[0-9]+\\."
+	if strings.Join(got, "|") != want {
+		t.Fatalf("gfwlist entries = %v", got)
+	}
+
+	// Plain-text AutoProxy.
+	plainAuto := "||track.example.org^\n|https://cdn.example.net/path\n.example.io\n"
+	got, detected, err = ParseSource(KindDomain, FormatAuto, plainAuto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detected != FormatAutoProxy {
+		t.Fatalf("detected = %s, want autoproxy", detected)
+	}
+	if strings.Join(got, "|") != "+.track.example.org|+.cdn.example.net|+.example.io" {
+		t.Fatalf("autoproxy entries = %v", got)
+	}
+
+	// SwitchyOmega / Zero Omega rule list.
+	switchy := "! rules\n.example.com\n*.wild.example\n/^ads[0-9]/\ntracked.example.net\n"
+	got, detected, err = ParseSource(KindDomain, FormatSwitchy, switchy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detected != FormatSwitchy {
+		t.Fatalf("detected = %s, want switchy", detected)
+	}
+	if strings.Join(got, "|") != "+.example.com|+.wild.example|re:^ads[0-9]|+.tracked.example.net" {
+		t.Fatalf("switchy entries = %v", got)
+	}
+
+	// Mihomo payload containing classical rule lines.
+	mihomo := "payload:\n  - DOMAIN-SUFFIX,mihomo.example.com\n  - '+.plain.example.com'\n"
+	got, detected, err = ParseSource(KindDomain, FormatAuto, mihomo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detected != FormatMihomo {
+		t.Fatalf("detected = %s, want mihomo", detected)
+	}
+	if strings.Join(got, "|") != "+.mihomo.example.com|+.plain.example.com" {
+		t.Fatalf("mihomo entries = %v", got)
+	}
+
+	// Plain list, and wildcard shorthand via explicit plain format.
+	got, detected, err = ParseSource(KindDomain, FormatAuto, "exact.example\n+.suffix.example\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detected != FormatPlain || strings.Join(got, "|") != "exact.example|+.suffix.example" {
+		t.Fatalf("plain entries = %v (detected %s)", got, detected)
+	}
+	got, detected, err = ParseSource(KindDomain, FormatPlain, "*.wild.example\nexact.example\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detected != FormatPlain || strings.Join(got, "|") != "+.wild.example|exact.example" {
+		t.Fatalf("wildcard plain entries = %v (detected %s)", got, detected)
 	}
 }

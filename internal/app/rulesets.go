@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -107,6 +108,7 @@ func (s *RuleSetService) List() ([]ruleset.RuleSet, error) {
 	for _, r := range rows {
 		rs := r.Data
 		rs.EntryCnt = len(rs.Entries)
+		rs.Source = ruleset.EffectiveSource(rs)
 		if on, ok := toggles[r.ID]; ok {
 			rs.Enabled = on
 		} else {
@@ -127,6 +129,7 @@ func (s *RuleSetService) Get(id string) (ruleset.RuleSet, error) {
 		if r.ID == id {
 			rs := r.Data
 			rs.EntryCnt = len(rs.Entries)
+			rs.Source = ruleset.EffectiveSource(rs)
 			return rs, nil
 		}
 	}
@@ -148,6 +151,8 @@ func (s *RuleSetService) save(rs ruleset.RuleSet, position int, now int64) error
 
 // Save creates or updates a rule set. Built-in rule sets are read-only
 // presets: they are stored with their built-in ID and cannot be modified.
+// Every rule set carries an explicit Source: remote URL, local file, manual
+// entries (built-in presets set their source in the embedded presets).
 func (s *RuleSetService) Save(rs ruleset.RuleSet) (ruleset.RuleSet, error) {
 	rs.ID = strings.TrimSpace(rs.ID)
 	rs.Name = strings.TrimSpace(rs.Name)
@@ -177,6 +182,31 @@ func (s *RuleSetService) Save(rs ruleset.RuleSet) (ruleset.RuleSet, error) {
 	if rs.Builtin {
 		return ruleset.RuleSet{}, errors.New("不能直接创建内置规则集")
 	}
+	src := ruleset.EffectiveSource(rs)
+	switch src.Type {
+	case ruleset.SourceRemote:
+		if src.URL == "" {
+			return ruleset.RuleSet{}, errors.New("远程规则集需要填写 URL")
+		}
+		u, err := url.Parse(src.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return ruleset.RuleSet{}, errors.New("远程 URL 需要以 http:// 或 https:// 开头")
+		}
+		src.Path = ""
+		rs.URL = src.URL
+	case ruleset.SourceLocal:
+		if src.Path == "" {
+			return ruleset.RuleSet{}, errors.New("本地规则集需要填写文件路径")
+		}
+		src.URL = ""
+		rs.URL = ""
+	case ruleset.SourceManual:
+		src.URL, src.Path = "", ""
+		rs.URL = ""
+	default:
+		return ruleset.RuleSet{}, errors.New("不能直接创建内置规则集")
+	}
+	rs.Source = src
 	clean, errs := ruleset.Normalize(rs.Kind, rs.Entries)
 	if len(errs) > 0 {
 		return ruleset.RuleSet{}, errors.New(errs[0])
@@ -184,8 +214,8 @@ func (s *RuleSetService) Save(rs ruleset.RuleSet) (ruleset.RuleSet, error) {
 	rs.Entries = clean
 	rs.EntryCnt = len(clean)
 	rs.LocalRel = ""
-	if rs.URL == "" && len(clean) == 0 {
-		return ruleset.RuleSet{}, errors.New("规则集至少需要填写内容或远程 URL")
+	if len(clean) == 0 && !ruleset.Refreshable(src) {
+		return ruleset.RuleSet{}, errors.New("规则集至少需要填写内容、远程 URL 或本地文件")
 	}
 	position := len(rows)
 	for i, r := range rows {
@@ -232,7 +262,8 @@ func (s *RuleSetService) Delete(id string) error {
 	return nil
 }
 
-// Refresh downloads a remote rule set and replaces its entries.
+// Refresh reloads a rule set from its source: downloads a remote URL or
+// re-reads a local file, then replaces its entries.
 func (s *RuleSetService) Refresh(id string) (ruleset.RuleSet, error) {
 	rows, err := s.rows()
 	if err != nil {
@@ -251,11 +282,21 @@ func (s *RuleSetService) Refresh(id string) (ruleset.RuleSet, error) {
 		return ruleset.RuleSet{}, fmt.Errorf("规则集 %q 不存在", id)
 	}
 	rs := target.Data
-	if rs.URL == "" {
-		return rs, errors.New("该规则集没有远程 URL，无法刷新")
+	src := ruleset.EffectiveSource(rs)
+	var entries []string
+	var detected string
+	switch src.Type {
+	case ruleset.SourceRemote:
+		entries, detected, err = ruleset.FetchSource(s.httpClient(), rs.Kind, src.Format, src.URL)
+	case ruleset.SourceLocal:
+		entries, detected, err = ruleset.ReadSourceFile(rs.Kind, src.Format, src.Path)
+	case ruleset.SourceBuiltin:
+		return rs, errors.New("内置规则集由应用内置，无法刷新")
+	default:
+		return rs, errors.New("该规则集没有远程 URL 或本地文件，无法刷新")
 	}
-	entries, err := s.fetchRemote(rs.Kind, rs.URL)
 	now := time.Now().Unix()
+	rs.Source = src
 	if err != nil {
 		rs.LastError = err.Error()
 		_ = s.save(rs, pos, now)
@@ -265,6 +306,16 @@ func (s *RuleSetService) Refresh(id string) (ruleset.RuleSet, error) {
 	rs.EntryCnt = len(entries)
 	rs.UpdatedAt = now
 	rs.LastError = ""
+	if ruleset.FormatOf(src.Format) == ruleset.FormatAuto {
+		rs.Source.DetectedFormat = detected
+	} else {
+		rs.Source.DetectedFormat = ""
+	}
+	if src.Type == ruleset.SourceRemote {
+		rs.URL = src.URL
+	} else {
+		rs.URL = ""
+	}
 	if err := s.save(rs, pos, now); err != nil {
 		return rs, err
 	}
@@ -275,9 +326,12 @@ func (s *RuleSetService) Refresh(id string) (ruleset.RuleSet, error) {
 	return rs, nil
 }
 
-func (s *RuleSetService) fetchRemote(kind, url string) ([]string, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
-	return ruleset.Fetch(client, kind, url)
+func (s *RuleSetService) httpClient() *http.Client {
+	return &http.Client{Timeout: 30 * time.Second}
+}
+
+func (s *RuleSetService) fetchRemote(kind, format, url string) ([]string, string, error) {
+	return ruleset.FetchSource(s.httpClient(), kind, format, url)
 }
 
 // RefreshRemote refreshes every remote rule set; byID lists rule set IDs
@@ -294,15 +348,18 @@ func (s *RuleSetService) RefreshRemote(byID []string) ([]ruleset.RuleSet, error)
 	out := []ruleset.RuleSet{}
 	var firstErr error
 	for i, r := range rows {
-		if r.Data.URL == "" {
+		rs := r.Data
+		src := ruleset.EffectiveSource(rs)
+		if src.Type != ruleset.SourceRemote {
 			continue
 		}
 		if len(want) > 0 && !want[r.ID] {
 			continue
 		}
-		rs := r.Data
-		entries, err := s.fetchRemote(rs.Kind, rs.URL)
+		entries, detected, err := s.fetchRemote(rs.Kind, src.Format, src.URL)
 		now := time.Now().Unix()
+		rs.Source = src
+		rs.URL = src.URL
 		if err != nil {
 			rs.LastError = err.Error()
 			if firstErr == nil {
@@ -313,6 +370,11 @@ func (s *RuleSetService) RefreshRemote(byID []string) ([]ruleset.RuleSet, error)
 			rs.EntryCnt = len(entries)
 			rs.UpdatedAt = now
 			rs.LastError = ""
+			if ruleset.FormatOf(src.Format) == ruleset.FormatAuto {
+				rs.Source.DetectedFormat = detected
+			} else {
+				rs.Source.DetectedFormat = ""
+			}
 		}
 		_ = s.save(rs, i, now)
 		out = append(out, rs)
@@ -339,7 +401,7 @@ func (s *RuleSetService) autoRefreshDue() {
 	now := time.Now().Unix()
 	var due []string
 	for _, r := range rows {
-		if r.Data.URL == "" {
+		if ruleset.EffectiveSource(r.Data).Type != ruleset.SourceRemote {
 			continue
 		}
 		if r.Data.UpdatedAt <= 0 || now-r.Data.UpdatedAt >= int64(interval)*60 {
@@ -430,12 +492,18 @@ func (s *RuleSetService) renderFile(rs ruleset.RuleSet) (string, []byte, error) 
 		}
 		lower := strings.ToLower(e)
 		switch {
-		case strings.HasPrefix(lower, "keyword:"):
-			b.WriteString("DOMAIN-KEYWORD," + strings.TrimSpace(e[len("keyword:"):]) + "\n")
-		case strings.HasPrefix(lower, "re:"):
-			b.WriteString("DOMAIN-REGEX," + strings.TrimSpace(e[3:]) + "\n")
+		case strings.HasPrefix(lower, "keyword:"), strings.HasPrefix(lower, "domain-keyword:"):
+			_, v, _ := strings.Cut(e, ":")
+			b.WriteString("DOMAIN-KEYWORD," + strings.TrimSpace(v) + "\n")
+		case strings.HasPrefix(lower, "re:"), strings.HasPrefix(lower, "domain-regex:"):
+			_, v, _ := strings.Cut(e, ":")
+			b.WriteString("DOMAIN-REGEX," + strings.TrimSpace(v) + "\n")
 		case strings.HasPrefix(lower, "domain-wildcard:"):
 			b.WriteString("DOMAIN-WILDCARD," + strings.TrimSpace(e[len("domain-wildcard:"):]) + "\n")
+		case strings.HasPrefix(lower, "domain-suffix:"), strings.HasPrefix(lower, "domain-suffix,"):
+			b.WriteString("DOMAIN-SUFFIX," + strings.TrimLeft(strings.TrimSpace(e[len("domain-suffix")+1:]), "+.") + "\n")
+		case strings.HasPrefix(lower, "domain:"), strings.HasPrefix(lower, "domain,"):
+			b.WriteString("DOMAIN," + strings.ToLower(strings.TrimLeft(strings.TrimSpace(e[len("domain")+1:]), ".")) + "\n")
 		case strings.HasPrefix(lower, "+.") || strings.HasPrefix(lower, "."):
 			b.WriteString("DOMAIN-SUFFIX," + strings.TrimLeft(strings.TrimSpace(e), "+.") + "\n")
 		default:
@@ -571,7 +639,7 @@ func (s *RuleSetService) ensureBuiltinRuleSets() error {
 		if old, ok := existing[b.ID]; ok {
 			// Preserve enabled state; refresh entries from the preset only
 			// when the preset's entry count/content changed.
-			if len(old.Entries) == len(b.Entries) {
+			if len(old.Entries) == len(b.Entries) && old.Source.Type == ruleset.SourceBuiltin {
 				continue
 			}
 			b.UpdatedAt = old.UpdatedAt
@@ -596,6 +664,53 @@ func (s *RuleSetService) ensureBuiltinRuleSets() error {
 	for id, r := range existing {
 		if r.Builtin && !present[id] {
 			_, _ = st.DB().Exec(`DELETE FROM rule_sets WHERE id=?`, id)
+		}
+	}
+	return s.migrateRuleSetSources()
+}
+
+// legacyAdsRejectSource is the upstream list the router's old mihomo setup
+// downloaded as reject-ads; rule sets imported from it inherit this source.
+const legacyAdsRejectURL = "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/reject.txt"
+
+// migrateRuleSetSources backfills explicit Source metadata for rows saved
+// before sources existed: legacy URL rows become remote, everything else
+// builtin/manual, and the imported Loyalsoldier ads-reject list is linked
+// back to its upstream URL so its provenance is visible.
+func (s *RuleSetService) migrateRuleSetSources() error {
+	rows, err := s.rows()
+	if err != nil {
+		return err
+	}
+	for i, r := range rows {
+		rs := r.Data
+		changed := false
+		if rs.Source.Type == "" && !rs.Builtin {
+			if strings.EqualFold(strings.TrimSpace(rs.Name), "ads-reject") &&
+				rs.URL == "" && ruleset.KindOf(rs.Kind) == ruleset.KindDomain && len(rs.Entries) >= 10000 {
+				rs.Source = ruleset.RuleSetSource{
+					Type:   ruleset.SourceRemote,
+					URL:    legacyAdsRejectURL,
+					Format: ruleset.FormatMihomo,
+					Note:   "Loyalsoldier/clash-rules reject 列表（由旧 mihomo reject-ads 导入）",
+				}
+				rs.URL = legacyAdsRejectURL
+				changed = true
+			} else if rs.Source.URL == "" && rs.URL == "" {
+				rs.Source = ruleset.EffectiveSource(rs)
+				changed = true
+			}
+		}
+		eff := ruleset.EffectiveSource(rs)
+		if rs.Source.Type == "" || rs.Source.Type != eff.Type || rs.Source.URL != eff.URL ||
+			rs.Source.Path != eff.Path || rs.Source.Format != eff.Format {
+			rs.Source = eff
+			changed = true
+		}
+		if changed {
+			if err := s.save(rs, i, time.Now().Unix()); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

@@ -543,14 +543,22 @@ keyword:adserver`
 		}
 		return out
 	}
+	src := func(note string) RuleSetSource {
+		return RuleSetSource{
+			Type:   SourceBuiltin,
+			Format: FormatPlain,
+			Note:   note,
+		}
+	}
+	const builtinNote = "skate 内置预设：随应用打包，见 internal/ruleset/presets.go，不可编辑或刷新"
 	return []RuleSet{
-		{ID: "builtin:ads", Name: "广告拦截", Kind: KindDomain, Builtin: true, Description: "常见广告、统计与追踪域名。", Entries: split(adDomains)},
-		{ID: "builtin:private", Name: "私有与局域域名", Kind: KindDomain, Builtin: true, Description: "local、内网、保留域名后缀。", Entries: split(privateDomains)},
-		{ID: "builtin:ai", Name: "AI 服务", Kind: KindDomain, Builtin: true, Description: "OpenAI、Claude、Gemini、Copilot、OpenRouter、Cursor 等 AI 服务域名。", Entries: split(aiDomains)},
-		{ID: "builtin:google", Name: "Google", Kind: KindDomain, Builtin: true, Description: "Google 搜索与常用 Google 服务域名（各国 google 站点、gstatic、googleapis 等）。", Entries: split(googleSearch)},
-		{ID: "builtin:streaming", Name: "流媒体", Kind: KindDomain, Builtin: true, Description: "Netflix、Disney+、YouTube、Spotify、TikTok 等流媒体域名。", Entries: split(streaming)},
-		{ID: "builtin:dev", Name: "开发与代码托管", Kind: KindDomain, Builtin: true, Description: "GitHub、Docker、npm、PyPI、Go 等开发服务域名。", Entries: split(devDomains)},
-		{ID: "builtin:cn_domains", Name: "中国大陆常用网站", Kind: KindDomain, Builtin: true, Description: "国内常用网站与银行、政务域名。", Entries: split(cnDirect)},
-		{ID: "builtin:cn_ip", Name: "中国大陆 IP 段（常用）", Kind: KindIPCIDR, Builtin: true, Description: "国内运营商与云厂商常用 IP 段。", Entries: cidrs},
+		{ID: "builtin:ads", Name: "广告拦截", Kind: KindDomain, Builtin: true, Description: "常见广告、统计与追踪域名。", Source: src(builtinNote), Entries: split(adDomains)},
+		{ID: "builtin:private", Name: "私有与局域域名", Kind: KindDomain, Builtin: true, Description: "local、内网、保留域名后缀。", Source: src(builtinNote), Entries: split(privateDomains)},
+		{ID: "builtin:ai", Name: "AI 服务", Kind: KindDomain, Builtin: true, Description: "OpenAI、Claude、Gemini、Copilot、OpenRouter、Cursor 等 AI 服务域名。", Source: src(builtinNote), Entries: split(aiDomains)},
+		{ID: "builtin:google", Name: "Google", Kind: KindDomain, Builtin: true, Description: "Google 搜索与常用 Google 服务域名（各国 google 站点、gstatic、googleapis 等）。", Source: src(builtinNote), Entries: split(googleSearch)},
+		{ID: "builtin:streaming", Name: "流媒体", Kind: KindDomain, Builtin: true, Description: "Netflix、Disney+、YouTube、Spotify、TikTok 等流媒体域名。", Source: src(builtinNote), Entries: split(streaming)},
+		{ID: "builtin:dev", Name: "开发与代码托管", Kind: KindDomain, Builtin: true, Description: "GitHub、Docker、npm、PyPI、Go 等开发服务域名。", Source: src(builtinNote), Entries: split(devDomains)},
+		{ID: "builtin:cn_domains", Name: "中国大陆常用网站", Kind: KindDomain, Builtin: true, Description: "国内常用网站与银行、政务域名。", Source: src(builtinNote), Entries: split(cnDirect)},
+		{ID: "builtin:cn_ip", Name: "中国大陆 IP 段（常用）", Kind: KindIPCIDR, Builtin: true, Description: "国内运营商与云厂商常用 IP 段。", Source: src(builtinNote), Entries: cidrs},
 	}
 }

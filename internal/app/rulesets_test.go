@@ -1,7 +1,13 @@
 package app
 
 import (
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -246,5 +252,129 @@ func TestBuiltinRuleStrategyUsesRuleSets(t *testing.T) {
 		if res.Evaluation.HitRuleID != c.want || res.Evaluation.Action.Type != c.wantAction {
 			t.Errorf("%s: hit=%q action=%s, want %s/%s", c.input, res.Evaluation.HitRuleID, res.Evaluation.Action.Type, c.want, c.wantAction)
 		}
+	}
+}
+
+func TestRuleSetSourcesBuiltinRemoteLocal(t *testing.T) {
+	core := NewCore(t.TempDir())
+	if err := core.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer core.Close()
+	svc := NewRuleSetService(core)
+
+	list, err := svc.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rs := range list {
+		if rs.Builtin && rs.Source.Type != ruleset.SourceBuiltin {
+			t.Errorf("builtin %s source = %+v", rs.ID, rs.Source)
+		}
+		if rs.Builtin && rs.Source.Note == "" {
+			t.Errorf("builtin %s missing source note", rs.ID)
+		}
+	}
+
+	// Remote source served as gfwlist (base64 AutoProxy), auto-detected.
+	gfw := base64.StdEncoding.EncodeToString([]byte("[AutoProxy]\n||ads.example.com\n@@||good.example.com\n"))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(gfw))
+	}))
+	defer srv.Close()
+	remote, err := svc.Save(ruleset.RuleSet{
+		Name:   "远程 gfwlist",
+		Kind:   ruleset.KindDomain,
+		Source: ruleset.RuleSetSource{Type: ruleset.SourceRemote, URL: srv.URL + "/list.txt", Format: ruleset.FormatAuto, Note: "test upstream"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshed, err := svc.Refresh(remote.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(refreshed.Entries, ",") != "+.ads.example.com" {
+		t.Fatalf("remote entries = %v", refreshed.Entries)
+	}
+	if refreshed.Source.DetectedFormat != ruleset.FormatGFWList || refreshed.Source.Type != ruleset.SourceRemote {
+		t.Fatalf("remote source = %+v", refreshed.Source)
+	}
+
+	// Local file source in SwitchyOmega format.
+	path := filepath.Join(t.TempDir(), "rules.txt")
+	if err := os.WriteFile(path, []byte("! switchy\n.example.org\n*.wild.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	local, err := svc.Save(ruleset.RuleSet{
+		Name:   "本地规则",
+		Kind:   ruleset.KindDomain,
+		Source: ruleset.RuleSetSource{Type: ruleset.SourceLocal, Path: path, Format: ruleset.FormatAuto},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err = svc.Refresh(local.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(local.Entries, ",") != "+.example.org,+.wild.example" {
+		t.Fatalf("local entries = %v", local.Entries)
+	}
+	if local.Source.DetectedFormat != ruleset.FormatSwitchy {
+		t.Fatalf("local detected = %q", local.Source.DetectedFormat)
+	}
+	if _, err := svc.Save(ruleset.RuleSet{Name: "坏 URL", Source: ruleset.RuleSetSource{Type: ruleset.SourceRemote, URL: "ftp://example.com/x"}}); err == nil {
+		t.Fatal("expected invalid remote URL error")
+	}
+}
+
+func TestMigrateLegacyAdsRejectSource(t *testing.T) {
+	core := NewCore(t.TempDir())
+	if err := core.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer core.Close()
+	svc := NewRuleSetService(core)
+	rows, err := svc.rows()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := make([]string, 0, 10001)
+	for i := 0; i < 10001; i++ {
+		entries = append(entries, "+.legacy"+strings.Repeat("a", i%5)+strings.TrimSpace(string(rune('a'+i%26)))+".example")
+	}
+	// Deduplicate to guarantee 10000+ unique entries.
+	seen := map[string]bool{}
+	uniq := entries[:0]
+	for _, e := range entries {
+		if !seen[e] {
+			seen[e] = true
+			uniq = append(uniq, e)
+		}
+	}
+	for i := 0; len(uniq) < 10000; i++ {
+		e := "+.pad" + strings.Repeat("x", i%7) + strconv.Itoa(i) + ".example"
+		if !seen[e] {
+			seen[e] = true
+			uniq = append(uniq, e)
+		}
+	}
+	legacy := ruleset.RuleSet{ID: "rs_legacy_ads", Name: "ads-reject", Kind: ruleset.KindDomain, Entries: uniq}
+	if err := svc.save(legacy, len(rows), 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.migrateRuleSetSources(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.Get("rs_legacy_ads")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Source.Type != ruleset.SourceRemote || got.Source.URL != legacyAdsRejectURL || got.Source.Format != ruleset.FormatMihomo {
+		t.Fatalf("migrated source = %+v", got.Source)
+	}
+	if got.URL != legacyAdsRejectURL || got.Source.Note == "" {
+		t.Fatalf("migrated url/note = %q / %q", got.URL, got.Source.Note)
 	}
 }

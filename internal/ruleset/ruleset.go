@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
 // Kind is the rule set content kind.
@@ -28,7 +27,10 @@ type RuleSet struct {
 	Description string `json:"description,omitempty"`
 	Builtin     bool   `json:"builtin"`
 	URL         string `json:"url,omitempty"`
-	IntervalHr  int    `json:"intervalHours,omitempty"`
+	// Source records where the list comes from (built-in preset, remote URL,
+	// local file or manual entries) so the UI can show explicit provenance.
+	Source     RuleSetSource `json:"source"`
+	IntervalHr int           `json:"intervalHours,omitempty"`
 	// Entries is the rule payload without rule type prefixes:
 	//   domain kind:  "+.example.com" (suffix), "example.com" (exact), "keyword:x", "re:regex"
 	//   ipcidr kind:  "10.0.0.0/8"
@@ -87,11 +89,28 @@ func Normalize(kind string, entries []string) (clean []string, errs []string) {
 		// Domain kind: allow explicit rule-type prefixes from classical
 		// formats plus bare domain suffixes.
 		lower := strings.ToLower(line)
+		// canonicalize Clash rule syntax and "domain:..." style prefixes into
+		// the abstract entry format used for matching.
+		value := func() string {
+			i := strings.IndexAny(line, ":,")
+			if i < 0 {
+				return ""
+			}
+			return strings.ToLower(strings.TrimSpace(line[i+1:]))
+		}
 		switch {
-		case strings.HasPrefix(lower, "domain:"), strings.HasPrefix(lower, "domain-suffix:"),
-			strings.HasPrefix(lower, "domain-keyword:"), strings.HasPrefix(lower, "domain-regex:"),
-			strings.HasPrefix(lower, "domain-wildcard:"):
-			add(lower)
+		case strings.HasPrefix(lower, "domain-suffix:") || strings.HasPrefix(lower, "domain-suffix,"):
+			add("+." + strings.TrimLeft(value(), "+."))
+		case strings.HasPrefix(lower, "domain:"):
+			add(strings.TrimPrefix(value(), "."))
+		case strings.HasPrefix(lower, "domain,"):
+			add(strings.TrimPrefix(value(), "."))
+		case strings.HasPrefix(lower, "domain-keyword:") || strings.HasPrefix(lower, "domain-keyword,"):
+			add("keyword:" + value())
+		case strings.HasPrefix(lower, "domain-regex:") || strings.HasPrefix(lower, "domain-regex,"):
+			add("re:" + value())
+		case strings.HasPrefix(lower, "domain-wildcard:") || strings.HasPrefix(lower, "domain-wildcard,"):
+			add("domain-wildcard:" + value())
 		case strings.HasPrefix(lower, "keyword:"):
 			add("keyword:" + strings.TrimSpace(line[len("keyword:"):]))
 		case strings.HasPrefix(lower, "re:"), strings.HasPrefix(lower, "regex:"):
@@ -100,6 +119,8 @@ func Normalize(kind string, entries []string) (clean []string, errs []string) {
 		case strings.HasPrefix(lower, "full:"):
 			_, v, _ := strings.Cut(line, ":")
 			add(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(v)), "."))
+		case strings.HasPrefix(lower, "*."):
+			add("+." + strings.TrimPrefix(lower, "*."))
 		case strings.HasPrefix(lower, "+.") || strings.HasPrefix(lower, "."):
 			add("+." + strings.TrimPrefix(strings.TrimPrefix(lower, "+"), "."))
 		default:
@@ -278,30 +299,11 @@ func splitFlowList(src string) []string {
 	return out
 }
 
-// Fetch downloads a remote rule set with the given HTTP client.
-func Fetch(client *http.Client, kind, url string) ([]string, error) {
-	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
-	}
-	resp, err := client.Get(url)
-	if err != nil {
-		return nil, fmt.Errorf("下载规则集失败：%w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		return nil, fmt.Errorf("下载规则集失败：HTTP %s", resp.Status)
-	}
-	buf := new(strings.Builder)
-	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
-	for sc.Scan() {
-		buf.WriteString(sc.Text())
-		buf.WriteByte('\n')
-	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("读取规则集失败：%w", err)
-	}
-	return ParseRemote(kind, buf.String())
+// Fetch downloads a remote rule set with the given HTTP client, detecting
+// the content format automatically.
+func Fetch(client *http.Client, kind, rawURL string) ([]string, error) {
+	entries, _, err := FetchSource(client, kind, FormatAuto, rawURL)
+	return entries, err
 }
 
 // MatchResult is the outcome of matching one input against a rule set.

@@ -529,6 +529,7 @@ export interface RuleSet {
   description?: string;
   builtin: boolean;
   url?: string;
+  source: RuleSetSource;
   intervalHours?: number;
   entries: string[];
   enabled: boolean;
@@ -546,6 +547,15 @@ export interface RuleSetFile {
   Size: number;
   Loaded: string;
   Version: number;
+}
+
+export interface RuleSetSource {
+  type: string;
+  url?: string;
+  path?: string;
+  format?: string;
+  note?: string;
+  detectedFormat?: string;
 }
 
 /** RuleSuggestion is a prefilled condition derived from the user's input. */
@@ -1096,7 +1106,10 @@ export const RuleSetService = {
    * compiler view keyed by rule set ID.
    */
   prepareRuleSets: bind<[], Record<string, RuleSetFile>>("RuleSetService.PrepareRuleSets", () => []),
-  /** Refresh downloads a remote rule set and replaces its entries. */
+  /**
+   * Refresh reloads a rule set from its source: downloads a remote URL or
+   * re-reads a local file, then replaces its entries.
+   */
   refresh: bind<[string], RuleSet>("RuleSetService.Refresh", (id: string) => [id]),
   /**
    * RefreshRemote refreshes every remote rule set; byID lists rule set IDs
@@ -1106,6 +1119,8 @@ export const RuleSetService = {
   /**
    * Save creates or updates a rule set. Built-in rule sets are read-only
    * presets: they are stored with their built-in ID and cannot be modified.
+   * Every rule set carries an explicit Source: remote URL, local file, manual
+   * entries (built-in presets set their source in the embedded presets).
    */
   save: bind<[RuleSet], RuleSet>("RuleSetService.Save", (rs: RuleSet) => [rs]),
   /** Toggled sets the group toggle state for one rule set. */
