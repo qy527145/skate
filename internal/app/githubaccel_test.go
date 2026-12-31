@@ -90,6 +90,35 @@ func TestGitHubAccelKeepsErrorStatusWhenAllFail(t *testing.T) {
 	}
 }
 
+func TestGitHubAccelProxiesReleaseAssetRedirect(t *testing.T) {
+	base := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Hostname() {
+		case "github.com":
+			resp := fakeResponse(302, "")
+			resp.Header.Set("Location", "https://release-assets.githubusercontent.com/asset?sig=abc")
+			return resp, nil
+		case "gh-proxy.com":
+			return fakeResponse(200, "from accelerator"), nil
+		default:
+			// The direct release-assets host is unreachable.
+			time.Sleep(300 * time.Millisecond)
+			return nil, io.ErrUnexpectedEOF
+		}
+	})
+	client := &http.Client{
+		Transport: newGitHubAccelTransport(base, []string{"", "https://gh-proxy.com/"}),
+	}
+	resp, err := client.Get("https://github.com/qy527145/skate/releases/latest/download/update-darwin-arm64.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 || string(body) != "from accelerator" {
+		t.Fatalf("response = %d %q", resp.StatusCode, body)
+	}
+}
+
 func TestGitHubAccelLeavesOtherRequestsAlone(t *testing.T) {
 	calls := 0
 	tr := newGitHubAccelTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {

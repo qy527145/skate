@@ -21,14 +21,18 @@ var githubAccelPrefixes = []string{
 	"https://ghfast.top/",
 }
 
-// githubHosts are the GitHub hosts the accelerator proxies cover. Release
-// assets redirect to release-assets.githubusercontent.com, which the proxies
-// do not serve; a proxy that returns the file itself avoids that redirect.
+// githubHosts are the GitHub hosts the accelerator proxies cover.
+// github.com redirects release downloads to release-assets.githubusercontent.com
+// with a signed URL; the Go client follows that redirect, so the asset host
+// must be accelerable too or the second hop goes straight to the blocked host.
+// gh-proxy.com serves the prefixed release-assets URL (ghproxy.net answers 403
+// for it, and the race simply skips that answer).
 var githubHosts = map[string]bool{
-	"github.com":                true,
-	"api.github.com":            true,
-	"raw.githubusercontent.com": true,
-	"codeload.github.com":       true,
+	"github.com":                           true,
+	"api.github.com":                       true,
+	"raw.githubusercontent.com":            true,
+	"codeload.github.com":                  true,
+	"release-assets.githubusercontent.com": true,
 }
 
 // githubAccelTransport sends GitHub GETs to every accelerator at once and
