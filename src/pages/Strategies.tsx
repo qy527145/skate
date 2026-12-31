@@ -31,6 +31,7 @@ import {
 } from "../components/ui";
 import { errorMessage } from "../lib/format";
 import { actionLabel, describeRule, emptyMatch, localID, type GroupRef } from "../lib/strategy";
+import { useRuleSetNames } from "../lib/ruleSetNames";
 import { t, useT } from "../lib/i18n";
 
 function errorPathsFor(v: Validation | null, section: string, index: number): Set<string> {
@@ -55,6 +56,7 @@ function RuleCard({
   index,
   total,
   groups,
+  ruleSetNames,
   expanded,
   onToggleExpand,
   onChange,
@@ -72,6 +74,7 @@ function RuleCard({
   index: number;
   total: number;
   groups: GroupRef[];
+  ruleSetNames: Record<string, string>;
   expanded: boolean;
   onToggleExpand: () => void;
   onChange: (r: Rule) => void;
@@ -214,10 +217,10 @@ function RuleCard({
           type="button"
           onClick={onToggleExpand}
           className="min-w-0 flex-1 rounded-md px-2 py-1 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
-          title={describeRule(rule, groups)}
+          title={describeRule(rule, groups, ruleSetNames)}
         >
           <span className={cn("block truncate", rule.enabled ? "text-fg" : "text-muted line-through")}>
-            {describeRule(rule, groups)}
+            {describeRule(rule, groups, ruleSetNames)}
           </span>
         </button>
         <Badge tone={actionTone(rule.action.type)} className="hidden shrink-0 rounded-md sm:inline-flex">
@@ -273,7 +276,7 @@ function RuleCard({
           x={menu.x}
           y={menu.y}
           actions={actions}
-          header={{ title: `${index + 1}. ${describeRule(rule, groups)}` }}
+          header={{ title: `${index + 1}. ${describeRule(rule, groups, ruleSetNames)}` }}
           onClose={() => setMenu(null)}
           ariaLabel={t("规则操作")}
         />
@@ -284,7 +287,8 @@ function RuleCard({
 
 // ---------- Page ----------
 
-export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => void }) {
+export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => void }) {  const ruleSetNames = useRuleSetNames();
+
   useT();
   const confirm = useConfirm();
   const [list, setList] = useState<StrategySummary[]>([]);
@@ -669,9 +673,9 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
       .filter(({ rule }) => {
         if (ruleAction !== "all" && rule.action.type !== ruleAction) return false;
         if (!q) return true;
-        return describeRule(rule, groups).toLowerCase().includes(q);
+        return describeRule(rule, groups, ruleSetNames).toLowerCase().includes(q);
       });
-  }, [draft, groups, ruleQuery, ruleAction]);
+  }, [draft, groups, ruleQuery, ruleAction, ruleSetNames]);
 
   const moreActions: MenuAction[] = [];
   if (!dirty) {
@@ -1055,6 +1059,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
                     index={i}
                     total={draft.rules.length}
                     groups={groups}
+                    ruleSetNames={ruleSetNames}
                     expanded={expandedRule === r.id}
                     onToggleExpand={() => setExpandedRule(expandedRule === r.id ? null : r.id)}
                     onChange={(nr) => setRule(i, nr)}

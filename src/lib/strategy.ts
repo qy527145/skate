@@ -114,7 +114,7 @@ function valuesText(m: Match): string {
     .join(t("、"))}${t(" 等 {n} 项", { n: vals.length })}`;
 }
 
-export function describeMatch(m: Match, depth = 0): string {
+export function describeMatch(m: Match, depth = 0, ruleSetNames?: Record<string, string>): string {
   const meta = matchTypeMeta(m.type);
   switch (m.type) {
     case "domain_suffix":
@@ -139,8 +139,11 @@ export function describeMatch(m: Match, depth = 0): string {
       return t("GeoSite 分类 `{value}`", { value: m.value || t("未填写") });
     case "geoip":
       return t("GeoIP 地区 `{value}`", { value: m.value || t("未填写") });
-    case "rule_set":
-      return t("规则集 `{value}`", { value: m.value || t("未选择") });
+    case "rule_set": {
+      if (!m.value) return t("规则集 `{value}`", { value: t("未选择") });
+      const name = ruleSetNames?.[m.value];
+      return name ? t("规则集「{name}」", { name }) : t("规则集 `{value}`", { value: m.value });
+    }
     case "port":
       return t("目标端口 {values}", { values: valuesText(m) });
     case "port_range":
@@ -156,7 +159,7 @@ export function describeMatch(m: Match, depth = 0): string {
     case "logical": {
       const op = (m.op || "and").toLowerCase();
       const opLabel = op === "and" ? t("同时满足") : op === "or" ? t("满足任一") : t("不满足");
-      const parts = (m.rules ?? []).map((sub) => describeMatch(sub, depth + 1));
+      const parts = (m.rules ?? []).map((sub) => describeMatch(sub, depth + 1, ruleSetNames));
       if (parts.length === 0) return t("{op}（未添加子条件）", { op: opLabel });
       if (op === "not") return t("不满足：{part}", { part: parts[0] ?? "" });
       return `${opLabel}${t("：")}${parts.join(t(" 且 "))}`;
@@ -166,8 +169,8 @@ export function describeMatch(m: Match, depth = 0): string {
   }
 }
 
-export function describeRule(rule: Rule, groups: GroupRef[]): string {
-  return `${describeMatch(rule.match)} → ${actionLabel(rule.action, groups)}`;
+export function describeRule(rule: Rule, groups: GroupRef[], ruleSetNames?: Record<string, string>): string {
+  return `${describeMatch(rule.match, 0, ruleSetNames)} → ${actionLabel(rule.action, groups)}`;
 }
 
 let seq = 0;

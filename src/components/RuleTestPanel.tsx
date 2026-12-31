@@ -21,6 +21,7 @@ import { Modal } from "./Modal";
 import { Icon } from "./Icon";
 import { Badge, Select, Spinner, cn, inputCls, primaryBtnCls, smallBtnCls, type Tone } from "./ui";
 import { describeRule, localID, type GroupRef } from "../lib/strategy";
+import { useRuleSetNames } from "../lib/ruleSetNames";
 import { errorMessage } from "../lib/format";
 import { localizeRuleText, t } from "../lib/i18n";
 
@@ -418,7 +419,8 @@ function AddRuleDrawer({
   onTestNode: (nodeID: string, kind: QuickTestKind) => void;
   onTestNodes: (nodeIDs: string[], kind: QuickTestKind) => void;
 }) {
-  const [match, setMatch] = useState<Match | null>(null);
+   const ruleSetNames = useRuleSetNames();
+ const [match, setMatch] = useState<Match | null>(null);
   const [action, setAction] = useState<Action>({ type: "direct" });
   const [position, setPosition] = useState<InsertPosition>("first");
   const [suggestError, setSuggestError] = useState<string | null>(null);
@@ -629,7 +631,7 @@ function AddRuleDrawer({
               <p className="text-[12px]">
                 {insertedHit ? (
                   <>
-                    {t("命中新规则：")}<span className="font-medium">{describeRule(trialStrategy.rule, groups)}</span>
+                    {t("命中新规则：")}<span className="font-medium">{describeRule(trialStrategy.rule, groups, ruleSetNames)}</span>
                   </>
                 ) : preview.evaluation.usedFinal ? (
                   <>{t("未命中新规则，仍使用默认出口")}</>
@@ -686,6 +688,7 @@ export function RuleTestPanel({
   validation: Validation | null;
   onAddRule: (payload: AddRulePayload) => Promise<string | null>;
 }) {
+
   const [input, setInput] = useState("");
   const [network, setNetwork] = useState("tcp");
   const [resolve, setResolve] = useState(false);

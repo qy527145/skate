@@ -4,6 +4,7 @@ import { Modal } from "./Modal";
 import { Icon } from "./Icon";
 import { Badge, Spinner, cn, inputCls, primaryBtnCls, smallBtnCls, type Tone } from "./ui";
 import { describeRule, type GroupRef } from "../lib/strategy";
+import { useRuleSetNames } from "../lib/ruleSetNames";
 import { errorMessage } from "../lib/format";
 import { t } from "../lib/i18n";
 
@@ -41,7 +42,8 @@ export function RuleTemplateDrawer({
   groups: GroupRef[];
   builtin: boolean;
   onApplied: (detail: StrategyDetail, message: string) => void;
-}) {
+}) {  const ruleSetNames = useRuleSetNames();
+
   const [templates, setTemplates] = useState<RuleTemplate[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("all");
@@ -171,7 +173,7 @@ export function RuleTemplateDrawer({
           {visible.map((tpl) => {
             const checked = selected.has(tpl.id);
             const disabled = !!tpl.missingRuleSet;
-            const desc = describeRule({ id: tpl.id, enabled: true, match: tpl.match, action: tpl.action }, groups);
+            const desc = describeRule({ id: tpl.id, enabled: true, match: tpl.match, action: tpl.action }, groups, ruleSetNames);
             return (
               <label
                 key={tpl.id}

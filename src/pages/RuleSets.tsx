@@ -19,6 +19,7 @@ import {
   smallBtnCls,
 } from "../components/ui";
 import { errorMessage } from "../lib/format";
+import { loadRuleSetNames } from "../lib/ruleSetNames";
 import { t, useT } from "../lib/i18n";
 
 type SourceType = "manual" | "remote" | "local";
@@ -116,6 +117,7 @@ export function RuleSets() {
     try {
       const [sets, all] = await Promise.all([RuleSetService.list(), SettingsService.all().catch(() => ({}) as Record<string, string>)]);
       setList(sets);
+      void loadRuleSetNames(true);
       setAutoRefreshMinutes(all.ruleSetRefreshMinutes || "0");
       setUseProxy(all.ruleSetUseProxy === "1");
     } catch (e) {
