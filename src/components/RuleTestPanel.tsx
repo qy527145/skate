@@ -347,7 +347,7 @@ function ChainView({ result }: { result: RuleTestResult }) {
               <span
                 className={cn(
                   "mt-0.5 grid size-5 shrink-0 place-items-center rounded-full font-mono text-[10px] font-semibold",
-                  hit ? "bg-accent text-white" : "bg-panel-2 text-muted",
+                  hit ? "bg-solid text-white" : "bg-panel-2 text-muted",
                 )}
               >
                 {step.index + 1}
@@ -753,7 +753,7 @@ export function RuleTestPanel({
   const enabledTotal = result?.evaluation.enabledTotal ?? 0;
 
   return (
-    <section className="relative min-w-0 rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
+    <section className="card-surface relative min-w-0 rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
       <div className="p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -786,14 +786,14 @@ export function RuleTestPanel({
               onChange={(e) => setInput(e.target.value)}
               placeholder={t("例如 example.com、https://a.example.com:8443/path、1.2.3.4:443")}
               aria-label={t("规则测试输入")}
-              className={cn(inputCls, "h-9 py-0 pl-9 font-mono text-[13px]")}
+              className={cn(inputCls, "h-8 py-0 pl-9 font-mono text-[13px]")}
             />
           </div>
           <Select value={network} onChange={(e) => setNetwork(e.target.value)} aria-label={t("网络类型")} className="w-20">
             <option value="tcp">TCP</option>
             <option value="udp">UDP</option>
           </Select>
-          <label className="flex h-9 items-center gap-1.5 text-[12px] text-muted">
+          <label className="flex h-8 items-center gap-1.5 text-[12px] text-muted">
             <input
               type="checkbox"
               checked={resolve}
@@ -873,7 +873,7 @@ export function RuleTestPanel({
 
             {hitStep ? (
               <div className="flex flex-wrap items-center gap-2 rounded-xl border border-accent/40 bg-accent/[0.06] px-3 py-2.5">
-                <span className="grid size-5 shrink-0 place-items-center rounded-full bg-accent font-mono text-[10px] font-semibold text-white">
+                <span className="grid size-5 shrink-0 place-items-center rounded-full bg-solid font-mono text-[10px] font-semibold text-white">
                   {hitIndex + 1}
                 </span>
                 <span className="text-[12px] text-muted">{t("命中规则")}</span>

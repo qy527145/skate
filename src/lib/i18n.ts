@@ -19,6 +19,19 @@ export const useI18nStore = create<I18nState>((set) => ({
 const EN: Record<string, string> = {
   // Navigation & shell
   "总览": "Overview",
+  "控制台": "Console",
+  "调试工具": "Debug tools",
+  "系统": "System",
+  "跳转页面…": "Jump to page…",
+  "搜索页面…": "Search pages…",
+  "没有匹配的页面": "No matching pages",
+  "外观": "Appearance",
+  "界面主题": "Theme",
+  "跟随系统": "System",
+  "浅色": "Light",
+  "深色": "Dark",
+  "选择界面主题，默认跟随系统的浅色 / 深色模式。": "Choose the interface theme; System follows your OS light / dark mode.",
+  "界面配色与显示偏好。": "Color scheme and display preferences.",
   "节点": "Nodes",
   "路由策略决定流量走哪个出口：规则从上到下匹配，命中的第一条决定去向；没命中就走默认出口。":
     "Routing strategies decide which exit traffic uses: rules match top to bottom, the first match wins, otherwise the default exit applies.",
@@ -215,6 +228,7 @@ const EN: Record<string, string> = {
   "直接探测节点服务器的 TCP 端口是否可达": "Check whether the node's TCP port is reachable.",
   "通过内核向测试地址发起请求，测量真实代理延迟": "Send a request through the kernel to measure real proxy latency.",
   "选择": "Select",
+  "打开": "Open",
   "刷新全部": "Refresh all",
   "自动刷新间隔可在设置页配置。": "Configure the auto-refresh interval in Settings.",
   "经代理拉取": "Fetch via proxy",

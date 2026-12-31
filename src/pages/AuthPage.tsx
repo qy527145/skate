@@ -1,27 +1,12 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Icon, type IconName } from "../components/Icon";
+import { BrandMark } from "../components/BrandMark";
 import { cn } from "../components/ui";
 import { AuthService } from "../lib/auth";
 import { SettingsService } from "../mygo";
 import { useI18nStore, useT, type Lang } from "../lib/i18n";
 
 const RESET_COMMAND = "skate serve --reset-password";
-
-function BrandMark({ className = "size-10" }: { className?: string }) {
-  return (
-    <span
-      className={cn(
-        "grid shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-accent to-cyan text-white shadow-[0_10px_28px_-10px_var(--color-accent)]",
-        className,
-      )}
-    >
-      <svg viewBox="0 0 24 24" className="size-[55%]" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-        <path d="M4 16c3-1 5-5 8-5s5 4 8 3" />
-        <path d="M4 9c3-1 5-5 8-5s5 4 8 3" opacity=".55" />
-      </svg>
-    </span>
-  );
-}
 
 function PasswordInput({
   label,
@@ -50,8 +35,8 @@ function PasswordInput({
       </label>
       <div
         className={cn(
-          "group relative flex items-center rounded-xl border border-line-strong bg-panel/80 transition-[border-color,box-shadow,background-color] duration-150",
-          "focus-within:border-accent focus-within:bg-panel focus-within:shadow-[0_0_0_4px_var(--focus-ring)]",
+          "group relative flex items-center rounded-xl border border-line-strong bg-bg/70 transition-[border-color,box-shadow,background-color] duration-150 hover:bg-bg",
+          "focus-within:border-accent focus-within:bg-bg focus-within:shadow-[0_0_0_4px_var(--focus-ring)]",
           disabled && "opacity-60",
         )}
       >
@@ -245,11 +230,11 @@ export function AuthPage({
           </div>
 
           <div className="max-w-[440px]">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/25 bg-accent/8 px-3 py-1 text-[11px] font-medium text-accent">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/25 bg-accent/10 px-3 py-1 text-[11px] font-medium text-accent">
               <Icon name="shield" className="size-3.5" />
               {t("仅本地与服务端校验，凭据加密保存")}
             </span>
-            <h1 className="mt-5 text-[34px] leading-[1.18] font-semibold tracking-tight text-fg">
+            <h1 className="mt-5 text-[36px] leading-[1.15] font-semibold tracking-[-0.03em] text-fg">
               {t("把网络交给自己掌控")}
             </h1>
             <p className="mt-3 text-[14px] leading-relaxed text-muted">
@@ -259,7 +244,7 @@ export function AuthPage({
             <ul className="mt-9 space-y-5">
               {FEATURES.map((f) => (
                 <li key={f.icon} className="flex items-start gap-3.5">
-                  <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl border border-line bg-panel/80 text-accent shadow-card">
+                  <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl border border-accent/15 bg-accent/8 text-accent shadow-card">
                     <Icon name={f.icon} className="size-4" />
                   </span>
                   <div>
@@ -291,12 +276,21 @@ export function AuthPage({
           </div>
 
           <div className="flex flex-1 items-center justify-center py-8">
-            <div key={mode} className="animate-fade-up w-full max-w-[380px]">
+            <div
+              key={mode}
+              className="card-surface animate-fade-up w-full max-w-[420px] rounded-3xl border border-line bg-panel/75 p-6 shadow-card backdrop-blur-xl sm:p-8"
+            >
               <div className="mb-8">
-                <div className="grid size-11 place-items-center rounded-2xl border border-accent/25 bg-accent/10 text-accent">
+                <div
+                  className="grid size-11 place-items-center rounded-2xl border border-accent/20 text-accent"
+                  style={{
+                    backgroundImage:
+                      "linear-gradient(135deg, color-mix(in srgb, var(--color-accent) 18%, transparent), color-mix(in srgb, var(--color-cyan) 10%, transparent))",
+                  }}
+                >
                   <Icon name={isSetup ? "shield" : "lock"} className="size-5" />
                 </div>
-                <h2 className="mt-5 text-[24px] leading-tight font-semibold tracking-tight text-fg">
+                <h2 className="mt-5 text-[24px] leading-tight font-semibold tracking-[-0.02em] text-fg">
                   {isSetup ? t("设置管理密码") : t("欢迎回来")}
                 </h2>
                 <p className="mt-2 text-[13px] leading-relaxed text-muted">
@@ -355,8 +349,8 @@ export function AuthPage({
                   type="submit"
                   disabled={busy || (isSetup && !canSubmit)}
                   className={cn(
-                    "mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-accent text-[14px] font-medium text-white",
-                    "shadow-[0_10px_24px_-12px_var(--color-accent)] transition-[filter,transform,opacity] duration-150",
+                    "mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-solid text-[14px] font-medium text-white",
+                    "shadow-[0_10px_24px_-12px_var(--color-accent)] transition-[filter,transform,opacity,box-shadow] duration-150",
                     "hover:brightness-110 active:scale-[0.985] disabled:pointer-events-none disabled:opacity-50",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
                   )}
@@ -398,12 +392,12 @@ export function AuthPage({
                     <p className="text-[12px] leading-relaxed text-muted">
                       {t("在运行 skate 服务端的机器上执行以下命令清除密码，重启服务后刷新本页即可重新设置。")}
                     </p>
-                    <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-line bg-panel/80 py-2 pr-2 pl-3">
+                    <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-line bg-bg/60 py-1.5 pr-1.5 pl-3">
                       <code className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg">{RESET_COMMAND}</code>
                       <button
                         type="button"
                         onClick={() => void copyCommand()}
-                        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-line bg-panel px-2 text-[11px] text-muted transition-colors hover:border-accent/40 hover:text-fg"
+                        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-line-strong bg-panel px-2 text-[11px] text-muted transition-colors hover:border-accent/40 hover:text-fg"
                       >
                         <Icon name={copied ? "check" : "copy"} className="size-3" />
                         {copied ? t("已复制") : t("复制")}

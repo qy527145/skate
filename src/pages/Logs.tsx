@@ -264,8 +264,8 @@ export function Logs() {
         </div>
       )}
 
-      <section className="overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-2.5">
+      <section className="card-surface overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-panel-2/25 px-4 py-3">
           <div className="flex items-center gap-2">
             <span className="relative flex size-2 shrink-0" aria-hidden="true">
               <span className="animate-ping-ring absolute inline-flex size-full rounded-full bg-ok" />
@@ -313,14 +313,14 @@ export function Logs() {
           <div
             ref={scrollRef}
             onScroll={handleScroll}
-            className="h-[calc(100dvh-290px)] min-h-[320px] overflow-y-auto overscroll-contain bg-bg/50 p-2"
+            className="h-[calc(100dvh-294px)] min-h-[320px] overflow-y-auto overscroll-contain bg-bg/40 p-2.5"
           >
             {visibleLogs.length === 0 ? (
               <div className="flex h-full min-h-[280px] flex-col items-center justify-center gap-2 text-muted">
-                <span className="grid size-10 place-items-center rounded-xl border border-line bg-panel-2/60 text-faint">
+                <span className="grid size-11 place-items-center rounded-xl border border-line bg-panel-2/60 text-faint">
                   <Icon name="terminal" className="size-5" />
                 </span>
-                <p className="text-[12px]">{t("暂无日志。")}</p>
+                <p className="text-[13px] text-muted">{t("暂无日志。")}</p>
               </div>
             ) : (
               <ul className="space-y-px">
@@ -343,7 +343,7 @@ export function Logs() {
               <Icon name="arrowDown" className="size-3.5" />
               {t("回到最新")}
               {unseen > 0 && (
-                <span className="ml-0.5 rounded-full bg-accent px-1.5 py-0.5 font-mono text-[10px] leading-none text-white tabular-nums">
+                <span className="ml-0.5 rounded-full bg-solid px-1.5 py-0.5 font-mono text-[10px] leading-none text-white tabular-nums">
                   +{unseen}
                 </span>
               )}

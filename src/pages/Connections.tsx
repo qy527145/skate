@@ -682,7 +682,7 @@ function ConnectionRow({
     .filter(Boolean)
     .join(" · ");
   return (
-    <li className="grid gap-1.5 px-4 py-2.5 text-[12px] transition-colors hover:bg-panel-2/40 md:grid-cols-[minmax(0,1.6fr)_minmax(0,1.1fr)_minmax(0,1fr)_auto_auto] md:items-center md:gap-4">
+    <li className="grid gap-1.5 px-4 py-3 text-[12px] transition-colors hover:bg-panel-2/40 md:grid-cols-[minmax(0,1.6fr)_minmax(0,1.1fr)_minmax(0,1fr)_auto_auto] md:items-center md:gap-4">
       <div className="min-w-0">
         <div className="flex items-center gap-1.5">
           <span className="shrink-0 rounded border border-line bg-panel-2/60 px-1 py-0.5 font-mono text-[10px] uppercase text-muted">
@@ -1107,7 +1107,7 @@ function SplitDialog({
                   aria-pressed={active}
                   onClick={() => setActionType(a.id)}
                   className={cn(
-                    "flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-lg border text-[12px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-panel",
+                    "flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-lg border text-[12px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-panel",
                     active
                       ? a.id === "reject"
                         ? "border-danger/45 bg-danger/10 text-danger"
@@ -1226,7 +1226,7 @@ function ProcessGroupRow({
   const icon: IconName = captureExcluded ? "eyeOff" : only ? "focus" : "eye";
   return (
     <li>
-      <div className="grid gap-1.5 px-4 py-2.5 text-[12px] transition-colors hover:bg-panel-2/40 md:grid-cols-[minmax(0,1.7fr)_auto_minmax(0,1.1fr)_auto_auto] md:items-center md:gap-4">
+      <div className="grid gap-1.5 px-4 py-3 text-[12px] transition-colors hover:bg-panel-2/40 md:grid-cols-[minmax(0,1.7fr)_auto_minmax(0,1.1fr)_auto_auto] md:items-center md:gap-4">
         <button type="button" onClick={onToggle} className="flex min-w-0 items-center gap-2 text-left">
           <span className="grid size-7 shrink-0 place-items-center rounded-md border border-line bg-panel-2 text-[12px] font-semibold text-muted">
             {group.kind === "unknown" ? <Icon name="info" className="size-3.5" /> : group.name.charAt(0).toUpperCase()}
@@ -1884,7 +1884,7 @@ export function Connections({
         </div>
       )}
 
-      <div className="sticky top-0 z-20 -mx-4 mb-4 border-b border-line bg-bg px-4 py-3 sm:-mx-8 sm:px-8">
+      <div className="toolbar-sticky -mx-4 mb-4 px-4 py-3 sm:-mx-8 sm:px-8">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-56 flex-1 sm:max-w-md">
             <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-faint" />
@@ -2026,7 +2026,7 @@ export function Connections({
         </div>
       ) : view === "processes" ? (
         <Card bodyClassName="p-0">
-          <div className="hidden gap-4 border-b border-line px-4 py-2 text-[11px] font-medium text-faint md:grid md:grid-cols-[minmax(0,1.7fr)_auto_minmax(0,1.1fr)_auto_auto]">
+          <div className="hidden gap-4 border-b border-line bg-panel-2/25 px-4 py-2.5 text-[11px] font-medium text-faint md:grid md:grid-cols-[minmax(0,1.7fr)_auto_minmax(0,1.1fr)_auto_auto]">
             <span>{t("应用 / 进程")}</span>
             <span className="text-right">{t("连接数")}</span>
             <span>{t("出站链路")}</span>
@@ -2054,7 +2054,7 @@ export function Connections({
         </Card>
       ) : (
         <Card bodyClassName="p-0">
-          <div className="hidden gap-4 border-b border-line px-4 py-2 text-[11px] font-medium text-faint md:grid md:grid-cols-[minmax(0,1.6fr)_minmax(0,1.1fr)_minmax(0,1fr)_auto_auto]">
+          <div className="hidden gap-4 border-b border-line bg-panel-2/25 px-4 py-2.5 text-[11px] font-medium text-faint md:grid md:grid-cols-[minmax(0,1.6fr)_minmax(0,1.1fr)_minmax(0,1fr)_auto_auto]">
             <span>{t("主机")}</span>
             <span>{t("规则")}</span>
             <span>{t("出站链路")}</span>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Sidebar, type PageId } from "./components/Sidebar";
 import { ConfirmProvider } from "./components/Confirm";
 import { Dashboard } from "./pages/Dashboard";
@@ -12,6 +12,8 @@ import { Rewrite } from "./pages/Rewrite";
 import { Diagnostics } from "./pages/Diagnostics";
 import { Logs } from "./pages/Logs";
 import { UpdateNotice } from "./components/UpdateNotice";
+import { CommandPalette } from "./components/CommandPalette";
+import { BrandMark } from "./components/BrandMark";
 import { useInitI18n, useT } from "./lib/i18n";
 import { autoCheckUpdate } from "./lib/update";
 import { isDesktopRuntime, onUnauthorized } from "./lib/rpc";
@@ -25,10 +27,33 @@ function Shell() {
   useT();
   const [page, setPage] = useState<PageId>("dashboard");
   const [settingsSection, setSettingsSection] = useState<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
   const navigate = (next: PageId, section?: string) => {
     setSettingsSection(next === "settings" ? (section ?? null) : null);
     setPage(next);
   };
+
+  // Each page starts at the top instead of inheriting the previous scroll offset.
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [page]);
+
+  // Cmd/Ctrl+K opens the quick page switcher unless another overlay owns focus.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((open) => {
+          if (open) return false;
+          if (document.documentElement.classList.contains("overlay-open")) return false;
+          return true;
+        });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Check for a new release once the window is up, so the check does not
   // compete with the proxy starting and the first data load.
@@ -59,9 +84,9 @@ function Shell() {
   }, []);
   return (
     <ConfirmProvider>
-      <div className="flex h-dvh w-screen">
-        <Sidebar page={page} onNavigate={(p) => navigate(p)} />
-        <main className="min-w-0 flex-1 overflow-y-auto">
+      <div className="flex h-dvh w-screen overflow-hidden">
+        <Sidebar page={page} onNavigate={(p) => navigate(p)} onOpenPalette={() => setPaletteOpen(true)} />
+        <main ref={mainRef} className="min-w-0 flex-1 overflow-y-auto">
           <div key={page} className="animate-fade-up min-h-full">
             {page === "dashboard" && <Dashboard onNavigate={(p) => navigate(p)} />}
             {page === "nodes" && <Nodes />}
@@ -79,6 +104,12 @@ function Shell() {
         </main>
       </div>
       <UpdateNotice />
+      <CommandPalette
+        open={paletteOpen}
+        current={page}
+        onClose={() => setPaletteOpen(false)}
+        onNavigate={(p) => navigate(p)}
+      />
     </ConfirmProvider>
   );
 }
@@ -89,12 +120,7 @@ function Splash({ error, onRetry }: { error?: string; onRetry?: () => void }) {
   return (
     <div className="grid h-dvh w-screen place-items-center bg-bg px-6 text-fg">
       <div className="w-full max-w-[320px] text-center">
-        <span className="mx-auto grid size-12 place-items-center rounded-2xl bg-gradient-to-br from-accent to-cyan text-white shadow-[0_10px_28px_-10px_var(--color-accent)]">
-          <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-            <path d="M4 16c3-1 5-5 8-5s5 4 8 3" />
-            <path d="M4 9c3-1 5-5 8-5s5 4 8 3" opacity=".55" />
-          </svg>
-        </span>
+        <BrandMark className="mx-auto size-12" iconClassName="size-6" />
         <div className="mt-4 text-[16px] font-semibold tracking-tight">skate</div>
         {error ? (
           <>

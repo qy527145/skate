@@ -34,6 +34,7 @@ import {
 import { AuthService } from "../lib/auth";
 import { errorMessage, formatBytes } from "../lib/format";
 import { useT, type Lang } from "../lib/i18n";
+import { useThemeStore, type Theme } from "../lib/theme";
 import { updatePercent, useUpdateStore } from "../lib/update";
 
 
@@ -229,6 +230,7 @@ function dnsPresetInfo(preset: string, kernel: string, tun: boolean): { badge: s
 
 const SETTINGS_SECTIONS = [
   ["settings-general", "基础"],
+  ["settings-appearance", "外观"],
   ["settings-dns", "DNS"],
   ["settings-test", "节点测试"],
   ["settings-capture", "抓包"],
@@ -246,6 +248,7 @@ export function Settings({
   onNavigate?: (p: PageId) => void;
 }) {
   const { t, setLang } = useT();
+  const { theme, setTheme } = useThemeStore();
   const confirm = useConfirm();
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState<SettingsForm>(() => formFromSettings({}));
@@ -942,7 +945,7 @@ export function Settings({
   const showGatewayAdvanced = gatewayAdvancedOpen || gatewayHasCustom;
 
   return (
-    <div className="mx-auto w-full max-w-4xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
+    <div className="mx-auto w-full max-w-5xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
       <PageHeader
         icon={<Icon name="sliders" className="size-4" />}
         title={t("设置")}
@@ -951,9 +954,9 @@ export function Settings({
 
       <nav
         aria-label={t("设置分区")}
-        className="sticky top-0 z-20 -mx-4 mb-4 border-b border-line bg-bg/95 px-4 py-2.5 backdrop-blur sm:-mx-8 sm:px-8"
+        className="toolbar-sticky -mx-4 mb-5 px-4 py-2.5 sm:-mx-8 sm:px-8"
       >
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex w-fit max-w-full gap-0.5 overflow-x-auto rounded-xl border border-line bg-panel-2/70 p-0.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {visibleSections.map(([id, label]) => {
             const active = activeSection === id;
             return (
@@ -965,10 +968,10 @@ export function Settings({
                   document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })
                 }
                 className={cn(
-                  "rounded-full border px-3 py-1 text-[12px] font-medium transition-colors",
+                  "shrink-0 rounded-[9px] px-3 py-1.5 text-[12px] font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-150",
                   active
-                    ? "border-accent/50 bg-accent/10 text-accent"
-                    : "border-line bg-panel text-muted hover:border-accent/40 hover:text-fg",
+                    ? "bg-panel text-fg shadow-[0_1px_2px_rgba(0,0,0,0.14)] ring-1 ring-line-strong/70"
+                    : "text-muted hover:text-fg",
                 )}
               >
                 {t(label)}
@@ -1231,6 +1234,29 @@ export function Settings({
                 />
               </ToggleRow>
             </div>
+          </Card>
+
+          <Card
+            id="settings-appearance"
+            className="scroll-mt-24"
+            icon={cardIcon("eye")}
+            title={t("外观")}
+            subtitle={t("界面配色与显示偏好。")}
+          >
+            <Field label={t("界面主题")} hint={t("选择界面主题，默认跟随系统的浅色 / 深色模式。")}>
+              <Segmented<Theme>
+                className="w-full max-w-md"
+                fill
+                value={theme}
+                ariaLabel={t("界面主题")}
+                onChange={setTheme}
+                options={[
+                  { id: "system", label: t("跟随系统") },
+                  { id: "light", label: t("浅色") },
+                  { id: "dark", label: t("深色") },
+                ]}
+              />
+            </Field>
           </Card>
 
           <Card

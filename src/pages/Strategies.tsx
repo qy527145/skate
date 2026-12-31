@@ -801,7 +801,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
           </div>
         ) : (
           <div className="min-w-0 space-y-4">
-            <section className="sticky top-0 z-20 min-w-0 rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card">
+            <section className="glass-panel sticky top-0 z-20 min-w-0 rounded-[var(--radius-card)] border border-line-strong/80 p-4 shadow-card">
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   value={draft.name}
@@ -907,7 +907,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
             <section
               id="final-card"
               className={cn(
-                "scroll-mt-28 rounded-[var(--radius-card)] border bg-panel p-4 shadow-card",
+                "card-surface scroll-mt-28 rounded-[var(--radius-card)] border bg-panel p-4 shadow-card",
                 showErrors && validation?.errors.some((e) => e.section === "final") ? "border-danger/50" : "border-line",
               )}
             >
@@ -1047,7 +1047,7 @@ export function Strategies({ onNavigate }: { onNavigate?: (page: "groups") => vo
                 {t("没有符合筛选条件的规则。")}
               </div>
             ) : (
-              <div className="divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
+              <div className="card-surface divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
                 {visibleRules.map(({ rule: r, index: i }) => (
                   <RuleCard
                     key={r.id || i}

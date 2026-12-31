@@ -1,49 +1,67 @@
 @import "tailwindcss";
 
 @theme {
-  /* Surfaces — cool graphite in dark mode, paper-white in light mode. */
-  --color-bg: light-dark(#f2f5f9, #070b11);
-  --color-panel: light-dark(#ffffff, #0f151f);
-  --color-panel-2: light-dark(#eef2f7, #151d2a);
-  --color-panel-3: light-dark(#e3e9f1, #1c2738);
-  --color-line: light-dark(#e2e8f0, #1d2939);
-  --color-line-strong: light-dark(#cbd5e3, #2d3e56);
+  /* Surfaces — cool graphite in dark mode, soft paper in light mode. */
+  --color-bg: light-dark(#f3f5f9, #080a0f);
+  --color-panel: light-dark(#ffffff, #0e1219);
+  --color-panel-2: light-dark(#eef1f6, #141922);
+  --color-panel-3: light-dark(#e4e9f1, #1b2230);
+  --color-line: light-dark(#e4e8f0, #1d2431);
+  --color-line-strong: light-dark(#cbd3df, #2b3546);
 
   /* Text hierarchy. */
-  --color-fg: light-dark(#0b1220, #e9effa);
-  --color-muted: light-dark(#586579, #8d9cb3);
-  --color-faint: light-dark(#8a96a8, #5f7089);
+  --color-fg: light-dark(#0b1220, #edf1f7);
+  --color-muted: light-dark(#4d596c, #97a4b8);
+  --color-faint: light-dark(#68748a, #76859c);
 
-  /* Signal colors — one electric accent, cyan secondary, semantic states. */
-  --color-accent: light-dark(#2563eb, #5b9dff);
-  --color-cyan: light-dark(#0e7490, #22d3ee);
-  --color-ok: light-dark(#059669, #34d399);
-  --color-warn: light-dark(#b45309, #fbbf24);
-  --color-danger: light-dark(#dc2626, #f87171);
+  /* Signal colors — one electric accent, cyan secondary, semantic states.
+     `solid` is the deeper fill used behind white text so contrast stays >= 4.5:1. */
+  --color-accent: light-dark(#2563eb, #6aa2ff);
+  --color-solid: light-dark(#2563eb, #2f6deb);
+  --color-cyan: light-dark(#0e7490, #38d3ee);
+  --color-ok: light-dark(#059669, #3ddc97);
+  --color-warn: light-dark(#b45309, #f6b944);
+  --color-danger: light-dark(#dc2626, #ff7b7b);
 
-  --radius-card: 14px;
+  /* Softer, rounder geometry across every component. */
+  --radius-sm: 7px;
+  --radius-md: 9px;
+  --radius-lg: 11px;
+  --radius-xl: 14px;
+  --radius-2xl: 18px;
+  --radius-card: 16px;
 
-  --font-mono: "SF Mono", "JetBrains Mono", "Fira Code", ui-monospace, Menlo, monospace;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text",
+    "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", system-ui,
+    sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", "Geist Mono", "IBM Plex Mono", ui-monospace, "Cascadia Code",
+    Menlo, Consolas, monospace;
 
   --shadow-card:
-    0 1px 2px light-dark(rgba(15, 23, 42, 0.04), rgba(0, 0, 0, 0.3)),
-    0 8px 24px -18px light-dark(rgba(15, 23, 42, 0.18), rgba(0, 0, 0, 0.6));
+    0 1px 2px light-dark(rgba(15, 23, 42, 0.04), rgba(0, 0, 0, 0.4)),
+    0 12px 32px -24px light-dark(rgba(15, 23, 42, 0.22), rgba(0, 0, 0, 0.85)),
+    inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.035));
   --shadow-pop:
-    0 20px 48px -16px rgba(0, 0, 0, 0.45),
-    0 0 0 1px light-dark(rgba(15, 23, 42, 0.07), rgba(255, 255, 255, 0.07));
+    0 24px 64px -20px light-dark(rgba(15, 23, 42, 0.26), rgba(0, 0, 0, 0.74)),
+    0 0 0 1px light-dark(rgba(15, 23, 42, 0.06), rgba(255, 255, 255, 0.06));
 }
 
 :root {
   color-scheme: light dark;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", "PingFang SC",
-    "Microsoft YaHei", system-ui, sans-serif;
+  font-family: var(--font-sans);
   font-size: 14px;
+  line-height: 1.5;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11", "ss01";
+  font-optical-sizing: auto;
   background: var(--color-bg);
   color: var(--color-fg);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   --focus-ring: color-mix(in srgb, var(--color-accent) 22%, transparent);
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --sidebar-width: 232px;
 }
 
 body {
@@ -51,10 +69,11 @@ body {
   color: var(--color-fg);
   background-color: var(--color-bg);
   background-image:
-    radial-gradient(900px 480px at 90% -16%, color-mix(in srgb, var(--color-accent) 10%, transparent), transparent 64%),
-    radial-gradient(760px 420px at 0% 110%, color-mix(in srgb, var(--color-cyan) 7%, transparent), transparent 62%);
+    radial-gradient(1000px 560px at 88% -18%, color-mix(in srgb, var(--color-accent) 9%, transparent), transparent 62%),
+    radial-gradient(820px 480px at -6% 112%, color-mix(in srgb, var(--color-cyan) 7%, transparent), transparent 60%);
   background-attachment: fixed;
   overflow: hidden;
+  transition: background-color 240ms ease, color 240ms ease;
 }
 
 /* While a modal or popover is open, keep the underlying page from scrolling. */
@@ -77,6 +96,11 @@ textarea {
   font: inherit;
 }
 
+input::placeholder,
+textarea::placeholder {
+  color: var(--color-faint);
+}
+
 ::selection {
   background: color-mix(in srgb, var(--color-accent) 28%, transparent);
 }
@@ -86,9 +110,16 @@ textarea {
   outline-offset: 2px;
 }
 
+/* Text fields draw their own border + halo focus ring. */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+}
+
 ::-webkit-scrollbar {
-  width: 9px;
-  height: 9px;
+  width: 10px;
+  height: 10px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
@@ -100,14 +131,82 @@ textarea {
   background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--color-fg) 26%, transparent);
+  background: color-mix(in srgb, var(--color-fg) 28%, transparent);
   background-clip: content-box;
 }
+
+/* Shared layout primitives ------------------------------------------------ */
+
+/* Translucent sticky toolbar used by list pages (nodes, connections, settings). */
+.toolbar-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: color-mix(in srgb, var(--color-bg) 84%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-line) 85%, transparent);
+}
+
+/* Elevated translucent surface for sticky editor headers and floating chrome. */
+.glass-panel {
+  background: color-mix(in srgb, var(--color-panel) 88%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.5);
+}
+
+/* Subtle top sheen for cards so they read as physical surfaces. */
+.card-surface {
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-fg) 2.5%, transparent),
+    transparent 120px
+  );
+}
+
+/* Ambient glow for the dashboard control deck and the auth hero. */
+.hero-panel {
+  background-image:
+    radial-gradient(560px 220px at 4% 0%, color-mix(in srgb, var(--color-accent) 10%, transparent), transparent 70%),
+    radial-gradient(460px 220px at 100% 110%, color-mix(in srgb, var(--color-cyan) 7%, transparent), transparent 70%);
+}
+
+.sidebar-surface {
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--color-accent) 4%, var(--color-panel)), var(--color-panel) 240px);
+}
+
+.overlay-backdrop {
+  background: light-dark(rgba(15, 23, 42, 0.34), rgba(0, 0, 0, 0.62));
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+/* Keyboard shortcut hint */
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.4rem;
+  height: 1.4rem;
+  padding: 0 0.32rem;
+  border-radius: 6px;
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-panel);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--color-fg) 8%, transparent);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--color-muted);
+}
+
+/* Animations -------------------------------------------------------------- */
 
 @keyframes fade-up {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -115,13 +214,13 @@ textarea {
   }
 }
 .animate-fade-up {
-  animation: fade-up 200ms var(--ease-out);
+  animation: fade-up 240ms var(--ease-out);
 }
 
 @keyframes modal-in {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.97);
+    transform: translateY(10px) scale(0.97);
   }
   to {
     opacity: 1;
@@ -129,13 +228,13 @@ textarea {
   }
 }
 .animate-modal-in {
-  animation: modal-in 180ms var(--ease-out);
+  animation: modal-in 200ms var(--ease-out);
 }
 
 @keyframes pop-in {
   from {
     opacity: 0;
-    transform: scale(0.97);
+    transform: scale(0.97) translateY(-2px);
   }
   to {
     opacity: 1;
@@ -143,7 +242,7 @@ textarea {
   }
 }
 .animate-pop-in {
-  animation: pop-in 140ms var(--ease-out);
+  animation: pop-in 150ms var(--ease-out);
 }
 
 @keyframes backdrop-in {
@@ -155,7 +254,26 @@ textarea {
   }
 }
 .animate-backdrop-in {
-  animation: backdrop-in 140ms ease-out;
+  animation: backdrop-in 160ms ease-out;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--color-panel-2) 25%,
+    color-mix(in srgb, var(--color-panel-3) 70%, var(--color-panel-2)) 50%,
+    var(--color-panel-2) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.6s linear infinite;
 }
 
 @keyframes pulse-soft {
@@ -200,7 +318,7 @@ textarea {
   position: absolute;
   border-radius: 999px;
   filter: blur(80px);
-  opacity: 0.55;
+  opacity: 0.5;
   pointer-events: none;
 }
 .auth-orb-a {
@@ -210,7 +328,7 @@ textarea {
   height: 52vw;
   max-width: 720px;
   max-height: 720px;
-  background: color-mix(in srgb, var(--color-accent) 38%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 36%, transparent);
   animation: orb-drift-a 16s ease-in-out infinite alternate;
 }
 .auth-orb-b {
@@ -220,7 +338,7 @@ textarea {
   height: 48vw;
   max-width: 680px;
   max-height: 680px;
-  background: color-mix(in srgb, var(--color-cyan) 32%, transparent);
+  background: color-mix(in srgb, var(--color-cyan) 30%, transparent);
   animation: orb-drift-b 18s ease-in-out infinite alternate;
 }
 .auth-grid {

@@ -751,7 +751,7 @@ export function Groups() {
           </div>
         ) : (
           <div className="min-w-0 space-y-4">
-            <section className="sticky top-0 z-20 min-w-0 rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card">
+            <section className="glass-panel sticky top-0 z-20 min-w-0 rounded-[var(--radius-card)] border border-line-strong/80 p-4 shadow-card">
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   value={draft.name}
@@ -848,7 +848,7 @@ export function Groups() {
               </div>
             </section>
 
-            <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card">
+            <section className="card-surface min-w-0 rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card">
               <SectionHeader
                 icon={KIND_ICONS[kind]}
                 title={t("组内选路方式")}
@@ -923,7 +923,7 @@ export function Groups() {
                       emptyText={t("没有匹配的节点")}
                       width={420}
                       triggerClassName={cn(
-                        "flex h-9 w-full max-w-xl items-center justify-between gap-2 rounded-lg border border-line-strong bg-bg/60 px-3 text-left text-[13px] text-fg outline-none transition-[border-color,box-shadow] hover:border-accent/40 focus-visible:border-accent focus-visible:shadow-[0_0_0_3px_var(--focus-ring)]",
+                        "flex h-8 w-full max-w-xl items-center justify-between gap-2 rounded-lg border border-line-strong bg-bg/70 px-3 text-left text-[13px] text-fg outline-none transition-[border-color,box-shadow,background-color] hover:bg-bg focus-visible:border-accent focus-visible:shadow-[0_0_0_3px_var(--focus-ring)]",
                       )}
                       trigger={
                         <>
@@ -994,7 +994,7 @@ export function Groups() {
 
             <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
               {kind === "fallback" ? (
-                <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card">
+                <section className="card-surface min-w-0 rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card">
                   <SectionHeader
                     icon="shield"
                     tone="ok"
@@ -1118,7 +1118,7 @@ export function Groups() {
                   </p>
                 </section>
               ) : (
-                <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card">
+                <section className="card-surface min-w-0 rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card">
                   <SectionHeader
                     icon="search"
                     title={t("节点来源")}
@@ -1346,7 +1346,7 @@ export function Groups() {
 
               {/* Live preview */}
               <aside className="min-w-0 xl:sticky xl:top-[7.5rem] xl:self-start">
-                <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card">
+                <section className="card-surface min-w-0 rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card">
                   <div className="mb-3 flex items-start gap-2">
                     <span className="grid size-7 shrink-0 place-items-center rounded-lg border border-cyan/25 bg-cyan/10 text-cyan">
                       <Icon name="globe" className="size-3.5" />

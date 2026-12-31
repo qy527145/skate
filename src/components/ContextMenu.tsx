@@ -145,7 +145,7 @@ export function ContextMenu({
       onKeyDown={onKeyDown}
       onContextMenu={(e) => e.preventDefault()}
       style={{ left: pos.x, top: pos.y, visibility: pos.ready ? "visible" : "hidden" }}
-      className="animate-pop-in fixed z-[70] min-w-52 max-w-80 cursor-default select-none overflow-hidden rounded-xl border border-line-strong bg-panel p-1 shadow-pop outline-none"
+      className="animate-pop-in fixed z-[70] min-w-52 max-w-80 cursor-default overflow-hidden rounded-xl border border-line-strong/80 bg-panel/95 p-1.5 shadow-pop outline-none backdrop-blur-xl select-none"
     >
       {header && (
         <div className="px-2.5 pt-1.5 pb-2">
@@ -173,10 +173,10 @@ export function ContextMenu({
               a.onSelect();
             }}
             className={cn(
-              "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors disabled:pointer-events-none disabled:opacity-40",
+              "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors disabled:pointer-events-none disabled:opacity-40",
               a.danger
                 ? activeIdx === i
-                  ? "bg-danger/10 text-danger"
+                  ? "bg-danger/12 text-danger"
                   : "text-danger"
                 : activeIdx === i
                   ? "bg-panel-2 text-fg"

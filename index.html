@@ -4,6 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>skate</title>
+    <script>
+      (function () {
+        try {
+          var theme = localStorage.getItem("skate.theme");
+          if (theme === "light" || theme === "dark") {
+            document.documentElement.style.colorScheme = theme;
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>

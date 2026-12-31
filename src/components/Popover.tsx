@@ -154,7 +154,7 @@ export function AnchoredPopover({
         visibility: pos.ready ? "visible" : "hidden",
       }}
       className={cn(
-        "animate-pop-in fixed z-[70] overflow-hidden rounded-xl border border-line-strong bg-panel shadow-pop outline-none",
+        "animate-pop-in fixed z-[70] overflow-hidden rounded-2xl border border-line-strong/80 bg-panel/95 shadow-pop outline-none backdrop-blur-xl",
         className,
       )}
     >
@@ -358,10 +358,10 @@ export function SearchPicker({
               transformOrigin: `${pos.originX}px ${pos.originY}px`,
               visibility: pos.ready ? "visible" : "hidden",
             }}
-            className="animate-pop-in fixed z-[70] overflow-hidden rounded-xl border border-line-strong bg-panel shadow-pop"
+            className="animate-pop-in fixed z-[70] overflow-hidden rounded-2xl border border-line-strong/80 bg-panel/95 shadow-pop backdrop-blur-xl"
           >
             {showSearch && (
-              <div className="border-b border-line p-2">
+              <div className="border-b border-line p-2.5">
                 <div className="relative">
                   <Icon
                     name="search"
@@ -387,7 +387,7 @@ export function SearchPicker({
             )}
             <ul className="max-h-[min(320px,50dvh)] overflow-y-auto overscroll-contain p-1">
               {filtered.length === 0 ? (
-                <li className="px-2 py-4 text-center text-[12px] text-muted">{emptyText}</li>
+                <li className="px-2 py-6 text-center text-[12px] text-muted">{emptyText}</li>
               ) : (
                 filtered.map((o, i) => {
                   const selected = mode === "select" && o.id === selectedId;
@@ -398,7 +398,7 @@ export function SearchPicker({
                         onMouseEnter={() => setActive(i)}
                         className={cn(
                           "flex items-center gap-1 rounded-lg transition-colors",
-                          highlighted ? "bg-panel-2" : "",
+                          highlighted ? "bg-panel-2/80" : "",
                         )}
                       >
                       <button
@@ -414,7 +414,7 @@ export function SearchPicker({
                           <span
                             className={cn(
                               "grid size-4 shrink-0 place-items-center rounded-full border",
-                              selected ? "border-accent bg-accent text-white" : "border-line-strong",
+                              selected ? "border-solid bg-solid text-white" : "border-line-strong",
                             )}
                             aria-hidden="true"
                           >

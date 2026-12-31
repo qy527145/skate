@@ -100,7 +100,7 @@ export function Modal({
 
   return createPortal(
     <div
-      className="animate-backdrop-in fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-3 backdrop-blur-[2px] sm:p-6"
+      className="animate-backdrop-in overlay-backdrop fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-6"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -112,12 +112,12 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         className={cn(
-          "animate-modal-in flex max-h-[min(88dvh,880px)] w-full flex-col overflow-hidden rounded-2xl border border-line-strong bg-panel shadow-pop outline-none",
+          "animate-modal-in flex max-h-[min(88dvh,880px)] w-full flex-col overflow-hidden rounded-2xl border border-line-strong/80 bg-panel shadow-pop outline-none",
           MODAL_SIZES[size],
         )}
       >
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-5 py-3.5">
-          <h2 id={titleId} className="min-w-0 truncate text-[15px] font-semibold tracking-tight text-fg">
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-5 py-4">
+          <h2 id={titleId} className="min-w-0 truncate text-[15px] font-semibold tracking-[-0.01em] text-fg">
             {title}
           </h2>
           <button
@@ -125,14 +125,14 @@ export function Modal({
             onClick={onClose}
             aria-label={t("关闭")}
             title={t("关闭")}
-            className="grid size-7 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+            className="grid size-8 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-panel-2 hover:text-fg"
           >
             <Icon name="x" className="size-4" />
           </button>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
         {footer && (
-          <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line bg-panel-2/40 px-5 py-3">
+          <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line bg-panel-2/50 px-5 py-3.5">
             {footer}
           </footer>
         )}

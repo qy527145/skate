@@ -622,7 +622,7 @@ export function RewriteEditor({
             onChange={(e) => patch({ name: e.target.value })}
             placeholder={t("例如 去掉信息流广告字段")}
             aria-label={t("规则名称")}
-            className={cn(inputCls, "h-10 min-w-48 flex-1 text-[15px] font-semibold")}
+            className={cn(inputCls, "h-9 min-w-48 flex-1 text-[15px] font-semibold")}
           />
           <div className="flex shrink-0 items-center gap-2 text-[12px] text-muted">
             <Toggle
@@ -675,7 +675,7 @@ export function RewriteEditor({
               aria-label={t("快速填充网址")}
               autoComplete="off"
               spellCheck={false}
-              className={cn(inputCls, "h-9 min-w-48 flex-1 font-mono text-[12px]")}
+              className={cn(inputCls, "h-8 min-w-48 flex-1 font-mono text-[12px]")}
             />
             <button type="button" onClick={() => applyQuickURL()} className={smallBtnCls}>
               <Icon name="zap" className="size-3.5" />
@@ -841,7 +841,7 @@ export function RewriteEditor({
               }}
               placeholder="https://api.example.com/api/feed"
               aria-label={t("要测试的网址")}
-              className={cn(inputCls, "h-9 min-w-48 flex-1 font-mono text-[12px]")}
+              className={cn(inputCls, "h-8 min-w-48 flex-1 font-mono text-[12px]")}
             />
             <button type="button" onClick={() => void runTest()} disabled={testing} className={smallBtnCls}>
               {testing ? <Spinner className="size-3.5" /> : <Icon name="search" className="size-3.5" />}

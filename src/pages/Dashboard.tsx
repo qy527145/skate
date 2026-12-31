@@ -219,7 +219,7 @@ function GroupRow({
           emptyText={t("没有匹配的节点")}
           toolbar={toolbar}
           width={380}
-          triggerClassName="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-line-strong bg-bg/60 px-3 text-left text-[13px] text-fg outline-none transition-[border-color,box-shadow] hover:border-accent/40 focus-visible:border-accent focus-visible:shadow-[0_0_0_3px_var(--focus-ring)] disabled:opacity-50"
+          triggerClassName="flex h-8 w-full items-center justify-between gap-2 rounded-lg border border-line-strong bg-bg/70 px-3 text-left text-[13px] text-fg outline-none transition-[border-color,box-shadow,background-color] hover:bg-bg focus-visible:border-accent focus-visible:shadow-[0_0_0_3px_var(--focus-ring)] disabled:opacity-50"
           trigger={
             <>
               <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -244,7 +244,7 @@ function TrafficSparkline({ samples }: { samples: TrafficSample[] }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   if (samples.length < 2) {
     return (
-      <div className="flex h-28 items-center justify-center rounded-xl border border-dashed border-line text-[12px] text-muted">
+      <div className="flex h-28 items-center justify-center rounded-xl border border-dashed border-line bg-bg/30 text-[12px] text-muted">
         {t("等待流量数据…")}
       </div>
     );
@@ -261,6 +261,15 @@ function TrafficSparkline({ samples }: { samples: TrafficSample[] }) {
       })
       .join(" ");
   const areaPoints = (key: "up" | "down") => `${linePoints(key)} ${w},${h} 0,${h}`;
+  const lastPoint = (key: "up" | "down") => {
+    const last = samples[samples.length - 1]!;
+    return {
+      x: ((samples.length - 1) / Math.max(1, samples.length - 1)) * w,
+      y: h - 4 - (last[key] / max) * (h - 12),
+    };
+  };
+  const downEnd = lastPoint("down");
+  const upEnd = lastPoint("up");
   return (
     <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="h-28 w-full" aria-hidden="true">
       <defs>
@@ -308,6 +317,8 @@ function TrafficSparkline({ samples }: { samples: TrafficSample[] }) {
         strokeLinecap="round"
         vectorEffect="non-scaling-stroke"
       />
+      <circle cx={downEnd.x} cy={downEnd.y} r="2.4" fill="var(--color-accent)" stroke="var(--color-panel)" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
+      <circle cx={upEnd.x} cy={upEnd.y} r="2" fill="var(--color-ok)" stroke="var(--color-panel)" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
@@ -751,13 +762,20 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
       ) : (
         <div className="grid items-start gap-4 md:grid-cols-2">
           {/* Control deck */}
-          <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-panel shadow-card md:col-span-2">
-            <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <section className="card-surface hero-panel min-w-0 overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel shadow-card md:col-span-2">
+            <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_332px]">
               <div className="flex min-w-0 flex-col gap-5">
                 <div className="flex items-center gap-4">
-                  <span className="relative grid size-[60px] shrink-0 place-items-center">
+                  <span className="relative grid size-[68px] shrink-0 place-items-center">
+                    <span
+                      className={cn(
+                        "absolute inset-0 rounded-full border transition-colors duration-200",
+                        running ? "border-ok/30" : "border-line",
+                      )}
+                      aria-hidden="true"
+                    />
                     {running && (
-                      <span className="animate-ping-ring absolute inset-0 rounded-full bg-ok/25" aria-hidden="true" />
+                      <span className="animate-ping-ring absolute inset-0 rounded-full bg-ok/20" aria-hidden="true" />
                     )}
                     <button
                       type="button"
@@ -766,18 +784,18 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                       aria-label={running ? t("停止代理") : t("开启代理")}
                       title={running ? t("停止代理") : t("开启代理")}
                       className={cn(
-                        "relative grid size-[60px] place-items-center rounded-full text-white transition-[transform,filter,box-shadow] duration-200 hover:brightness-110 active:scale-[0.95] disabled:cursor-not-allowed disabled:opacity-60",
+                        "relative grid size-14 place-items-center rounded-full text-white transition-[transform,filter,box-shadow] duration-200 hover:brightness-110 active:scale-[0.95] disabled:cursor-not-allowed disabled:opacity-60",
                         running
-                          ? "bg-gradient-to-br from-ok to-cyan shadow-[0_10px_28px_-8px_var(--color-ok)]"
-                          : "bg-gradient-to-br from-accent to-cyan shadow-[0_10px_28px_-8px_var(--color-accent)]",
+                          ? "bg-gradient-to-br from-ok to-cyan shadow-[0_10px_26px_-8px_var(--color-ok),inset_0_1px_0_rgba(255,255,255,0.28)]"
+                          : "bg-gradient-to-br from-accent to-cyan shadow-[0_10px_26px_-8px_var(--color-accent),inset_0_1px_0_rgba(255,255,255,0.28)]",
                       )}
                     >
-                      <Icon name="power" className="size-6" strokeWidth={2.1} />
+                      <Icon name="power" className="size-5" strokeWidth={2.2} />
                     </button>
                   </span>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-[19px] leading-tight font-semibold tracking-tight text-fg">
+                      <h2 className="text-[20px] leading-tight font-semibold tracking-[-0.02em] text-fg">
                         {running ? t("代理运行中") : phaseLabel}
                       </h2>
                       {status.phase === "probing" && (
@@ -825,10 +843,10 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                           title={s.description || s.name}
                           aria-pressed={active}
                           className={cn(
-                            "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-medium transition-[background-color,border-color,color,box-shadow] duration-150 disabled:opacity-50",
+                            "inline-flex h-7 items-center gap-1.5 rounded-lg border px-3 text-[12px] font-medium transition-[background-color,border-color,color,box-shadow] duration-150 disabled:opacity-50",
                             active
-                              ? "border-accent/50 bg-accent/10 text-accent"
-                              : "border-line bg-panel-2/50 text-muted hover:border-line-strong hover:text-fg",
+                              ? "border-accent/45 bg-accent/10 text-accent shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]"
+                              : "border-line bg-panel-2/50 text-muted hover:border-line-strong hover:bg-panel-2 hover:text-fg",
                           )}
                         >
                           {s.name}
@@ -872,7 +890,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                 </div>
               </div>
 
-              <div className="flex flex-col justify-center gap-1 rounded-xl border border-line bg-bg/40 p-1.5">
+              <div className="flex flex-col justify-center gap-0.5 rounded-xl border border-line bg-bg/50 p-1.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)]">
                 <ToggleLine
                   icon="layers"
                   title={t("TUN 模式")}
@@ -885,7 +903,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                     label={t("TUN 模式")}
                   />
                 </ToggleLine>
-                <div className="h-px bg-line" />
+                <div className="mx-2 h-px bg-line/80" />
                 {gatewaySupported && (
                   <>
                     <ToggleLine
@@ -900,7 +918,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                         label={t("局域网网关模式")}
                       />
                     </ToggleLine>
-                    <div className="h-px bg-line" />
+                    <div className="mx-2 h-px bg-line/80" />
                   </>
                 )}
                 <ToggleLine
@@ -921,7 +939,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                     label={t("抓包")}
                   />
                 </ToggleLine>
-                <div className="h-px bg-line" />
+                <div className="mx-2 h-px bg-line/80" />
                 <ToggleLine icon="shield" title={t("设为系统代理")} description={t("开启代理时同时设置系统代理。")}>
                   <Toggle
                     checked={sysChecked}
@@ -935,7 +953,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                     {t("当前平台暂不支持自动设置系统代理，可在系统设置中手动填写上面的本地端口。")}
                   </p>
                 )}
-                <div className="h-px bg-line" />
+                <div className="mx-2 h-px bg-line/80" />
                 <ToggleLine
                   icon="wifi"
                   title={t("局域网可见")}
@@ -964,21 +982,25 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
           >
             <div className="grid gap-4 lg:grid-cols-[minmax(0,240px)_minmax(0,1fr)] lg:items-center">
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-1">
-                <div className="rounded-xl border border-line bg-panel-2/40 p-3">
+                <div className="rounded-xl border border-line bg-panel-2/40 p-3.5 transition-colors hover:border-line-strong">
                   <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
-                    <Icon name="download" className="size-3.5 text-accent" />
+                    <span className="grid size-5 place-items-center rounded-md bg-accent/10 text-accent">
+                      <Icon name="download" className="size-3" />
+                    </span>
                     {t("下行")}
                   </div>
-                  <div className="mt-1.5 font-mono text-[22px] leading-none font-semibold tracking-tight text-fg tabular-nums">
+                  <div className="mt-2 font-mono text-[23px] leading-none font-semibold tracking-[-0.02em] text-fg tabular-nums">
                     {traffic ? formatRate(traffic.down) : "—"}
                   </div>
                 </div>
-                <div className="rounded-xl border border-line bg-panel-2/40 p-3">
+                <div className="rounded-xl border border-line bg-panel-2/40 p-3.5 transition-colors hover:border-line-strong">
                   <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
-                    <Icon name="upload" className="size-3.5 text-ok" />
+                    <span className="grid size-5 place-items-center rounded-md bg-ok/10 text-ok">
+                      <Icon name="upload" className="size-3" />
+                    </span>
                     {t("上行")}
                   </div>
-                  <div className="mt-1.5 font-mono text-[22px] leading-none font-semibold tracking-tight text-fg tabular-nums">
+                  <div className="mt-2 font-mono text-[23px] leading-none font-semibold tracking-[-0.02em] text-fg tabular-nums">
                     {traffic ? formatRate(traffic.up) : "—"}
                   </div>
                 </div>
@@ -997,7 +1019,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                     )}
                   </>
                 ) : (
-                  <div className="flex h-28 items-center justify-center rounded-xl border border-dashed border-line text-[12px] text-muted">
+                  <div className="flex h-28 items-center justify-center rounded-xl border border-dashed border-line bg-bg/30 text-[12px] text-muted">
                     {t("开启代理后显示实时速率。")}
                   </div>
                 )}

@@ -348,7 +348,7 @@ export function Rewrite() {
         }
       />
 
-      <div className="mb-4 rounded-xl border border-line bg-panel/75 p-2.5 shadow-card">
+      <div className="card-surface mb-4 rounded-[var(--radius-card)] border border-line bg-panel p-3 shadow-card">
         <div className="flex flex-wrap items-center gap-2">
           <span className="grid size-7 shrink-0 place-items-center rounded-lg border border-accent/25 bg-accent/10 text-accent">
             <Icon name="link" className="size-3.5" />
@@ -373,7 +373,7 @@ export function Rewrite() {
             aria-label={t("从网址快速创建")}
             autoComplete="off"
             spellCheck={false}
-            className={cn(inputCls, "h-9 min-w-48 flex-1 font-mono text-[12px]")}
+            className={cn(inputCls, "h-8 min-w-48 flex-1 font-mono text-[12px]")}
           />
           <button type="button" onClick={createFromURL} className={primaryBtnCls}>
             <Icon name="zap" className="size-3.5" />
@@ -405,7 +405,7 @@ export function Rewrite() {
       )}
 
       {status && (
-        <section className="overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
+        <section className="card-surface overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
           <div className="flex flex-wrap items-center gap-3 px-5 py-4">
             <span className="relative flex size-2.5 shrink-0">
               {pill?.tone === "ok" && (
@@ -515,7 +515,7 @@ export function Rewrite() {
                   }}
                   placeholder={t("输入一个网址，查看会命中哪些改写规则")}
                   aria-label={t("测试网址")}
-                  className={cn(inputCls, "h-9 min-w-48 flex-1 font-mono text-[12px]")}
+                  className={cn(inputCls, "h-8 min-w-48 flex-1 font-mono text-[12px]")}
                 />
                 <button type="button" onClick={() => void runPreview()} disabled={testing} className={smallBtnCls}>
                   {testing ? <Spinner className="size-3.5" /> : <Icon name="search" className="size-3.5" />}

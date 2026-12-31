@@ -95,7 +95,7 @@ export function NodeList({
                   <span
                     className={cn(
                       "grid size-4 shrink-0 place-items-center rounded-full border",
-                      active ? "border-accent bg-accent text-white" : "border-line-strong",
+                      active ? "border-solid bg-solid text-white" : "border-line-strong",
                     )}
                     aria-hidden="true"
                   >

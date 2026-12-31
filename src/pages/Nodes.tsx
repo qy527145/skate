@@ -737,7 +737,7 @@ export function Nodes() {
                     openSubMenu(sub, e.clientX, e.clientY);
                   }}
                   className={cn(
-                    "rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card transition-colors",
+                    "card-surface rounded-[var(--radius-card)] border border-line bg-panel p-4 shadow-card transition-[border-color,opacity] duration-150 hover:border-line-strong",
                     sub.enabled === false && "opacity-60",
                   )}
                 >
@@ -834,7 +834,7 @@ export function Nodes() {
         />
       ) : (
         <>
-          <div className="sticky top-0 z-20 -mx-4 mb-4 space-y-2.5 border-b border-line bg-bg px-4 py-3 sm:-mx-8 sm:px-8">
+          <div className="toolbar-sticky -mx-4 mb-4 space-y-2.5 px-4 py-3 sm:-mx-8 sm:px-8">
             {/* Row 1: filter and sort */}
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative min-w-44 flex-1 sm:max-w-xs">
@@ -1014,7 +1014,7 @@ export function Nodes() {
           ) : (
             <div className="space-y-5">
               <section>
-                <ul className="divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
+                <ul className="card-surface divide-y divide-line overflow-hidden rounded-[var(--radius-card)] border border-line bg-panel shadow-card">
                     {activeNodes.map((n) => {
                       const tr = tests[n.id] ?? {};
                       return (
