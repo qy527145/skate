@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  NodesService,
+  ProbeService,
   RuleTestService,
   type Action,
   type Candidate,
   type Exit,
   type Match,
+  type NodeTest,
   type Rule,
   type RuleTestResult,
   type Strategy,
+  type TestProgress,
   type Validation,
 } from "../mygo";
+import { Channel } from "../lib/rpc";
+import { primaryDelay } from "../lib/latency";
 import { ActionEditor, MatchEditor } from "./RuleEditors";
 import { Modal } from "./Modal";
 import { Icon } from "./Icon";
@@ -69,9 +75,169 @@ function sourceLabel(source?: string): string {
   }
 }
 
-function ExitCard({ exit }: { exit: Exit }) {
+type QuickTestKind = "tcping" | "delay";
+
+type NodeTestsMap = Record<string, Record<string, NodeTest>>;
+
+function useQuickNodeTests() {
+  const [tests, setTests] = useState<NodeTestsMap>({});
+  const [testing, setTesting] = useState<Record<string, QuickTestKind>>({});
+  const chansRef = useRef(new Map<string, Channel<TestProgress>>());
+
+  useEffect(() => {
+    const chans = chansRef.current;
+    NodesService.listTests()
+      .then(setTests)
+      .catch(() => {});
+    return () => {
+      for (const ch of chans.values()) ch.close();
+      chans.clear();
+    };
+  }, []);
+
+  const run = useCallback((nodeIDs: string[], kind: QuickTestKind) => {
+    const chans = chansRef.current;
+    const ids = nodeIDs.filter((id) => id && !chans.has(id));
+    if (ids.length === 0) return;
+    const ch = new Channel<TestProgress>();
+    for (const id of ids) chans.set(id, ch);
+    setTesting((prev) => {
+      const next = { ...prev };
+      for (const id of ids) next[id] = kind;
+      return next;
+    });
+    const call = kind === "tcping" ? ProbeService.testTCPing(ids, ch) : ProbeService.testDelay(ids, ch);
+    void (async () => {
+      try {
+        for await (const p of ch) {
+          if (p.started || !p.nodeId) continue;
+          const tr: NodeTest = {
+            nodeId: p.nodeId,
+            kind: p.kind,
+            value: p.value,
+            error: p.error ?? "",
+            testedAt: p.testedAt ?? Math.floor(Date.now() / 1000),
+          };
+          setTests((prev) => ({
+            ...prev,
+            [p.nodeId as string]: { ...(prev[p.nodeId as string] ?? {}), [p.kind]: tr },
+          }));
+        }
+      } catch {
+        // Channel closed on cancel/unmount.
+      } finally {
+        for (const id of ids) {
+          if (chans.get(id) === ch) chans.delete(id);
+        }
+        setTesting((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const id of ids) {
+            if (id in next) {
+              delete next[id];
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      }
+    })();
+    call.catch(() => {});
+  }, []);
+
+  const runOne = useCallback((nodeID: string, kind: QuickTestKind) => run([nodeID], kind), [run]);
+
+  return { tests, testing, run, runOne };
+}
+
+function CandidateChip({
+  c,
+  selected,
+  test,
+  testing,
+  onTest,
+}: {
+  c: Candidate;
+  selected: boolean;
+  test?: Record<string, NodeTest>;
+  testing?: QuickTestKind;
+  onTest: (nodeID: string, kind: QuickTestKind) => void;
+}) {
+  const primary = primaryDelay(test);
+  const btnCls =
+    "grid size-5 place-items-center rounded-md text-muted transition-colors hover:bg-panel hover:text-fg disabled:pointer-events-none disabled:opacity-45";
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full border py-0.5 pr-1 pl-2 text-[11px]",
+        selected ? "border-accent/50 bg-accent/10 text-fg" : "border-line bg-panel text-muted",
+      )}
+    >
+      {c.name}
+      {testing ? (
+        <Spinner className="size-3" />
+      ) : primary ? (
+        primary.ms === Infinity ? (
+          <span className="text-danger" title={primary.error}>
+            {t("失败")}
+          </span>
+        ) : (
+          <span
+            className={cn(
+              "font-mono tabular-nums",
+              primary.ms <= 200 ? "text-ok" : primary.ms <= 500 ? "text-warn" : "text-danger",
+            )}
+            title={t(primary.kind === "delay" ? "延迟测试" : "TCP 测活")}
+          >
+            {primary.ms}ms
+          </span>
+        )
+      ) : c.hasDelay && c.delayMs ? (
+        <span className="font-mono tabular-nums">{c.delayMs}ms</span>
+      ) : null}
+      <button
+        type="button"
+        className={btnCls}
+        disabled={!!testing}
+        aria-label={t("TCP 测活")}
+        title={t("TCP 测活")}
+        onClick={() => onTest(c.nodeId, "tcping")}
+      >
+        <Icon name="activity" className="size-3" />
+      </button>
+      <button
+        type="button"
+        className={btnCls}
+        disabled={!!testing}
+        aria-label={t("延迟测试")}
+        title={t("延迟测试")}
+        onClick={() => onTest(c.nodeId, "delay")}
+      >
+        <Icon name="zap" className="size-3" />
+      </button>
+    </span>
+  );
+}
+
+function ExitCard({
+  exit,
+  tests,
+  testingNodes,
+  onTestNode,
+  onTestNodes,
+}: {
+  exit: Exit;
+  tests: NodeTestsMap;
+  testingNodes: Record<string, QuickTestKind>;
+  onTestNode: (nodeID: string, kind: QuickTestKind) => void;
+  onTestNodes: (nodeIDs: string[], kind: QuickTestKind) => void;
+}) {
   const path = exit.path ?? [];
   const isProxy = exit.actionType === "proxy";
+  const candidateIDs = (exit.candidates ?? []).map((c) => c.nodeId).filter(Boolean);
+  const pendingIDs = candidateIDs.filter((id) => !testingNodes[id]);
+  const toolbarBtnCls =
+    "inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted transition-colors hover:bg-panel-2 hover:text-fg disabled:pointer-events-none disabled:opacity-45";
   return (
     <div
       className={cn(
@@ -118,22 +284,43 @@ function ExitCard({ exit }: { exit: Exit }) {
       </div>
       {exit.note && <p className="mt-1.5 text-[12px] leading-relaxed text-muted">{localizeRuleText(exit.note)}</p>}
       {exit.candidates && exit.candidates.length > 0 && (
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
-          {exit.candidates.map((c: Candidate) => (
-            <span
-              key={c.nodeId}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px]",
-                c.nodeId === exit.nodeId
-                  ? "border-accent/50 bg-accent/10 text-fg"
-                  : "border-line bg-panel text-muted",
-              )}
-            >
-              {c.name}
-              {c.hasDelay && c.delayMs ? <span className="font-mono tabular-nums">{c.delayMs}ms</span> : null}
-              {c.alive === false && <span className="text-danger">{t("不可用")}</span>}
-            </span>
-          ))}
+        <div className="mt-2">
+          {candidateIDs.length > 1 && (
+            <div className="mb-1 flex items-center gap-1">
+              <button
+                type="button"
+                className={toolbarBtnCls}
+                disabled={pendingIDs.length === 0}
+                title={t("对列表内全部节点进行 TCP 测活")}
+                onClick={() => onTestNodes(pendingIDs, "tcping")}
+              >
+                <Icon name="activity" className="size-3" />
+                {t("全部测活")}
+              </button>
+              <button
+                type="button"
+                className={toolbarBtnCls}
+                disabled={pendingIDs.length === 0}
+                title={t("对列表内全部节点进行延迟测试")}
+                onClick={() => onTestNodes(pendingIDs, "delay")}
+              >
+                <Icon name="zap" className="size-3" />
+                {t("全部延迟")}
+              </button>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-1.5">
+            {exit.candidates.map((c: Candidate) => (
+              <CandidateChip
+                key={c.nodeId}
+                c={c}
+                selected={c.nodeId === exit.nodeId}
+                test={tests[c.nodeId]}
+                testing={testingNodes[c.nodeId]}
+                onTest={onTestNode}
+              />
+            ))}
+          </div>
         </div>
       )}
     </div>
@@ -209,6 +396,10 @@ function AddRuleDrawer({
   builtin,
   baseResult,
   onAddRule,
+  tests,
+  testingNodes,
+  onTestNode,
+  onTestNodes,
 }: {
   open: boolean;
   onClose: () => void;
@@ -222,6 +413,10 @@ function AddRuleDrawer({
   builtin: boolean;
   baseResult: RuleTestResult;
   onAddRule: (payload: AddRulePayload) => Promise<string | null>;
+  tests: NodeTestsMap;
+  testingNodes: Record<string, QuickTestKind>;
+  onTestNode: (nodeID: string, kind: QuickTestKind) => void;
+  onTestNodes: (nodeIDs: string[], kind: QuickTestKind) => void;
 }) {
   const [match, setMatch] = useState<Match | null>(null);
   const [action, setAction] = useState<Action>({ type: "direct" });
@@ -449,7 +644,13 @@ function AddRuleDrawer({
                   </>
                 )}
               </p>
-              <ExitCard exit={preview.exit} />
+              <ExitCard
+                exit={preview.exit}
+                tests={tests}
+                testingNodes={testingNodes}
+                onTestNode={onTestNode}
+                onTestNodes={onTestNodes}
+              />
               <details className="text-[12px]">
                 <summary className="cursor-pointer text-muted hover:text-fg">{t("查看完整规则链")}</summary>
                 <div className="mt-2">
@@ -494,6 +695,7 @@ export function RuleTestPanel({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const seq = useRef(0);
   const lastQuery = useRef<{ input: string; network: string; resolve: boolean } | null>(null);
+  const { tests: nodeTests, testing: testingNodes, run: testNodes, runOne: testNode } = useQuickNodeTests();
   const strategyKey = useMemo(() => JSON.stringify(strategy), [strategy]);
 
   const runTest = useCallback(
@@ -661,7 +863,13 @@ export function RuleTestPanel({
               </p>
             )}
 
-            <ExitCard exit={result.exit} />
+            <ExitCard
+              exit={result.exit}
+              tests={nodeTests}
+              testingNodes={testingNodes}
+              onTestNode={testNode}
+              onTestNodes={testNodes}
+            />
 
             {hitStep ? (
               <div className="flex flex-wrap items-center gap-2 rounded-xl border border-accent/40 bg-accent/[0.06] px-3 py-2.5">
@@ -719,6 +927,10 @@ export function RuleTestPanel({
               strategyName={strategyName}
               builtin={builtin}
               baseResult={result}
+              tests={nodeTests}
+              testingNodes={testingNodes}
+              onTestNode={testNode}
+              onTestNodes={testNodes}
               onAddRule={async (payload) => {
                 const err = await onAddRule(payload);
                 if (!err) {
