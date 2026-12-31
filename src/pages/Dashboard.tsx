@@ -84,6 +84,7 @@ function GroupRow({
   testingNodes,
   onSelect,
   onTestNode,
+  onTestNodes,
 }: {
   group: GroupView;
   busy: boolean;
@@ -92,6 +93,7 @@ function GroupRow({
   testingNodes: Record<string, QuickTestKind>;
   onSelect: (groupID: string, nodeID: string) => void;
   onTestNode: (nodeID: string, kind: QuickTestKind) => void;
+  onTestNodes: (nodeIDs: string[], kind: QuickTestKind) => void;
 }) {
   const members = group.members ?? [];
   const kind = kindOfGroup(group);
@@ -169,6 +171,34 @@ function GroupRow({
     });
   const currentMember = members.find((m) => entryId(m) === group.nowNodeId);
   const currentName = currentMember?.name || group.now || "";
+  const testableIDs = members.map((m) => m.nodeId ?? "").filter(Boolean);
+  const pendingIDs = testableIDs.filter((id) => !testingNodes[id]);
+  const toolbarBtnCls =
+    "inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted transition-colors hover:bg-panel-2 hover:text-fg disabled:pointer-events-none disabled:opacity-45";
+  const toolbar = testableIDs.length > 0 ? (
+    <>
+      <button
+        type="button"
+        className={toolbarBtnCls}
+        disabled={pendingIDs.length === 0}
+        title={t("对列表内全部节点进行 TCP 测活")}
+        onClick={() => onTestNodes(pendingIDs, "tcping")}
+      >
+        <Icon name="activity" className="size-3.5" />
+        {t("全部测活")}
+      </button>
+      <button
+        type="button"
+        className={toolbarBtnCls}
+        disabled={pendingIDs.length === 0}
+        title={t("对列表内全部节点进行延迟测试")}
+        onClick={() => onTestNodes(pendingIDs, "delay")}
+      >
+        <Icon name="zap" className="size-3.5" />
+        {t("全部延迟")}
+      </button>
+    </>
+  ) : undefined;
   return (
     <li className={rowCls}>
       <div className={metaCls}>
@@ -187,6 +217,7 @@ function GroupRow({
           disabled={busy}
           searchPlaceholder={t("搜索节点…")}
           emptyText={t("没有匹配的节点")}
+          toolbar={toolbar}
           width={380}
           triggerClassName="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-line-strong bg-bg/60 px-3 text-left text-[13px] text-fg outline-none transition-[border-color,box-shadow] hover:border-accent/40 focus-visible:border-accent focus-visible:shadow-[0_0_0_3px_var(--focus-ring)] disabled:opacity-50"
           trigger={
@@ -590,16 +621,21 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
     }
   };
 
-  // Quick-test a single node from the group picker without leaving the
+  // Quick-test one or more nodes from the group picker without leaving the
   // overview page. Results stream back through ProbeService and update the
   // latency badge in place.
-  const testNode = useCallback((nodeID: string, kind: QuickTestKind) => {
+  const testNodes = useCallback((nodeIDs: string[], kind: QuickTestKind) => {
     const chans = testChansRef.current;
-    if (!nodeID || chans.has(nodeID)) return;
+    const ids = nodeIDs.filter((id) => id && !chans.has(id));
+    if (ids.length === 0) return;
     const ch = new Channel<TestProgress>();
-    chans.set(nodeID, ch);
-    setTestingNodes((prev) => ({ ...prev, [nodeID]: kind }));
-    const call = kind === "tcping" ? ProbeService.testTCPing([nodeID], ch) : ProbeService.testDelay([nodeID], ch);
+    for (const id of ids) chans.set(id, ch);
+    setTestingNodes((prev) => {
+      const next = { ...prev };
+      for (const id of ids) next[id] = kind;
+      return next;
+    });
+    const call = kind === "tcping" ? ProbeService.testTCPing(ids, ch) : ProbeService.testDelay(ids, ch);
     void (async () => {
       try {
         for await (const p of ch) {
@@ -619,12 +655,19 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
       } catch {
         // Channel closed on cancel/unmount.
       } finally {
-        chans.delete(nodeID);
+        for (const id of ids) {
+          if (chans.get(id) === ch) chans.delete(id);
+        }
         setTestingNodes((prev) => {
-          if (!(nodeID in prev)) return prev;
+          let changed = false;
           const next = { ...prev };
-          delete next[nodeID];
-          return next;
+          for (const id of ids) {
+            if (id in next) {
+              delete next[id];
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
         });
       }
     })();
@@ -632,6 +675,10 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
       setActionNotice({ tone: "danger", text: errorMessage(e) });
     });
   }, []);
+  const testNode = useCallback(
+    (nodeID: string, kind: QuickTestKind) => testNodes([nodeID], kind),
+    [testNodes],
+  );
 
   const selectNode = async (groupID: string, nodeID: string) => {
     if (!activeStrategy) return;
@@ -992,6 +1039,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (p: PageId) => void }) 
                     testingNodes={testingNodes}
                     onSelect={(groupID, nodeID) => void selectNode(groupID, nodeID)}
                     onTestNode={testNode}
+                    onTestNodes={testNodes}
                   />
                 ))}
               </ul>

@@ -195,6 +195,7 @@ export function SearchPicker({
   width = 320,
   searchThreshold = 5,
   popoverLabel,
+  toolbar,
 }: {
   trigger: ReactNode;
   triggerClassName?: string;
@@ -210,6 +211,8 @@ export function SearchPicker({
   width?: number;
   searchThreshold?: number;
   popoverLabel?: string;
+  /** Extra controls pinned below the search box, above the option list. */
+  toolbar?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -378,6 +381,9 @@ export function SearchPicker({
                   />
                 </div>
               </div>
+            )}
+            {toolbar && (
+              <div className="flex items-center gap-1.5 border-b border-line px-2 py-1.5">{toolbar}</div>
             )}
             <ul className="max-h-[min(320px,50dvh)] overflow-y-auto overscroll-contain p-1">
               {filtered.length === 0 ? (
