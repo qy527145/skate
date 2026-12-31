@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -365,7 +366,24 @@ func (s *server) authStatusBody(r *http.Request) map[string]any {
 		"configured":    s.auth.store.configured(),
 		"authenticated": s.auth.authenticated(r),
 		"language":      s.language(),
+		"clientIp":      requestClientIP(r),
 	}
+}
+
+// requestClientIP returns the IP address of the client that made r, preferring
+// the first X-Forwarded-For entry when a local reverse proxy sets it.
+func requestClientIP(r *http.Request) string {
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		first, _, _ := strings.Cut(xff, ",")
+		first = strings.TrimSpace(first)
+		if net.ParseIP(first) != nil {
+			return first
+		}
+	}
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
 }
 
 // language reads the interface language without requiring authentication so

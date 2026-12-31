@@ -5,6 +5,8 @@ export interface AuthStatus {
   configured: boolean;
   authenticated: boolean;
   language?: "zh" | "en";
+  /** Source IP of the browser that made the request, as seen by the server. */
+  clientIp?: string;
 }
 
 export class AuthError extends Error {

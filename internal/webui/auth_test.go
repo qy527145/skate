@@ -230,3 +230,15 @@ func TestAuthRejectsCrossOrigin(t *testing.T) {
 		t.Fatalf("cross-origin setup status = %d", rec.Code)
 	}
 }
+
+func TestRequestClientIP(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/auth/status", nil)
+	req.RemoteAddr = "192.168.31.199:54321"
+	if got := requestClientIP(req); got != "192.168.31.199" {
+		t.Fatalf("client IP = %q", got)
+	}
+	req.Header.Set("X-Forwarded-For", "10.0.0.8, 127.0.0.1")
+	if got := requestClientIP(req); got != "10.0.0.8" {
+		t.Fatalf("forwarded client IP = %q", got)
+	}
+}

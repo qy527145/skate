@@ -40,6 +40,8 @@ import {
   type Tone,
 } from "../components/ui";
 import { useRuntime } from "../stores/useRuntime";
+import { AuthService } from "../lib/auth";
+import { isDesktopRuntime } from "../lib/rpc";
 import { errorMessage, formatBytes } from "../lib/format";
 import { localID } from "../lib/strategy";
 import { useT } from "../lib/i18n";
@@ -1366,6 +1368,7 @@ export function Connections({
   const [view, setView] = useState<ViewMode>(readView);
   const [procFilter, setProcFilter] = useState("");
   const [srcFilter, setSrcFilter] = useState("");
+  const [clientIp, setClientIp] = useState("");
   const [outFilter, setOutFilter] = useState("");
   const [connSort, setConnSort] = useState<SortKey>(() => readSort("conns"));
   const [groupSort, setGroupSort] = useState<SortKey>(() => readSort("processes"));
@@ -1485,50 +1488,104 @@ export function Connections({
 
   const devices = snapshot?.devices ?? {};
 
+  // The browser's own IP is the source address of the HTTP request, reported
+  // by the server; the server's LAN IP is not necessarily the viewer's device.
+  useEffect(() => {
+    let alive = true;
+    AuthService.status()
+      .then((st) => {
+        if (alive && st.clientIp) setClientIp(st.clientIp);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const selfIP = clientIp || (isDesktopRuntime() ? (runtime.status?.lanIp ?? "") : "");
+
   const localIPs = useMemo(() => {
-    const set = new Set<string>(["127.0.0.1", "::1"]);
-    if (runtime.status?.lanIp) set.add(runtime.status.lanIp);
+    const set = new Set<string>();
+    if (selfIP) set.add(selfIP);
+    if (isDesktopRuntime()) {
+      set.add("127.0.0.1");
+      set.add("::1");
+    }
     return set;
-  }, [runtime.status?.lanIp]);
+  }, [selfIP]);
+
+  const deviceKeyForIP = useCallback(
+    (ip: string) => {
+      const mac = devices[ip]?.mac;
+      return mac ? `mac:${mac}` : `ip:${ip}`;
+    },
+    [devices],
+  );
 
   const sourceFacets = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const c of list) {
-      const ip = c.sourceIp ?? "";
-      if (ip) counts.set(ip, (counts.get(ip) ?? 0) + 1);
-    }
-    // Always list this machine's primary LAN IP (even with 0 connections) so
-    // it can be located and selected quickly.
-    if (runtime.status?.lanIp && !counts.has(runtime.status.lanIp)) {
-      counts.set(runtime.status.lanIp, 0);
-    }
-    return [...counts.entries()]
+    type Facet = {
+      id: string;
+      ips: string[];
+      ipCounts: Map<string, number>;
+      count: number;
+      name: string;
+      mac: string;
+      local: boolean;
+    };
+    const groups = new Map<string, Facet>();
+    const add = (ip: string, weight = 1) => {
+      if (!ip) return;
+      const info = devices[ip];
+      const id = info?.mac ? `mac:${info.mac}` : `ip:${ip}`;
+      let g = groups.get(id);
+      if (!g) {
+        g = { id, ips: [], ipCounts: new Map(), count: 0, name: "", mac: info?.mac ?? "", local: false };
+        groups.set(id, g);
+      }
+      if (!g.ips.includes(ip)) g.ips.push(ip);
+      g.count += weight;
+      g.ipCounts.set(ip, (g.ipCounts.get(ip) ?? 0) + weight);
+      if (!g.name && info?.name) g.name = info.name;
+      if (localIPs.has(ip)) g.local = true;
+    };
+    for (const c of list) add(c.sourceIp ?? "");
+    // Always include the viewer's own device, even with 0 active connections,
+    // so it can be located immediately.
+    if (selfIP) add(selfIP, 0);
+
+    return [...groups.values()]
       .sort((a, b) => {
-        const al = localIPs.has(a[0]) ? 1 : 0;
-        const bl = localIPs.has(b[0]) ? 1 : 0;
-        if (al !== bl) return bl - al;
-        return b[1] - a[1] || a[0].localeCompare(b[0]);
+        if (a.local !== b.local) return a.local ? -1 : 1;
+        return b.count - a.count || (a.name || a.ips[0] || "").localeCompare(b.name || b.ips[0] || "");
       })
-      .map(([ip, count]) => ({
-        id: ip,
-        label: ip,
-        count,
-        local: localIPs.has(ip),
-        name: devices[ip]?.name ?? "",
-        mac: devices[ip]?.mac ?? "",
-      }));
-  }, [list, localIPs, devices, runtime.status?.lanIp]);
+      .map((g) => {
+        const ipv4 = g.ips.filter((ip) => !ip.includes(":"));
+        const pool = ipv4.length > 0 ? ipv4 : g.ips;
+        const primary = [...pool].sort((a, b) => (g.ipCounts.get(b) ?? 0) - (g.ipCounts.get(a) ?? 0))[0] ?? "";
+        return {
+          id: g.id,
+          label: primary,
+          ips: g.ips,
+          count: g.count,
+          local: g.local,
+          name: g.name,
+          mac: g.mac,
+        };
+      });
+  }, [list, localIPs, devices, selfIP]);
 
   const sourceLabel = useCallback(
     (c: Connection) => {
       const ip = c.sourceIp ?? "";
       if (!ip) return undefined;
       const addr = `${ip}${c.sourcePort ? `:${c.sourcePort}` : ""}`;
-      if (localIPs.has(ip)) return `${t("本机")} · ${addr}`;
       const info = devices[ip];
-      if (info?.name) return `${info.name} · ${addr}`;
-      if (info?.mac) return `${info.mac} · ${addr}`;
-      return addr;
+      const labels: string[] = [];
+      if (localIPs.has(ip)) labels.push(t("本机"));
+      if (info?.name) labels.push(info.name);
+      else if (info?.mac) labels.push(info.mac);
+      labels.push(addr);
+      return labels.join(" · ");
     },
     [devices, localIPs, t],
   );
@@ -1548,7 +1605,7 @@ export function Connections({
     const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     let rows = list;
     if (procFilter) rows = rows.filter((c) => processIdentity(c.processPath).key === procFilter);
-    if (srcFilter) rows = rows.filter((c) => (c.sourceIp ?? "") === srcFilter);
+    if (srcFilter) rows = rows.filter((c) => deviceKeyForIP(c.sourceIp ?? "") === srcFilter);
     if (outFilter) rows = rows.filter((c) => connNode(c) === outFilter);
     if (tokens.length > 0) {
       rows = rows.filter((c) => {
@@ -1557,7 +1614,7 @@ export function Connections({
       });
     }
     return sortConnections(rows, connSort);
-  }, [list, query, procFilter, srcFilter, outFilter, connSort]);
+  }, [list, query, procFilter, srcFilter, outFilter, connSort, deviceKeyForIP]);
 
   const groups = useMemo(
     () => sortGroups(groupByProcess(filtered, t("未知进程")), groupSort),
@@ -2031,11 +2088,11 @@ export function Connections({
                 const parts: string[] = [];
                 if (f.local) parts.push(t("本机"));
                 if (f.name) parts.push(f.name);
-                parts.push(f.id);
+                parts.push(f.label);
                 if (f.mac) parts.push(f.mac);
                 const label = `${parts.join(" · ")} · ${f.count}`;
                 return (
-                  <option key={f.id} value={f.id} title={label}>
+                  <option key={f.id} value={f.id} title={`${label} (${f.ips.join(", ")})`}>
                     {label}
                   </option>
                 );
