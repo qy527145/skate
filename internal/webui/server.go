@@ -262,9 +262,16 @@ func (s *server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	}
 	ct := mime.TypeByExtension(path.Ext(rel))
 	if ct == "" {
-		if strings.HasSuffix(rel, ".js") || strings.HasSuffix(rel, ".mjs") {
+		switch strings.ToLower(path.Ext(rel)) {
+		case ".js", ".mjs":
 			ct = "text/javascript; charset=utf-8"
-		} else {
+		case ".svg":
+			ct = "image/svg+xml"
+		case ".ico":
+			ct = "image/x-icon"
+		case ".png":
+			ct = "image/png"
+		default:
 			ct = "application/octet-stream"
 		}
 	}
