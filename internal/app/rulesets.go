@@ -129,6 +129,33 @@ func (s *RuleSetService) List() ([]ruleset.RuleSet, error) {
 	return out, nil
 }
 
+// Preview returns one rule set with at most limit entries (metadata and a
+// sample payload) so the strategy editor can show details without
+// transferring a full 100k-entry list.
+func (s *RuleSetService) Preview(id string, limit int) (ruleset.RuleSet, error) {
+	rows, err := s.rows()
+	if err != nil {
+		return ruleset.RuleSet{}, err
+	}
+	for _, r := range rows {
+		if r.ID != id {
+			continue
+		}
+		rs := r.Data
+		total := len(rs.Entries)
+		if limit <= 0 {
+			limit = 50
+		}
+		if total > limit {
+			rs.Entries = append([]string(nil), rs.Entries[:limit]...)
+		}
+		rs.EntryCnt = total
+		rs.Source = ruleset.EffectiveSource(rs)
+		return rs, nil
+	}
+	return ruleset.RuleSet{}, fmt.Errorf("规则集 %q 不存在", id)
+}
+
 // Get returns one rule set by ID.
 func (s *RuleSetService) Get(id string) (ruleset.RuleSet, error) {
 	rows, err := s.rows()

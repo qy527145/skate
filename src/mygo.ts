@@ -1121,6 +1121,12 @@ export const RuleSetService = {
    */
   prepareRuleSets: bind<[], Record<string, RuleSetFile>>("RuleSetService.PrepareRuleSets", () => []),
   /**
+   * Preview returns one rule set with at most limit entries (metadata and a
+   * sample payload) so the strategy editor can show details without
+   * transferring a full 100k-entry list.
+   */
+  preview: bind<[string, number], RuleSet>("RuleSetService.Preview", (id: string, limit: number) => [id, limit]),
+  /**
    * Refresh reloads a rule set from its source: downloads a remote URL or
    * re-reads a local file, then replaces its entries.
    */

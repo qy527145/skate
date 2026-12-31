@@ -532,3 +532,28 @@ func TestRuleSetListOmitsEntriesButKeepsCounts(t *testing.T) {
 		}
 	}
 }
+
+func TestRuleSetPreviewLimitsEntries(t *testing.T) {
+	core := NewCore(t.TempDir())
+	if err := core.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer core.Close()
+	svc := NewRuleSetService(core)
+	entries := []string{"+.a.example", "+.b.example", "+.c.example", "+.d.example"}
+	rs, err := svc.Save(ruleset.RuleSet{Name: "预览测试", Kind: ruleset.KindDomain, Entries: entries})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.Preview(rs.ID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Entries) != 2 || got.EntryCnt != 4 {
+		t.Fatalf("preview entries=%v count=%d", got.Entries, got.EntryCnt)
+	}
+	full, err := svc.Get(rs.ID)
+	if err != nil || len(full.Entries) != 4 {
+		t.Fatalf("full entries=%d err=%v", len(full.Entries), err)
+	}
+}

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import type { Action, Match } from "../mygo";
+import { RuleSetService, type Action, type Match, type RuleSet } from "../mygo";
 import { MATCH_TYPES, convertMatchType, emptyMatch, matchTypeMeta, type GroupRef } from "../lib/strategy";
 import { t } from "../lib/i18n";
 import { useRuleSetList, useRuleSetNames } from "../lib/ruleSetNames";
 import { Icon } from "./Icon";
-import { Select, cn, dangerBtnCls, inputCls, primaryBtnCls, smBtn, smallBtnCls } from "./ui";
+import { Badge, Select, Spinner, cn, dangerBtnCls, inputCls, primaryBtnCls, smBtn, smallBtnCls } from "./ui";
+import { errorMessage } from "../lib/format";
 
 export { dangerBtnCls, inputCls, primaryBtnCls, smallBtnCls };
 
@@ -287,22 +288,147 @@ function RuleSetSelect({
   const list = sets ?? [];
   const loading = sets === null;
   const known = value !== "" && list.some((r) => r.id === value);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [detail, setDetail] = useState<RuleSet | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!detailOpen || !value) {
+      setDetail(null);
+      setDetailError(null);
+      return;
+    }
+    let alive = true;
+    setDetail(null);
+    setDetailLoading(true);
+    setDetailError(null);
+    RuleSetService.preview(value, 80)
+      .then((rs) => {
+        if (alive) setDetail(rs);
+      })
+      .catch((e) => {
+        if (alive) setDetailError(errorMessage(e));
+      })
+      .finally(() => {
+        if (alive) setDetailLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [detailOpen, value]);
+
+  const sourceType = detail?.source?.type ?? "";
+  const sourceLine =
+    sourceType === "remote"
+      ? (detail?.source?.url ?? "")
+      : sourceType === "local"
+        ? (detail?.source?.path ?? "")
+        : (detail?.source?.note ?? "");
+  const sourceLabel =
+    sourceType === "remote"
+      ? t("远程")
+      : sourceType === "local"
+        ? t("本地")
+        : sourceType === "builtin"
+          ? t("内置")
+          : t("手动");
+  const sourceTone = sourceType === "remote" ? "accent" : sourceType === "local" ? "warn" : "neutral";
+
   return (
     <div>
-      <Select value={value} onChange={(e) => onChange(e.target.value)} className="w-full font-mono">
-        <option value="">{t("请选择规则集")}</option>
-        {loading && value && (
-          <option value={value}>
-            {names[value] ? t("规则集「{name}」", { name: names[value] }) : t("加载中…")}
-          </option>
-        )}
-        {!loading && !known && value && <option value={value}>{t("{id}（未找到）", { id: value })}</option>}
-        {list.map((r) => (
-          <option key={r.id} value={r.id}>
-            {r.name} · {r.kind === "ipcidr" ? "IP" : "域名"} · {r.entryCount ?? 0} {t("条")}
-          </option>
-        ))}
-      </Select>
+      <div className="flex items-center gap-2">
+        <Select value={value} onChange={(e) => onChange(e.target.value)} className="min-w-0 flex-1 font-mono">
+          <option value="">{t("请选择规则集")}</option>
+          {loading && value && (
+            <option value={value}>
+              {names[value] ? t("规则集「{name}」", { name: names[value] }) : t("加载中…")}
+            </option>
+          )}
+          {!loading && !known && value && <option value={value}>{t("{id}（未找到）", { id: value })}</option>}
+          {list.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name} · {r.kind === "ipcidr" ? "IP" : "域名"} · {r.entryCount ?? 0} {t("条")}
+            </option>
+          ))}
+        </Select>
+        <button
+          type="button"
+          disabled={!value || loading}
+          onClick={() => setDetailOpen((v) => !v)}
+          aria-expanded={detailOpen}
+          className={cn(smallBtnCls, smBtn, "shrink-0", detailOpen && "border-accent/40 text-accent")}
+        >
+          <Icon name="info" className="size-3.5" />
+          {detailOpen ? t("收起") : t("详情")}
+        </button>
+      </div>
+      {detailOpen && value && (
+        <div className="mt-2 rounded-lg border border-line bg-panel-2/25 p-3">
+          {detailLoading && !detail ? (
+            <p className="flex items-center gap-1.5 text-[11.5px] text-muted">
+              <Spinner className="size-3" />
+              {t("加载规则集详情…")}
+            </p>
+          ) : detailError ? (
+            <p className="text-[11.5px] text-danger">{detailError}</p>
+          ) : detail ? (
+            <>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[12.5px] font-medium text-fg">{detail.name}</span>
+                <Badge tone={detail.kind === "ipcidr" ? "warn" : "cyan"}>
+                  {detail.kind === "ipcidr" ? t("IP 段") : t("域名")}
+                </Badge>
+                <Badge tone="neutral">{t("{n} 条", { n: detail.entryCount ?? 0 })}</Badge>
+                <Badge tone={sourceTone}>{sourceLabel}</Badge>
+                {detail.enabled === false && <Badge>{t("已停用")}</Badge>}
+                <span className="ml-auto font-mono text-[10.5px] text-faint">{detail.id}</span>
+              </div>
+              {sourceLine && (
+                <p
+                  className="mt-1 truncate font-mono text-[10.5px] text-faint"
+                  title={sourceLine}
+                >
+                  {t("来源：")}
+                  {sourceLine}
+                </p>
+              )}
+              <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10.5px] text-faint">
+                {detail.source?.format && detail.source.format !== "auto" && (
+                  <span>{t("格式：{format}", { format: detail.source.format })}</span>
+                )}
+                {detail.updatedAt ? (
+                  <span>
+                    {t("更新于 {time}", { time: new Date(detail.updatedAt * 1000).toLocaleString() })}
+                  </span>
+                ) : null}
+              </p>
+              <div className="mt-2 border-t border-line pt-2">
+                <div className="mb-1 flex items-center justify-between gap-2 text-[10.5px] text-faint">
+                  <span>{t("规则条目预览")}</span>
+                  <span className="font-mono">
+                    {t("显示 {shown} / 共 {total} 条", {
+                      shown: detail.entries?.length ?? 0,
+                      total: detail.entryCount ?? 0,
+                    })}
+                  </span>
+                </div>
+                {(detail.entries?.length ?? 0) > 0 ? (
+                  <ul className="grid max-h-44 grid-cols-1 gap-x-4 gap-y-0.5 overflow-y-auto pr-1 font-mono text-[11px] leading-relaxed text-muted sm:grid-cols-2">
+                    {(detail.entries ?? []).map((entry, i) => (
+                      <li key={`${entry}-${i}`} className="truncate" title={entry}>
+                        {entry}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-[11px] text-faint">{t("（暂无条目）")}</p>
+                )}
+              </div>
+            </>
+          ) : null}
+        </div>
+      )}
       {list.length === 0 && sets && (
         <p className="mt-1.5 text-[11px] text-faint">
           {t("还没有规则集，请先到「规则集」页创建或启用。")}
